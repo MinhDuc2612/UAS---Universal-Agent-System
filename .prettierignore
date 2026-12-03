@@ -1,0 +1,8 @@
+dist
+node_modules
+reference
+package-lock.json
+*.md
+.claude
+.remember
+UAS Dashboard v3.html

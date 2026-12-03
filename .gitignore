@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Dashboard
+dashboard/node_modules/
+dashboard/dist/
+
+# Reference (ECC clone — audit only, not shipped)
+reference/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test coverage
+coverage/
+
+# Logs
+*.log
+
+# Private: local tool state + planning notes (kept on the dev machine, not open-sourced)
+.remember/
+.claude/
+.uas/
+UASplan.md
+memory.md
+UAS Dashboard v3.html

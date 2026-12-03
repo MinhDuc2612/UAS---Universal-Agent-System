@@ -1,0 +1,12 @@
+{
+  "name": "uas-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UAS — React web dashboard (M10). Stub workspace; scaffolded when M10 begins.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "echo 'dashboard scaffold pending M10' && exit 0",
+    "dev": "echo 'dashboard scaffold pending M10' && exit 0"
+  }
+}

@@ -1,0 +1,5 @@
+# Fake credentials used as test fixtures for the secret scanner / DLP / EC-006 scan.
+# Pinned by fingerprint (commit:file:rule:line) so any new or moved secret still fails CI.
+af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/ecosystem-validation.test.ts:generic-api-key:54
+af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/memory.test.ts:aws-access-token:104
+af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/security/dlp.test.ts:generic-api-key:24
