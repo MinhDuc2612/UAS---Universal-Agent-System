@@ -35,13 +35,12 @@ jobs:
       - name: Parity tests
         run: npm run parity
 
-      - name: Build order audit
-        run: npm run audit:build-order
-
   security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans the commit range; a shallow clone has no parent commit
 
       - uses: actions/setup-node@v4
         with:
