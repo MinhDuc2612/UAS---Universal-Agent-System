@@ -1,0 +1,45 @@
+{
+  "name": "uas",
+  "version": "0.1.0",
+  "description": "UAS — Universal Agent System. Everything ECC can do, UAS can do independently across compatible models, agents and editors — and more.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "dashboard"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx",
+    "lint:fix": "eslint . --ext .ts,.tsx --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "parity": "vitest run tests/parity/",
+    "audit:registry": "node scripts/audit-registry.cjs",
+    "audit:build-order": "node scripts/p0-build-order.cjs",
+    "security:secrets": "gitleaks detect --source . --no-banner --exit-code 1 -v",
+    "security:deps": "npm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^10.0.0",
+    "prettier": "^3.4.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "zod": "^4.6.7"
+  }
+}
