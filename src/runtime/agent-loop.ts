@@ -40,26 +40,37 @@ export interface AgentLoopOptions {
   /** Model id to request. */
   readonly model: UasId;
   /** Hard cap on loop iterations (default 20). Prevents unbounded loops. */
-  readonly maxIterations?: number;
-  readonly temperature?: number;
-  readonly maxTokens?: number;
+  readonly maxIterations?: number | undefined;
+  readonly temperature?: number | undefined;
+  readonly maxTokens?: number | undefined;
   /** Optional session store for persistence (RT-005). */
-  readonly session?: SessionStore;
+  readonly session?: SessionStore | undefined;
   /** Session id to persist to (created on demand when a store is given). */
-  readonly sessionId?: UasId;
+  readonly sessionId?: UasId | undefined;
   /** Optional task lifecycle to drive (RT-012). */
-  readonly task?: TaskLifecycle;
+  readonly task?: TaskLifecycle | undefined;
   /** Task id to drive (created on demand when a lifecycle is given). */
-  readonly taskId?: UasId;
+  readonly taskId?: UasId | undefined;
   /** Per-iteration callback (tracing/observability hook). */
-  readonly onIteration?: (info: IterationInfo) => void;
+  readonly onIteration?: ((info: IterationInfo) => void) | undefined;
+  /**
+   * Cancellation signal. Checked before each provider call and each tool call;
+   * an aborted run ends with `stopReason: 'cancelled'` (pending tool calls get
+   * a "Cancelled" result so the persisted history stays well-formed).
+   */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface IterationInfo {
   readonly iteration: number;
   readonly toolCalls: readonly string[];
   readonly usage: UsageStats;
+  /** Assistant text produced in this iteration (may be empty). */
+  readonly text: string;
 }
+
+/** Why the loop stopped. */
+export type AgentStopReason = 'end' | 'maxIterations' | 'error' | 'cancelled';
 
 export interface AgentResult {
   ok: boolean;
@@ -69,7 +80,7 @@ export interface AgentResult {
   iterations: number;
   /** Aggregated usage across all calls. */
   usage: UsageStats;
-  stopReason: 'end' | 'maxIterations' | 'error';
+  stopReason: AgentStopReason;
   /** Present when the loop ended in error. */
   error?: string | undefined;
   /** The session id used (when persistence was enabled). */
@@ -133,6 +144,18 @@ export class AgentLoop {
 
     try {
       for (let i = 1; i <= maxIterations; i++) {
+        if (this.aborted()) {
+          return this.finish({
+            ok: false,
+            finalText,
+            iterations,
+            usage: { inputTokens, outputTokens },
+            stopReason: 'cancelled',
+            error: 'Cancelled',
+            sessionId,
+            taskId,
+          });
+        }
         iterations = i;
         const request: ChatRequest = {
           model,
@@ -172,6 +195,7 @@ export class AgentLoop {
           iteration: i,
           toolCalls: toolCalls.map((t) => t.name),
           usage: response.usage,
+          text: finalText,
         });
 
         // No tool calls → the model is done.
@@ -190,7 +214,9 @@ export class AgentLoop {
         // Execute each tool call and append the results.
         const resultBlocks: ContentBlock[] = [];
         for (const call of toolCalls) {
-          const result = await executor.execute(call.name, call.input);
+          const result = this.aborted()
+            ? { ok: false, output: '', error: 'Cancelled' }
+            : await executor.execute(call.name, call.input);
           resultBlocks.push({
             type: 'toolResult',
             toolCallId: call.id,
@@ -228,12 +254,17 @@ export class AgentLoop {
     }
   }
 
+  /** Read through a method so TS does not narrow the signal across awaits. */
+  private aborted(): boolean {
+    return this.options.signal?.aborted === true;
+  }
+
   private finish(params: {
     ok: boolean;
     finalText: string;
     iterations: number;
     usage: UsageStats;
-    stopReason: 'end' | 'maxIterations' | 'error';
+    stopReason: AgentStopReason;
     error?: string | undefined;
     sessionId?: UasId | undefined;
     taskId?: UasId | undefined;
@@ -248,6 +279,8 @@ export class AgentLoop {
           const current = lifecycle.getTask(id).state;
           if (current === 'executing') lifecycle.verify(id);
           if (lifecycle.getTask(id).state === 'verifying') lifecycle.complete(id, params.finalText);
+        } else if (params.stopReason === 'cancelled') {
+          lifecycle.cancel(id, 'cancelled');
         } else {
           const current = lifecycle.getTask(id).state;
           if (current === 'executing' || current === 'verifying') lifecycle.fail(id, params.error ?? 'unknown');

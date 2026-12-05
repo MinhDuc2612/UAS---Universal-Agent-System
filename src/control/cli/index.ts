@@ -1,0 +1,165 @@
+/**
+ * UAS — CLI core (CC-001).
+ *
+ * The `uas` command-line entry point. A dependency-free argument parser and a
+ * command dispatcher. Commands: `run`, `chat`, `memory`, `status`, `doctor`,
+ * `acp` (ACP v1 agent server for Zed).
+ *
+ * The CLI is headless: it builds a runtime from layered config, runs the agent
+ * loop, and prints results. It respects the same permission + sandbox boundary
+ * as the API (the runtime factory composes the tool executor).
+ */
+import { resolve } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+import { loadConfig, type UasConfig } from '../../infrastructure/config/index.js';
+import { buildProviderRouter, createRuntime, type UasRuntime } from '../../runtime/factory.js';
+import { runCommand } from './commands/run.js';
+import { chatCommand } from './commands/chat.js';
+import { memoryCommand } from './commands/memory.js';
+import { statusCommand } from './commands/status.js';
+import { doctorCommand } from './commands/doctor.js';
+import { acpCommand } from './commands/acp.js';
+
+/** Parsed CLI arguments: positional words + named flags. */
+export interface ParsedArgs {
+  readonly positionals: string[];
+  readonly flags: Map<string, string | boolean>;
+}
+
+/**
+ * Parse argv (after `uas <command>`). Supports `--flag value`, `--flag=value`,
+ * and bare `--flag` (boolean). Everything else is a positional.
+ */
+export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags = new Map<string, string | boolean>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      if (eq !== -1) {
+        flags.set(arg.slice(2, eq), arg.slice(eq + 1));
+      } else {
+        const name = arg.slice(2);
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          flags.set(name, next);
+          i++;
+        } else {
+          flags.set(name, true);
+        }
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { positionals, flags };
+}
+
+/** A flag value as a string, or undefined when absent/boolean. */
+export function flagString(args: ParsedArgs, name: string): string | undefined {
+  const v = args.flags.get(name);
+  return typeof v === 'string' ? v : undefined;
+}
+
+/** A flag's boolean presence. */
+export function flagBool(args: ParsedArgs, name: string): boolean {
+  return args.flags.get(name) === true;
+}
+
+/** The shared context a command runs against. */
+export interface CliContext {
+  readonly cwd: string;
+  readonly config: UasConfig;
+  readonly out: (line: string) => void;
+  readonly err: (line: string) => void;
+  /**
+   * A pre-built runtime (e.g. with a mock provider in tests). When omitted,
+   * commands that need one build a runtime from config.
+   */
+  readonly runtime?: UasRuntime;
+  /** Byte streams for protocol commands (`uas acp`). Defaults to process stdio. */
+  readonly stdio?: { readonly input: Readable; readonly output: Writable };
+}
+
+/** Build a runtime from layered config (provider router + executor + stores). */
+export function buildRuntime(cwd: string, config: UasConfig): UasRuntime {
+  return createRuntime({
+    provider: buildProviderRouter(config),
+    cwd,
+    config,
+  });
+}
+
+/**
+ * The runtime a command should use: the injected one, or a fresh one. Returns
+ * a `close` flag so the command only closes a runtime it created (an injected
+ * runtime is owned by the caller, e.g. a test).
+ */
+export function runtimeFor(ctx: CliContext): { runtime: UasRuntime; close: boolean } {
+  if (ctx.runtime !== undefined) return { runtime: ctx.runtime, close: false };
+  return { runtime: buildRuntime(ctx.cwd, ctx.config), close: true };
+}
+
+export interface Command {
+  readonly name: string;
+  readonly description: string;
+  readonly usage: string;
+  run(args: ParsedArgs, ctx: CliContext): Promise<number>;
+}
+
+/**
+ * The `uas` CLI. Dispatches a parsed command to its handler.
+ */
+export class UasCli {
+  private readonly commands = new Map<string, Command>();
+
+  register(command: Command): this {
+    this.commands.set(command.name, command);
+    return this;
+  }
+
+  /** Run a command by name. Returns the process exit code. */
+  async execute(name: string, argv: readonly string[], ctx: CliContext): Promise<number> {
+    const command = this.commands.get(name);
+    if (command === undefined) {
+      ctx.err(`Unknown command: ${name}`);
+      ctx.err(this.helpText());
+      return 2;
+    }
+    if (flagBool(parseArgs(argv), 'help') || name === 'help') {
+      ctx.out(command.usage);
+      return 0;
+    }
+    return command.run(parseArgs(argv), ctx);
+  }
+
+  private helpText(): string {
+    const lines = ['uas — Universal Agent System CLI', '', 'Commands:'];
+    for (const command of this.commands.values()) {
+      lines.push(`  ${command.name.padEnd(10)} ${command.description}`);
+    }
+    return lines.join('\n');
+  }
+}
+
+/** Build the default CLI with all core commands registered. */
+export function createCli(): UasCli {
+  return new UasCli()
+    .register(runCommand)
+    .register(chatCommand)
+    .register(memoryCommand)
+    .register(statusCommand)
+    .register(doctorCommand)
+    .register(acpCommand);
+}
+
+/** The default working directory for a CLI invocation. */
+export function defaultCwd(): string {
+  return resolve(process.cwd());
+}
+
+/** Load config for the CLI (project + global + env). */
+export function loadCliConfig(cwd: string): UasConfig {
+  return loadConfig({ cwd });
+}

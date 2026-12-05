@@ -92,7 +92,7 @@ Verified against `reference/ECC/` (local clone):
 | U-3 | **Storage backend choice for server mode**: SQLite is the P0 default; the specific alternative (PostgreSQL vs other) for server mode is unspecified. | Low | Decide during Phase 5 (server mode). The abstraction layer (Phase 0) makes this a non-breaking choice. | Deferred to Phase 5. |
 | U-4 | **Vector store choice**: SQLite-vec vs LanceDB not yet selected. | Low | Evaluate during Phase 4 (RAG). Isolated behind interface. | Deferred to Phase 4. |
 | U-5 | **Message broker choice**: NATS vs Redis not yet selected. | Low | Evaluate during Phase 5 (distributed infra). Isolated behind interface. | Deferred to Phase 5. |
-| U-6 | **ACP specification version**: The exact ACP protocol version/spec to implement for the Zed adapter is not pinned. | Medium | Pin the ACP spec version during Phase 2 (Zed adapter). Verify against current Zed ACP implementation. | Must resolve before Phase 2. |
+| U-6 | **ACP specification version**: The exact ACP protocol version/spec to implement for the Zed adapter is not pinned. | Medium | Pin the ACP spec version during Phase 2 (Zed adapter). Verify against current Zed ACP implementation. | ✅ **Resolved 2026-12-05 (M9):** pinned ACP **protocolVersion 1** (stable v1 wire schema, agentclientprotocol.com/protocol/v1). v2 is Preview only (since 2026-11-20), not implemented. Pin lives in `src/interop/acp.ts` (`ACP_PROTOCOL_VERSION`). |
 
 ---
 

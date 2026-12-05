@@ -305,8 +305,11 @@ const grepTool: Tool = {
 /** The six built-in tools (RT-002). */
 export const BUILTIN_TOOLS: readonly Tool[] = [readTool, writeTool, editTool, bashTool, searchTool, grepTool];
 
-/** Optional approval callback for `approval-required` operations. */
-export type Approver = (op: Operation) => boolean;
+/**
+ * Optional approval callback for `approval-required` operations. May be async
+ * (e.g. an editor permission round-trip over ACP).
+ */
+export type Approver = (op: Operation) => boolean | Promise<boolean>;
 
 export interface ToolExecutorOptions {
   /** The project root. All file paths are resolved relative to this. */
@@ -374,7 +377,7 @@ export class ToolExecutor {
       return { ok: false, output: '', error: `Denied by policy: ${decision.reason}` };
     }
     if (decision.decision === 'approval-required') {
-      const approved = this.approver?.(op) ?? false;
+      const approved = (await this.approver?.(op)) ?? false;
       if (!approved) {
         return { ok: false, output: '', error: `Approval required (not granted): ${decision.reason}` };
       }

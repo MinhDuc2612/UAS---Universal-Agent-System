@@ -29,6 +29,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # The M7 parity test imports the real ECC repo (git-ignored locally) at
+      # the pinned audit commit, so CI fetches exactly that commit.
+      - name: Fetch ECC reference (pinned audit commit)
+        run: |
+          git init -q reference/ECC
+          git -C reference/ECC fetch -q --depth 1 https://github.com/affaan-m/ECC.git 4adeee6732a12d1540f49a4d50a38ce8c97f9a53
+          git -C reference/ECC checkout -q FETCH_HEAD
+
       - name: Test
         run: npm test
 

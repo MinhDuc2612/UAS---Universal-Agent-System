@@ -10,6 +10,17 @@ export type { CapabilityProvenance, LicenseId, ScanFinding, SecurityScan } from 
 export { LICENSE_IDS, isImportable, licenseCompatibility } from '../src/ecosystem/provenance.js';
 export { CapabilitySchema, parseCapability } from '../src/ecosystem/schema.js';
 export { assertActivatable, scanFiles, validateCapability } from '../src/ecosystem/validation.js';
+export { CapabilityRegistry } from '../src/ecosystem/registry.js';
+export type { EccAdapterOptions, EccKind } from '../src/ecosystem/adapters/ecc.js';
+export { EccAdapter, createEccAdapter, ECC_KINDS, kindForSourcePath } from '../src/ecosystem/adapters/ecc.js';
+export type { SuperpowersAdapterOptions } from '../src/ecosystem/adapters/superpowers.js';
+export { SuperpowersAdapter, createSuperpowersAdapter } from '../src/ecosystem/adapters/superpowers.js';
+export type { ImportOptions, ImportResult } from '../src/ecosystem/importer.js';
+export { importCapabilities, countByKind } from '../src/ecosystem/importer.js';
+export type { CapabilitySignature } from '../src/ecosystem/signing.js';
+export { signCapability, verifySignature } from '../src/ecosystem/signing.js';
+export { detectLicense, extractCopyright, extractLicenseText } from '../src/ecosystem/license.js';
+export { parseFrontmatter } from '../src/ecosystem/frontmatter.js';
 export type { CapabilityKind } from '../src/types/index.js';
 export { CAPABILITY_KINDS } from '../src/types/index.js';
 export type * from '../src/intelligence/providers/interface.js';

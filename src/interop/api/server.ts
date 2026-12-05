@@ -1,0 +1,269 @@
+/**
+ * UAS — Native API server (IP-004).
+ *
+ * A dependency-free HTTP server (node:http) exposing the core operations over
+ * REST, with Server-Sent Events (SSE) for streaming task progress. The server
+ * binds **localhost by default** (local-first); a non-local bind requires an
+ * explicit `host` and, when `apiKey` is set, a `Authorization: Bearer <key>`
+ * header on every request.
+ *
+ * Endpoints:
+ *   GET  /health              — liveness (no auth)
+ *   GET  /api/v1/status       — runtime status (providers, counts, cwd)
+ *   GET  /api/v1/providers    — registered provider ids
+ *   GET  /api/v1/models       — models across providers
+ *   GET  /api/v1/sessions     — list sessions
+ *   GET  /api/v1/sessions/:id — read a session
+ *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
+ *   GET  /api/v1/tasks/:id/stream — SSE stream of a running task's events
+ *   GET  /api/v1/memory?query= — search the memory vault
+ *
+ * The SSE stream is the "WS" surface: a long-lived, server-pushed channel that
+ * works with plain `fetch`/EventSource and needs no extra dependency.
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { AgentResult } from '../../runtime/agent-loop.js';
+import type { UasRuntime } from '../../runtime/factory.js';
+
+export interface ApiServerOptions {
+  /** The composed runtime to serve. */
+  readonly runtime: UasRuntime;
+  /** Bind host. Defaults to `127.0.0.1` (localhost). */
+  readonly host?: string;
+  /** Bind port. 0 lets the OS pick a free port (used by tests). */
+  readonly port?: number;
+  /** When set, every /api/v1 request requires `Authorization: Bearer <key>`. */
+  readonly apiKey?: string;
+}
+
+/** A tracked in-flight task and its SSE subscribers. */
+interface ActiveTask {
+  readonly id: string;
+  readonly result: Promise<AgentResult>;
+  readonly events: Array<{ type: string; [key: string]: unknown }>;
+  readonly listeners: Set<(event: { type: string; [key: string]: unknown }) => void>;
+  done: boolean;
+}
+
+/** Read and parse a JSON request body. */
+function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      if (chunks.length === 0) return resolvePromise({});
+      try {
+        resolvePromise(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
+      } catch (err) {
+        rejectPromise(new Error(`Invalid JSON body: ${String(err)}`));
+      }
+    });
+    req.on('error', rejectPromise);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+/**
+ * The UAS native API server.
+ */
+export class UasApiServer {
+  private readonly server: Server;
+  private readonly runtime: UasRuntime;
+  private readonly host: string;
+  private readonly port: number;
+  private readonly apiKey: string | undefined;
+  private readonly tasks = new Map<string, ActiveTask>();
+
+  constructor(options: ApiServerOptions) {
+    this.runtime = options.runtime;
+    this.host = options.host ?? '127.0.0.1';
+    this.port = options.port ?? 0;
+    this.apiKey = options.apiKey;
+    this.server = createServer((req, res) => {
+      this.handle(req, res).catch((err) => {
+        if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        else res.end();
+      });
+    });
+  }
+
+  /** Start listening. Resolves with the bound port. */
+  async listen(): Promise<number> {
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      this.server.once('error', rejectPromise);
+      this.server.listen(this.port, this.host, () => resolvePromise());
+    });
+    const address = this.server.address() as AddressInfo | null;
+    return address?.port ?? 0;
+  }
+
+  /** Stop the server and close the runtime. */
+  async close(): Promise<void> {
+    for (const task of this.tasks.values()) {
+      for (const listener of task.listeners) listener({ type: 'done' });
+    }
+    await new Promise<void>((resolvePromise) => this.server.close(() => resolvePromise()));
+  }
+
+  /** The base URL once listening (e.g. `http://127.0.0.1:5123`). */
+  baseUrl(port?: number): string {
+    const p = port ?? (this.server.address() as AddressInfo | null)?.port ?? this.port;
+    return `http://${this.host}:${p}`;
+  }
+
+  private authorized(req: IncomingMessage, path: string): boolean {
+    if (this.apiKey === undefined) return true;
+    if (path === '/health') return true; // liveness is open
+    const header = req.headers['authorization'];
+    return header === `Bearer ${this.apiKey}`;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const path = url.pathname;
+    const method = req.method ?? 'GET';
+
+    if (!this.authorized(req, path)) {
+      return sendJson(res, 401, { error: 'Unauthorized' });
+    }
+
+    if (path === '/health') {
+      return sendJson(res, 200, { status: 'ok', uptime: process.uptime() });
+    }
+
+    if (path === '/api/v1/status') {
+      return sendJson(res, 200, {
+        cwd: this.runtime.cwd,
+        providers: this.runtime.listProviders(),
+        sessions: this.runtime.sessions.listSessions().length,
+        tasks: this.runtime.tasks.listTasks().length,
+        activeTasks: this.tasks.size,
+      });
+    }
+
+    if (path === '/api/v1/providers') {
+      return sendJson(res, 200, { providers: this.runtime.listProviders() });
+    }
+
+    if (path === '/api/v1/models') {
+      const models = await this.runtime.listModels();
+      return sendJson(res, 200, { models });
+    }
+
+    if (path === '/api/v1/sessions' && method === 'GET') {
+      const sessions = this.runtime.sessions.listSessions().map((s) => ({
+        id: s.id,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        model: s.model,
+        messageCount: s.messages.length,
+      }));
+      return sendJson(res, 200, { sessions });
+    }
+
+    const sessionMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)$/);
+    if (sessionMatch && method === 'GET') {
+      const session = this.runtime.sessions.getSession(decodeURIComponent(sessionMatch[1]!));
+      if (session === undefined) return sendJson(res, 404, { error: 'Session not found' });
+      return sendJson(res, 200, { session });
+    }
+
+    if (path === '/api/v1/tasks' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const task = typeof body['task'] === 'string' ? (body['task'] as string) : '';
+      if (task === '') return sendJson(res, 400, { error: '`task` is required' });
+      const model = typeof body['model'] === 'string' ? (body['model'] as string) : undefined;
+      const sessionId = typeof body['sessionId'] === 'string' ? (body['sessionId'] as string) : undefined;
+      const active = this.startTask(task, model, sessionId);
+      return sendJson(res, 202, { taskId: active.id, stream: `/api/v1/tasks/${active.id}/stream` });
+    }
+
+    const streamMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stream$/);
+    if (streamMatch && method === 'GET') {
+      return this.streamTask(res, decodeURIComponent(streamMatch[1]!));
+    }
+
+    if (path === '/api/v1/memory' && method === 'GET') {
+      const query = url.searchParams.get('query') ?? '';
+      const results = this.runtime.memory.search(query, { limit: 20 });
+      return sendJson(res, 200, { results });
+    }
+
+    return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
+  }
+
+  private startTask(task: string, model: string | undefined, sessionId: string | undefined): ActiveTask {
+    const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const active: ActiveTask = {
+      id,
+      events: [],
+      listeners: new Set(),
+      done: false,
+      result: this.runtime.runTask({
+        task,
+        ...(model !== undefined ? { model } : {}),
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        onEvent: (event) => {
+          const record =
+            event.type === 'iteration'
+              ? { type: 'iteration', iteration: event.iteration, toolCalls: [...event.toolCalls] }
+              : { type: 'result', result: event.result };
+          active.events.push(record);
+          for (const listener of active.listeners) listener(record);
+          if (event.type === 'result') active.done = true;
+        },
+      }),
+    };
+    this.tasks.set(id, active);
+    return active;
+  }
+
+  private streamTask(res: ServerResponse, id: string): void {
+    const active = this.tasks.get(id);
+    if (active === undefined) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Task not found' }));
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    // Replay events already emitted, then follow live ones.
+    const send = (event: { type: string; [key: string]: unknown }) => {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    for (const event of active.events) send(event);
+    if (active.done) {
+      res.write(`event: done\ndata: {}\n\n`);
+      res.end();
+      return;
+    }
+    const listener = (event: { type: string; [key: string]: unknown }) => {
+      send(event);
+      if (event.type === 'result') {
+        res.write(`event: done\ndata: {}\n\n`);
+        res.end();
+      }
+    };
+    active.listeners.add(listener);
+    res.on('close', () => active.listeners.delete(listener));
+  }
+}
+
+/** Create and start an API server. */
+export async function startApiServer(options: ApiServerOptions): Promise<{ server: UasApiServer; port: number }> {
+  const server = new UasApiServer(options);
+  const port = await server.listen();
+  return { server, port };
+}

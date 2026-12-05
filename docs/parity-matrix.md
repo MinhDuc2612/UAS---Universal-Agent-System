@@ -5,6 +5,8 @@
 > **Status legend**: ⬜ not started · 🔄 in progress · ✅ done (with passing test) · ⚠️ partial · ❌ not supported (documented).
 >
 > **Rule**: Never claim parity without evidence (tests, working code). Counts below are the audit snapshot; they may drift as ECC evolves. UAS status is tracked independently.
+>
+> **M7 note (2026-12-04)**: the ✅ on the 7 asset kinds above means the **import architecture** is proven — all kinds import, validate (EC-006), preserve license (EC-005), and register with full provenance, with snapshot counts pinned in `tests/parity/ecc-adapter.test.ts`. Full executability/dispatchability/triggerability of the inherited content is **P1** (SE-001–SE-007, Phase 4) and is tracked separately, not claimed here.
 
 ---
 
@@ -12,13 +14,13 @@
 
 | Asset Kind | ECC Count | UAS Target | UAS Req IDs | Status | Test |
 | ------------ | --------- | ----------------------------- | -------------- | ------ | ----------------------------------- |
-| Agents | 72 | All importable + executable | EC-003, EC-005 | ⬜ | `tests/parity/agents.test.ts` |
-| Commands | 99 | All importable + dispatchable | EC-003, EC-005 | ⬜ | `tests/parity/commands.test.ts` |
-| Skills | 328 | All importable + invocable | EC-003, EC-005 | ⬜ | `tests/parity/skills.test.ts` |
-| Rules | 23 | All importable + enforceable | EC-003, EC-005 | ⬜ | `tests/parity/rules.test.ts` |
-| Hooks | 8 | All importable + triggerable | EC-003, EC-005 | ⬜ | `tests/parity/hooks.test.ts` |
-| Workflows | 2 | All importable + executable | EC-003, EC-005 | ⬜ | `tests/parity/workflows.test.ts` |
-| Contexts | 3 | All importable + loadable | EC-003, EC-005 | ⬜ | `tests/parity/contexts.test.ts` |
+| Agents | 72 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · executability P1 (SE-001) |
+| Commands | 99 | All importable + dispatchable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · dispatchability P1 (SE-002) |
+| Skills | 328 | All importable + invocable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · invocability P1 (SE-003) |
+| Rules | 23 | All importable + enforceable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 23 packs) · enforceability P1 (SE-004) |
+| Hooks | 8 | All importable + triggerable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 8 events) · triggerability P1 (SE-005) |
+| Workflows | 2 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · executability P1 (SE-006) |
+| Contexts | 3 | All importable + loadable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · loadability P1 (SE-007) |
 | Schemas | 17 | All validated | EC-004, EC-006 | ⬜ | `tests/parity/schemas.test.ts` |
 | Integrations | 1 | MCP connector | EC-003 | ⬜ | `tests/parity/integrations.test.ts` |
 | MCP configs | 1 | MCP server config | EC-003 | ⬜ | — |
@@ -57,15 +59,15 @@
 | ---------------------- | -------------------------- | -------------- | --------------------------------------- | ------ | ----------------------------------------- |
 | Capability registry | `manifests/` | EC-001 | `src/ecosystem/registry.ts` | ⬜ | `tests/unit/ecosystem/registry.test.ts` |
 | Discovery | `scripts/catalog.js` | EC-002 | `src/ecosystem/discovery.ts` | ⬜ | `tests/unit/ecosystem/discovery.test.ts` |
-| Importer (all 7 kinds) | `scripts/agent-convert.js` | EC-003, EC-005 | `src/ecosystem/importer.ts` | ⬜ | `tests/parity/import.test.ts` |
+| Importer (all 7 kinds) | `scripts/agent-convert.js` | EC-003, EC-005 | `src/ecosystem/importer.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
 | Schema validation | `schemas/` | EC-004, EC-006 | `src/ecosystem/validation.ts` | ⬜ | `tests/unit/ecosystem/validation.test.ts` |
 | Provenance tracking | — | EC-006 | `src/ecosystem/provenance.ts` | ⬜ | `tests/unit/ecosystem/provenance.test.ts` |
 | Lifecycle (updates) | `scripts/auto-update.js` | EC-007 | `src/ecosystem/lifecycle.ts` | ⬜ | `tests/unit/ecosystem/lifecycle.test.ts` |
 | Security validation | `tests/security/` | EC-007, SE-001 | `src/ecosystem/security.ts` | ⬜ | `tests/parity/security.test.ts` |
-| Signing | — | EC-007 | `src/ecosystem/signing.ts` | ⬜ | `tests/unit/ecosystem/signing.test.ts` |
-| ECC adapter | (all of ECC) | EC-003 | `src/ecosystem/adapters/ecc.ts` | ⬜ | `tests/parity/ecc-adapter.test.ts` |
+| Signing | — | EC-007 | `src/ecosystem/signing.ts` | ✅ | `tests/unit/ecosystem/signing.test.ts` |
+| ECC adapter | (all of ECC) | EC-003 | `src/ecosystem/adapters/ecc.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
 | gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ⬜ | — |
-| Superpowers adapter | (P2) | EC-010 | `src/ecosystem/adapters/superpowers.ts` | ⬜ | — |
+| Superpowers adapter | (P2) | EC-010 | `src/ecosystem/adapters/superpowers.ts` | ✅ | `tests/unit/ecosystem/superpowers-adapter.test.ts` |
 | Ponytail adapter | (P2) | EC-011 | `src/ecosystem/adapters/ponytail.ts` | ⬜ | — |
 
 ---
@@ -77,12 +79,13 @@
 | Permissions model | `tests/security/` | SG-001 | `src/security/permissions.ts` | ✅ | `tests/unit/permissions.test.ts` |
 | Sandbox | `docker/` | SG-002 | `src/security/sandbox.ts` | ✅ | `tests/unit/sandbox.test.ts` |
 | Secret rejection (vault) | — | SG-003 | `src/runtime/memory/secret-scanner.ts` | ✅ | `tests/unit/memory.test.ts` |
-| Secrets management | — | SG-004 | `src/security/secrets.ts` | ⬜ | `tests/unit/security/secrets.test.ts` |
+| Central policy engine (permissions, delegation, resource limits, approvals) | — | SG-004 | `src/security/policy-engine.ts` | ✅ | `tests/unit/security/policy-engine.test.ts` |
 | Identity | — | SG-005 | `src/security/identity.ts` | ⬜ | `tests/unit/security/identity.test.ts` |
 | Compliance | — | SG-006 | `src/security/compliance.ts` | ⬜ | `tests/unit/security/compliance.test.ts` |
 | Gates | `scripts/release-approval-gate.js` | SG-008 | `src/security/gates.ts` | ✅ | `tests/unit/gates.test.ts` |
 | Complete audit log (every agent action) | — | SG-012 | `src/security/audit-log.ts` | ✅ | `tests/unit/security/audit-log.test.ts` |
 | Local privacy filter + DLP (before any cloud call) | — | SG-011 | `src/security/dlp.ts` | ✅ | `tests/unit/security/dlp.test.ts` |
+| Enforced spending limits (task/user/team; money + quota) | — | SG-010 | `src/infrastructure/resource-cost/cost-engine.ts` | ✅ | `tests/unit/cost-engine.test.ts` |
 | Hooks engine | `hooks/` | IF-003 | `src/infrastructure/hooks/` | ✅ | `tests/unit/hooks.test.ts` |
 
 ---
@@ -105,10 +108,10 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | -------------------- | --------------------------- | ---------- | ------------------------------------- | ------ | ------------------------------------------ |
-| ACP (editor↔agent) | `.zed/` | IP-001 | `src/interop/acp.ts` | ⬜ | `tests/integration/interop/acp.test.ts` |
-| MCP (tools/context) | `.mcp.json`, `mcp-configs/` | IP-002 | `src/interop/mcp/` | ⬜ | `tests/integration/interop/mcp.test.ts` |
-| Native API | — | IP-004 | `src/interop/api/` | ⬜ | `tests/integration/interop/api.test.ts` |
-| Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` | ⬜ | `tests/integration/interop/zed.test.ts` |
+| ACP (editor↔agent) | `.zed/` | IP-002 | `src/interop/acp.ts` (v1 wire types, protocolVersion 1 pinned) | ✅ | `tests/unit/acp.test.ts` + `tests/integration/interop/zed.test.ts` |
+| MCP (tools/context) | `.mcp.json`, `mcp-configs/` | IP-003 | `src/interop/mcp/` | ✅ | `tests/integration/interop/mcp.test.ts` |
+| Native API | — | IP-004 | `src/interop/api/` | ✅ | `tests/integration/interop/api.test.ts` |
+| Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` + `uas acp` (`src/control/cli/commands/acp.ts`) | ✅ | `tests/integration/interop/zed.test.ts` |
 | Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/cursor.ts` | ⬜ | — |
 | VS Code adapter | `.vscode/` | IP-005 | `src/interop/adapters/vscode.ts` | ⬜ | — |
 | Claude Code adapter | `.claude/` | IP-005 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
@@ -123,7 +126,7 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
-| CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ⬜ | `tests/integration/control/cli.test.ts` |
+| CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
 | Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ⬜ | `tests/integration/control/dashboard.test.ts` |
 | Status line | `docs/STATUSLINE.md` | CC-003 | `src/control/cli/commands/status.ts` | ⬜ | — |
 | Control pane | `scripts/control-pane.js` | CC-004 | `src/control/cli/commands/control.ts` | ⬜ | — |
@@ -181,16 +184,16 @@
 
 | Category | Total Features | ✅ Done | 🔄 In Progress | ⬜ Not Started | ❌ Not Supported |
 | ------------------------- | -------------- | ------- | -------------- | -------------- | ---------------- |
-| Capability Assets | 12 | 0 | 0 | 12 | 0 |
+| Capability Assets | 12 | 7 | 0 | 5 | 0 |
 | Runtime & Providers | 15 | 14 | 0 | 1 | 0 |
-| Ecosystem & Import | 12 | 0 | 0 | 12 | 0 |
-| Security & Governance | 9 | 6 | 0 | 3 | 0 |
+| Ecosystem & Import | 12 | 4 | 0 | 8 | 0 |
+| Security & Governance | 10 | 8 | 0 | 2 | 0 |
 | Infrastructure | 7 | 3 | 0 | 4 | 0 |
-| Interoperability | 11 | 0 | 0 | 11 | 0 |
-| Control Center | 11 | 0 | 0 | 11 | 0 |
+| Interoperability | 11 | 4 | 0 | 7 | 0 |
+| Control Center | 11 | 1 | 0 | 10 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
 | Intelligence (beyond ECC) | 6 | 2 | 0 | 3 | 0 |
-| **Total** | **93** | **25** | **0** | **67** | **0** |
+| **Total** | **94** | **43** | **0** | **51** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

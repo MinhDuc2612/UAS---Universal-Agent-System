@@ -10,3 +10,4 @@ export * from './gates.js';
 export * from './audit-log.js';
 export * from './dlp.js';
 export * from './residency.js';
+export * from './policy-engine.js';
