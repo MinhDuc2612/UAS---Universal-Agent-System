@@ -108,10 +108,10 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | -------------------- | --------------------------- | ---------- | ------------------------------------- | ------ | ------------------------------------------ |
-| ACP (editor↔agent) | `.zed/` | IP-001 | `src/interop/acp.ts` | ⬜ | `tests/integration/interop/acp.test.ts` |
+| ACP (editor↔agent) | `.zed/` | IP-002 | `src/interop/acp.ts` (v1 wire types, protocolVersion 1 pinned) | ✅ | `tests/unit/acp.test.ts` + `tests/integration/interop/zed.test.ts` |
 | MCP (tools/context) | `.mcp.json`, `mcp-configs/` | IP-003 | `src/interop/mcp/` | ✅ | `tests/integration/interop/mcp.test.ts` |
 | Native API | — | IP-004 | `src/interop/api/` | ✅ | `tests/integration/interop/api.test.ts` |
-| Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` | ⬜ | `tests/integration/interop/zed.test.ts` |
+| Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` + `uas acp` (`src/control/cli/commands/acp.ts`) | ✅ | `tests/integration/interop/zed.test.ts` |
 | Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/cursor.ts` | ⬜ | — |
 | VS Code adapter | `.vscode/` | IP-005 | `src/interop/adapters/vscode.ts` | ⬜ | — |
 | Claude Code adapter | `.claude/` | IP-005 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
@@ -189,11 +189,11 @@
 | Ecosystem & Import | 12 | 4 | 0 | 8 | 0 |
 | Security & Governance | 10 | 8 | 0 | 2 | 0 |
 | Infrastructure | 7 | 3 | 0 | 4 | 0 |
-| Interoperability | 11 | 2 | 0 | 9 | 0 |
+| Interoperability | 11 | 4 | 0 | 7 | 0 |
 | Control Center | 11 | 1 | 0 | 10 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
 | Intelligence (beyond ECC) | 6 | 2 | 0 | 3 | 0 |
-| **Total** | **94** | **41** | **0** | **53** | **0** |
+| **Total** | **94** | **43** | **0** | **51** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

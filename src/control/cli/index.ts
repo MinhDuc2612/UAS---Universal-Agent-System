@@ -2,13 +2,15 @@
  * UAS — CLI core (CC-001).
  *
  * The `uas` command-line entry point. A dependency-free argument parser and a
- * command dispatcher. Commands: `run`, `chat`, `memory`, `status`, `doctor`.
+ * command dispatcher. Commands: `run`, `chat`, `memory`, `status`, `doctor`,
+ * `acp` (ACP v1 agent server for Zed).
  *
  * The CLI is headless: it builds a runtime from layered config, runs the agent
  * loop, and prints results. It respects the same permission + sandbox boundary
  * as the API (the runtime factory composes the tool executor).
  */
 import { resolve } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
 import { loadConfig, type UasConfig } from '../../infrastructure/config/index.js';
 import { buildProviderRouter, createRuntime, type UasRuntime } from '../../runtime/factory.js';
 import { runCommand } from './commands/run.js';
@@ -16,6 +18,7 @@ import { chatCommand } from './commands/chat.js';
 import { memoryCommand } from './commands/memory.js';
 import { statusCommand } from './commands/status.js';
 import { doctorCommand } from './commands/doctor.js';
+import { acpCommand } from './commands/acp.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -75,6 +78,8 @@ export interface CliContext {
    * commands that need one build a runtime from config.
    */
   readonly runtime?: UasRuntime;
+  /** Byte streams for protocol commands (`uas acp`). Defaults to process stdio. */
+  readonly stdio?: { readonly input: Readable; readonly output: Writable };
 }
 
 /** Build a runtime from layered config (provider router + executor + stores). */
@@ -145,7 +150,8 @@ export function createCli(): UasCli {
     .register(chatCommand)
     .register(memoryCommand)
     .register(statusCommand)
-    .register(doctorCommand);
+    .register(doctorCommand)
+    .register(acpCommand);
 }
 
 /** The default working directory for a CLI invocation. */

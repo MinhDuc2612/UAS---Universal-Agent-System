@@ -1,9 +1,11 @@
+#!/usr/bin/env node
 /**
  * UAS — `uas` CLI entry point (CC-001).
  *
  * The executable entry. Parses `process.argv`, dispatches to a command, and
- * sets the process exit code. `node src/control/cli/main.ts <command> [args]`
- * or, once linked, `uas <command> [args]`.
+ * sets the process exit code. Build with `npm run compile`, then
+ * `node dist/src/control/cli/main.js <command> [args]` or, once linked
+ * (`npm link`), `uas <command> [args]`.
  */
 import { realpathSync } from 'node:fs';
 import { createCli, defaultCwd, loadCliConfig, type CliContext } from './index.js';

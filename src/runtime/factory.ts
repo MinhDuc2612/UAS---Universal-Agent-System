@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
 import { ContextManager, type ContextManagerOptions } from './context-manager.js';
-import { ToolExecutor } from './tool-executor.js';
+import { ToolExecutor, type Executor } from './tool-executor.js';
 import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
@@ -28,7 +28,13 @@ import { AnthropicAdapter, ModelRouter, OllamaAdapter, OpenAIAdapter } from '../
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
-  | { readonly type: 'iteration'; readonly iteration: number; readonly toolCalls: readonly string[] }
+  | {
+      readonly type: 'iteration';
+      readonly iteration: number;
+      readonly toolCalls: readonly string[];
+      /** Assistant text produced in this iteration (may be empty). */
+      readonly text: string;
+    }
   | { readonly type: 'result'; readonly result: AgentResult };
 
 export interface RunTaskOptions {
@@ -42,6 +48,13 @@ export interface RunTaskOptions {
   readonly maxIterations?: number | undefined;
   /** Streaming progress callback (SSE/WS). */
   readonly onEvent?: ((event: RuntimeEvent) => void) | undefined;
+  /**
+   * Executor override for this run (e.g. an editor adapter's per-session
+   * executor that routes approvals to the editor). Defaults to the runtime's.
+   */
+  readonly executor?: Executor | undefined;
+  /** Cancellation signal; an aborted run stops with `stopReason: 'cancelled'`. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** The composed runtime surface shared by the API, CLI, and MCP server. */
@@ -185,19 +198,32 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     memory,
     async runTask(runOptions) {
       const model = runOptions.model ?? 'default';
+      // Continuing a session: seed the model context with its prior turns so
+      // the conversation carries over (CLI chat, API, editor sessions).
+      const context = new ContextManager(options.context);
+      if (runOptions.sessionId !== undefined) {
+        const prior = sessions.getSession(runOptions.sessionId);
+        if (prior !== undefined && prior.messages.length > 0) context.setMessages([...prior.messages]);
+      }
       const loop = new AgentLoop({
         provider: options.provider,
-        executor,
-        context: new ContextManager(options.context),
+        executor: runOptions.executor ?? executor,
+        context,
         model,
         session: sessions,
         task: lifecycle,
         ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
         ...(runOptions.maxIterations !== undefined ? { maxIterations: runOptions.maxIterations } : {}),
+        ...(runOptions.signal !== undefined ? { signal: runOptions.signal } : {}),
         ...(runOptions.onEvent !== undefined
           ? {
               onIteration: (info: IterationInfo) =>
-                runOptions.onEvent?.({ type: 'iteration', iteration: info.iteration, toolCalls: info.toolCalls }),
+                runOptions.onEvent?.({
+                  type: 'iteration',
+                  iteration: info.iteration,
+                  toolCalls: info.toolCalls,
+                  text: info.text,
+                }),
             }
           : {}),
       });

@@ -8,6 +8,8 @@ export {
   MCP_PROTOCOL_VERSION,
   JSON_RPC,
   InMemoryTransportPair,
+  RpcError,
+  createStdioTransport,
   type JsonRpcMessage,
   type JsonRpcRequest,
   type JsonRpcNotification,
@@ -18,5 +20,5 @@ export {
   type McpToolResult,
   type McpInitializeResult,
 } from './protocol.js';
-export { McpServer, createMcpServer, JsonRpcClient, type McpServerOptions } from './server.js';
+export { McpServer, createMcpServer, JsonRpcClient, type JsonRpcHandlers, type McpServerOptions } from './server.js';
 export { McpClient, createMcpClient, type McpClientOptions } from './client.js';

@@ -17,6 +17,7 @@ import type { Executor, ToolResult } from '../../runtime/tool-executor.js';
 import {
   JSON_RPC,
   MCP_PROTOCOL_VERSION,
+  RpcError,
   type JsonRpcMessage,
   type JsonRpcRequest,
   type McpInitializeResult,
@@ -135,19 +136,35 @@ export function createMcpServer(transport: McpTransport, options: McpServerOptio
   return new McpServer(transport, options);
 }
 
+/** Handlers for messages the peer *receives* (bidirectional JSON-RPC, e.g. ACP). */
+export interface JsonRpcHandlers {
+  /** Serve an incoming request. Throw `RpcError` for a typed JSON-RPC error. */
+  readonly request?: (method: string, params: unknown) => Promise<unknown>;
+  /** Handle an incoming notification. */
+  readonly notification?: (method: string, params: unknown) => void;
+}
+
 /**
- * A JSON-RPC request/response client over a transport. Used by the MCP client
- * and exposed here for reuse. Correlates responses to in-flight requests by id.
+ * A JSON-RPC 2.0 peer over a transport. Sends requests and correlates their
+ * responses by id; optionally serves incoming requests/notifications (ACP is
+ * bidirectional: the agent also asks the editor for permission). Used by the
+ * MCP client and the Zed ACP adapter.
  */
 export class JsonRpcClient {
   private readonly transport: McpTransport;
+  private readonly handlers: JsonRpcHandlers;
   private readonly pending = new Map<UasId | number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private nextId = 1;
 
-  constructor(transport: McpTransport) {
+  constructor(transport: McpTransport, handlers: JsonRpcHandlers = {}) {
     this.transport = transport;
+    this.handlers = handlers;
     this.transport.onMessage((message) => {
-      if (!('id' in message) || 'method' in message) return; // only responses
+      if ('method' in message) {
+        if ('id' in message) void this.serve(message);
+        else this.handlers.notification?.(message.method, message.params);
+        return;
+      }
       const entry = this.pending.get(message.id);
       if (entry === undefined) return;
       this.pending.delete(message.id);
@@ -155,6 +172,24 @@ export class JsonRpcClient {
         entry.reject(new Error(`JSON-RPC error ${message.error.code}: ${message.error.message}`));
       else entry.resolve(message.result);
     });
+  }
+
+  private async serve(request: JsonRpcRequest): Promise<void> {
+    let response: JsonRpcMessage;
+    try {
+      if (this.handlers.request === undefined)
+        throw new RpcError(JSON_RPC.METHOD_NOT_FOUND, `Method not found: ${request.method}`);
+      const result = await this.handlers.request(request.method, request.params);
+      response = { jsonrpc: '2.0', id: request.id, result: result ?? null };
+    } catch (err) {
+      const code = err instanceof RpcError ? err.code : JSON_RPC.INTERNAL_ERROR;
+      response = {
+        jsonrpc: '2.0',
+        id: request.id,
+        error: { code, message: err instanceof Error ? err.message : String(err) },
+      };
+    }
+    await this.transport.send(response);
   }
 
   /** Send a request and await its response. */
@@ -173,7 +208,10 @@ export class JsonRpcClient {
     void this.transport.send({ jsonrpc: '2.0', method, ...(params !== undefined ? { params } : {}) });
   }
 
+  /** Close the transport and fail every in-flight request (no hung awaits). */
   close(): void {
+    for (const entry of this.pending.values()) entry.reject(new Error('JSON-RPC connection closed'));
+    this.pending.clear();
     this.transport.close();
   }
 }
