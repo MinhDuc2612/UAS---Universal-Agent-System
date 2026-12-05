@@ -31,9 +31,9 @@ import { z } from 'zod';
 import type { UasId } from '../../types/index.js';
 import type { ChatMessage } from '../../intelligence/providers/interface.js';
 import type { AgentStopReason } from '../../runtime/agent-loop.js';
-import type { UasRuntime } from '../../runtime/factory.js';
+import { runtimePolicy, type UasRuntime } from '../../runtime/factory.js';
 import { ToolExecutor, type Executor, type ToolResult } from '../../runtime/tool-executor.js';
-import { PermissionEngine, type Operation, type PermissionRule } from '../../security/permissions.js';
+import type { Operation, PermissionChecker, PermissionRule } from '../../security/permissions.js';
 import { Sandbox, type SandboxBackend } from '../../security/sandbox.js';
 import { JSON_RPC, RpcError, type McpTransport } from '../mcp/protocol.js';
 import { JsonRpcClient } from '../mcp/server.js';
@@ -163,7 +163,7 @@ function text(t: string): AcpContentBlock {
 interface EditorSession {
   readonly acp: AcpSession;
   readonly sandbox: Sandbox;
-  readonly permissions: PermissionEngine;
+  readonly permissions: PermissionChecker;
   readonly executor: ToolExecutor;
   /** Ops the user chose "Always reject" for (never asked again). */
   readonly rejected: Set<string>;
@@ -268,7 +268,7 @@ export class ZedAcpAgent {
       root: cwd,
       ...(this.options.sandboxBackend !== undefined ? { backend: this.options.sandboxBackend } : {}),
     });
-    const permissions = new PermissionEngine(this.options.permissions ?? editorPolicy());
+    const permissions = runtimePolicy(cwd, this.runtime.config, this.options.permissions ?? editorPolicy());
     const session: EditorSession = {
       acp: new AcpSession(id),
       sandbox,

@@ -24,6 +24,7 @@ import type { ContextManager } from './context-manager.js';
 import type { SessionStore } from './state.js';
 import type { TaskLifecycle } from './task-lifecycle.js';
 import type { Executor } from './tool-executor.js';
+import { toProviderErrorFromUnknown } from '../intelligence/providers/http.js';
 
 /** Minimal inference contract satisfied by `ProviderAdapter` and `ModelRouter`. */
 export interface InferenceEngine {
@@ -176,7 +177,7 @@ export class AgentLoop {
             iterations,
             usage: { inputTokens, outputTokens },
             stopReason: 'error',
-            error: `Provider error: ${String(err)}`,
+            error: `Provider error: ${toProviderErrorFromUnknown(err).message}`,
             sessionId,
             taskId,
             task,
@@ -248,7 +249,7 @@ export class AgentLoop {
         iterations,
         usage: { inputTokens, outputTokens },
         stopReason: 'error',
-        error: String(err),
+        error: toProviderErrorFromUnknown(err).message,
         sessionId,
         taskId,
       });

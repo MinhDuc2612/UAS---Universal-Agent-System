@@ -52,6 +52,17 @@ export const UasConfigSchema = z.object({
       z.object({ inputPerMTokens: z.number().nonnegative(), outputPerMTokens: z.number().nonnegative() })
     )
     .default({}),
+  /**
+   * DLP action per category for model calls that leave the machine (SG-011).
+   * Runtime default: block `secret` + `ssn`, all others `allow` (redaction
+   * silently changes code the model edits). Example: `{ "email": "redact" }`.
+   */
+  dlp: z
+    .partialRecord(
+      z.enum(['secret', 'email', 'phone', 'ssn', 'address', 'health', 'name']),
+      z.enum(['redact', 'block', 'allow'])
+    )
+    .default({}),
 });
 
 export type UasConfig = z.infer<typeof UasConfigSchema>;

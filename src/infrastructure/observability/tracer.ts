@@ -10,10 +10,10 @@
  * async race and is trivially testable. `readTrace` / `listTraces` provide the
  * query side: a trace is a plain JSONL file, so it is queryable by any tool.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { UasId } from '../../types/index.js';
-import { scrubSecrets } from './scrub.js';
+import { ensureLocalDir, scrubSecrets } from './scrub.js';
 import type { TraceEvent, TraceEventKind } from './types.js';
 
 export interface TracerOptions {
@@ -47,8 +47,8 @@ export class Tracer {
     this.actor = options.actor;
     const dir = options.dir ?? defaultTraceDir();
     this.filePath = join(dir, `${options.runId}.jsonl`);
-    // Ensure the project-scoped directory exists before the first write.
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    // Ensure the project-scoped directory exists (git-ignored) before the first write.
+    ensureLocalDir(dir);
     // Start the file fresh for this run (a new run = a new trace file).
     writeFileSync(this.filePath, '');
   }
