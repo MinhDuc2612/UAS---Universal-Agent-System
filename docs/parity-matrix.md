@@ -79,12 +79,12 @@
 | Permissions model | `tests/security/` | SG-001 | `src/security/permissions.ts` | ✅ | `tests/unit/permissions.test.ts` |
 | Sandbox | `docker/` | SG-002 | `src/security/sandbox.ts` | ✅ | `tests/unit/sandbox.test.ts` |
 | Secret rejection (vault) | — | SG-003 | `src/runtime/memory/secret-scanner.ts` | ✅ | `tests/unit/memory.test.ts` |
-| Central policy engine (permissions, delegation, resource limits, approvals) | — | SG-004 | `src/security/policy-engine.ts` | ✅ | `tests/unit/security/policy-engine.test.ts` |
+| Central policy engine (permissions, delegation, resource limits, approvals) | — | SG-004 | `src/security/policy-engine.ts` | ✅ | `tests/unit/security/policy-engine.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Identity | — | SG-005 | `src/security/identity.ts` | ⬜ | `tests/unit/security/identity.test.ts` |
 | Compliance | — | SG-006 | `src/security/compliance.ts` | ⬜ | `tests/unit/security/compliance.test.ts` |
 | Gates | `scripts/release-approval-gate.js` | SG-008 | `src/security/gates.ts` | ✅ | `tests/unit/gates.test.ts` |
-| Complete audit log (every agent action) | — | SG-012 | `src/security/audit-log.ts` | ✅ | `tests/unit/security/audit-log.test.ts` |
-| Local privacy filter + DLP (before any cloud call) | — | SG-011 | `src/security/dlp.ts` | ✅ | `tests/unit/security/dlp.test.ts` |
+| Complete audit log (every agent action) | — | SG-012 | `src/security/audit-log.ts` | ✅ | `tests/unit/security/audit-log.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
+| Local privacy filter + DLP (before any cloud call) | — | SG-011 | `src/security/dlp.ts` | ✅ | `tests/unit/security/dlp.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Enforced spending limits (task/user/team; money + quota) | — | SG-010 | `src/infrastructure/resource-cost/cost-engine.ts` | ✅ | `tests/unit/cost-engine.test.ts` |
 | Hooks engine | `hooks/` | IF-003 | `src/infrastructure/hooks/` | ✅ | `tests/unit/hooks.test.ts` |
 
@@ -95,11 +95,11 @@
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | ----------------- | ------------------------------------ | ---------- | ----------------------------------- | ------ | ------------------------------------------------- |
 | Config system | `config/` | IF-001 | `src/infrastructure/config/` | ✅ | `tests/unit/config.test.ts` |
-| Observability | `scripts/observability-readiness.js` | IF-002 | `src/infrastructure/observability/` | ✅ | `tests/unit/observability/*.test.ts` + `tests/integration/observability.test.ts` |
+| Observability | `scripts/observability-readiness.js` | IF-002 | `src/infrastructure/observability/` | ✅ | `tests/unit/observability/*.test.ts` + `tests/integration/observability.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Notifications | — | IF-003 | `src/infrastructure/notifications/` | ⬜ | `tests/unit/infrastructure/notifications.test.ts` |
 | Distributed infra | — | IF-004 | `src/infrastructure/distributed/` | ⬜ | — |
 | Environment | — | IF-005 | `src/infrastructure/environment/` | ⬜ | `tests/unit/infrastructure/environment.test.ts` |
-| Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` |
+| Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Offline sync | — | IF-009 | `src/infrastructure/offline-sync/` | ✅ | `tests/integration/offline.test.ts` + `tests/offline/offline-guarantee.test.ts` |
 
 ---
@@ -175,7 +175,7 @@
 | Prompts (registry, templates, versioning) | IN-006 | `src/intelligence/prompts/` | ⬜ | — |
 | Browser automation | IN-008 | `src/intelligence/browser/` | ⬜ | — |
 | Universal provider auth interface (API-key P0) | IN-014 | `src/intelligence/providers/auth.ts` | ✅ | `tests/unit/provider-auth.test.ts` |
-| Data residency enforcement (no data leaves machine without a user-chosen endpoint) | IN-017 | `src/security/residency.ts` | ✅ | `tests/unit/security/residency.test.ts` + `tests/integration/residency.test.ts` |
+| Data residency enforcement (no data leaves machine without a user-chosen endpoint) | IN-017 | `src/security/residency.ts` | ✅ | `tests/unit/security/residency.test.ts` + `tests/integration/residency.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Cost optimization engine (spending limits, cost attribution, savings reports) | IN-016 | `src/infrastructure/resource-cost/cost-engine.ts` | ✅ | `tests/unit/cost-engine.test.ts` |
 
 ---

@@ -35,6 +35,8 @@ export interface RunObserverOptions {
   readonly storage?: StorageBackend;
   /** The project-scoped audit directory (SG-012). Defaults to `<cwd>/.uas/audit`. */
   readonly auditDir?: string;
+  /** An open audit log to share (wins over `auditDir`). */
+  readonly audit?: AuditLog;
 }
 
 /**
@@ -66,10 +68,12 @@ export class RunObserver {
       runId: this.runId,
       tracer: this.tracer,
     });
-    this.audit = new AuditLog({
-      dir: options.auditDir ?? defaultAuditDir(),
-      ...(options.actor !== undefined ? { actor: options.actor } : {}),
-    });
+    this.audit =
+      options.audit ??
+      new AuditLog({
+        dir: options.auditDir ?? defaultAuditDir(),
+        ...(options.actor !== undefined ? { actor: options.actor } : {}),
+      });
   }
 
   /** The path of the trace file on disk. */

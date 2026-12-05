@@ -35,7 +35,7 @@ import {
 import { knownModels } from './capabilities.js';
 import { ApiKeyAuth, NoAuth, type ProviderAuth } from './auth.js';
 
-const DEFAULT_BASE_URL = 'https://api.openai.com';
+export const DEFAULT_BASE_URL = 'https://api.openai.com';
 
 export interface OpenAIOptions {
   /**

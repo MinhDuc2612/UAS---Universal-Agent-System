@@ -364,11 +364,20 @@ export class PolicyEngine {
     let best: { rank: number; result: PermissionResult; layer: string } | undefined;
     for (const { name, engine } of this.layers) {
       const result = engine.evaluate(op);
+      // A layer with no rule for this op has no opinion (so a policy file can
+      // hold just one deny rule). Every layer silent → default-deny below.
+      if (result.rule === undefined && result.decision === 'deny') continue;
       const rank = DECISION_RANK[result.decision];
       if (!best || rank > best.rank) best = { rank, result, layer: name };
     }
     if (!best) {
-      return { decision: 'deny', reason: 'No policy layers configured; default-deny.' };
+      return { decision: 'deny', reason: `Default-deny: no policy rule for ${op.kind} "${op.target}".` };
+    }
+    // SG-008: a write to a protected config file (.env, package.json, CI
+    // workflows, ...) needs an explicit approval even when the rules allow it.
+    if (best.result.decision === 'allow' && op.kind === 'file' && op.action === 'write') {
+      const gate = this.gates.checkConfigWrite(op.target);
+      if (!gate.allowed) return { decision: 'approval-required', reason: gate.reason, layer: 'gates' };
     }
     return { ...best.result, layer: best.layer };
   }
@@ -381,6 +390,7 @@ export class PolicyEngine {
   /** Grant an explicit approval for a specific operation (all layers). */
   approve(kind: Operation['kind'], target: string, action?: string, reason?: string): void {
     for (const { engine } of this.layers) engine.approve(kind, target, action);
+    if (kind === 'file' && action === 'write') this.gates.approve('config', target, reason ?? 'approved', this.actor);
     this.audit?.recordAction('approval.decision', {
       ...(this.actor !== undefined ? { actor: this.actor } : {}),
       target: `${kind}:${action ?? ''}:${target}`,

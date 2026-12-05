@@ -57,6 +57,9 @@ export interface Operation {
 
 export type PermissionDecision = 'allow' | 'deny' | 'approval-required';
 
+/** What the tool executor needs from a permission engine (PermissionEngine or PolicyEngine). */
+export type PermissionChecker = Pick<PermissionEngine, 'evaluate' | 'isAllowed' | 'approve' | 'revoke'>;
+
 export interface PermissionResult {
   decision: PermissionDecision;
   /** The rule that decided (undefined when default-deny applied). */
