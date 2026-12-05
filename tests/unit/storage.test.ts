@@ -63,6 +63,18 @@ describe('storage abstraction', () => {
     }
   });
 
+  it('sqlite backend creates a missing home dir on first run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uas-storage-'));
+    try {
+      const backend = createStorage({ backend: 'sqlite', sqlitePath: join(dir, 'fresh', '.uas', 'uas.sqlite') });
+      backend.set('first', true);
+      expect(backend.get('first')).toBe(true);
+      backend.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('createStorage requires sqlitePath for sqlite backend', () => {
     expect(() => createStorage({ backend: 'sqlite' })).toThrow(/sqlitePath/);
   });

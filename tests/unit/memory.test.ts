@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
@@ -139,5 +139,27 @@ describe('secret scanner (SG-003)', () => {
     expect(parsed.title).toBe('RT');
     expect(parsed.tags).toEqual(['a', 'b']);
     expect(parsed.body).toBe('round trip body');
+  });
+});
+
+describe('MemoryVault — portable index (IF-009)', () => {
+  it('stores index paths relative to rootDir, so a moved memory folder still reads', () => {
+    const storage = createStorage({ backend: 'memory' });
+    const first = new MemoryVault({ rootDir: join(dir, 'old-home'), storage });
+    first.save({ id: 'mem_portable', title: 'Portable', body: 'Moves with its folder.' });
+    expect(storage.get<{ path: string }>('vault/mem_portable')?.path).toBe('project/notes/mem_portable.md');
+
+    renameSync(join(dir, 'old-home'), join(dir, 'new-home'));
+    const moved = new MemoryVault({ rootDir: join(dir, 'new-home'), storage });
+    expect(moved.read('mem_portable').memory.body).toBe('Moves with its folder.');
+  });
+
+  it('rebuildIndex throws on a broken file without wiping the index', () => {
+    vault.save({ id: 'mem_keep_me', title: 'Keep', body: 'Status must survive.' });
+    vault.supersede('mem_keep_me', { id: 'mem_newer_one', title: 'Newer', body: 'Replaces it.' });
+    writeFileSync(join(dir, 'vault', 'project', 'notes', 'mem_broken_file.md'), 'not a memory');
+
+    expect(() => vault.rebuildIndex()).toThrow();
+    expect(vault.read('mem_keep_me').status).toBe('superseded');
   });
 });

@@ -100,7 +100,7 @@
 | Distributed infra | — | IF-004 | `src/infrastructure/distributed/` | ⬜ | — |
 | Environment | — | IF-005 | `src/infrastructure/environment/` | ⬜ | `tests/unit/infrastructure/environment.test.ts` |
 | Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` |
-| Offline sync | — | IF-007 | `src/infrastructure/offline-sync/` | ⬜ | `tests/integration/offline.test.ts` |
+| Offline sync | — | IF-009 | `src/infrastructure/offline-sync/` | ✅ | `tests/integration/offline.test.ts` + `tests/offline/offline-guarantee.test.ts` |
 
 ---
 
@@ -188,12 +188,12 @@
 | Runtime & Providers | 15 | 14 | 0 | 1 | 0 |
 | Ecosystem & Import | 12 | 4 | 0 | 8 | 0 |
 | Security & Governance | 10 | 8 | 0 | 2 | 0 |
-| Infrastructure | 7 | 3 | 0 | 4 | 0 |
+| Infrastructure | 7 | 4 | 0 | 3 | 0 |
 | Interoperability | 11 | 4 | 0 | 7 | 0 |
 | Control Center | 11 | 1 | 0 | 10 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
 | Intelligence (beyond ECC) | 6 | 2 | 0 | 3 | 0 |
-| **Total** | **94** | **43** | **0** | **51** | **0** |
+| **Total** | **94** | **44** | **0** | **50** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
