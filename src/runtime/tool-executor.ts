@@ -319,7 +319,7 @@ export const BUILTIN_TOOLS: readonly Tool[] = [readTool, writeTool, editTool, ba
  * Optional approval callback for `approval-required` operations. May be async
  * (e.g. an editor permission round-trip over ACP).
  */
-export type Approver = (op: Operation) => boolean | Promise<boolean>;
+export type Approver = (op: Operation, reason?: string) => boolean | Promise<boolean>;
 
 export interface ToolExecutorOptions {
   /** The project root. All file paths are resolved relative to this. */
@@ -391,7 +391,7 @@ export class ToolExecutor {
       return { ok: false, output: '', error: `Denied by policy: ${decision.reason}` };
     }
     if (decision.decision === 'approval-required') {
-      const approved = (await this.approver?.(op)) ?? false;
+      const approved = (await this.approver?.(op, decision.reason)) ?? false;
       if (!approved) {
         return { ok: false, output: '', error: `Approval required (not granted): ${decision.reason}` };
       }

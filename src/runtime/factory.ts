@@ -12,6 +12,7 @@
  * production use.
  */
 import { join, resolve } from 'node:path';
+import type { BudgetLimits, BudgetUsage } from '../infrastructure/resource-cost/budget.js';
 import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
@@ -84,6 +85,8 @@ export interface UasRuntime {
   listProviders(): readonly UasId[];
   /** All models across registered providers. */
   listModels(): Promise<readonly ModelInfo[]>;
+  /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
+  usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -400,6 +403,9 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       const p = options.provider;
       if ('listModels' in p) return (p as ProviderAdapter).listModels();
       return [];
+    },
+    usage() {
+      return { used: policy.resourceUsage, limits: policy.resourceLimits };
     },
     close() {
       storage.close();

@@ -49,6 +49,11 @@ jobs:
       - name: Dashboard typecheck + build
         run: npm run dashboard:build
 
+      - name: Dashboard E2E (Playwright, Chromium)
+        run: |
+          npx -w dashboard playwright install --with-deps chromium
+          npm run dashboard:e2e
+
   security:
     runs-on: ubuntu-latest
     steps:

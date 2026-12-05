@@ -40,3 +40,7 @@ coverage/
 UASplan.md
 memory.md
 UAS Dashboard v3.html
+
+# Playwright output
+dashboard/test-results/
+dashboard/playwright-report/
