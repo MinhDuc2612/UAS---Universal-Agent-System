@@ -29,17 +29,17 @@ export function App() {
   const [view, setView] = useState<ViewKey>('status');
   const { theme, toggle } = useTheme();
   const { state, refresh } = useConnection();
-  const [providers, setProviders] = useState<readonly UasId[]>([]);
+  const [remote, setRemote] = useState<readonly UasId[]>([]);
 
   useEffect(() => {
     if (state !== 'connected') return;
     api
       .providers()
-      .then((p) => setProviders(p.providers))
+      .then((p) => setRemote(p.remote))
       .catch(() => {});
   }, [state]);
 
-  const mode = footerMode(state, providers);
+  const mode = footerMode(state, remote);
 
   // While the API is unreachable, mark the document so the session side panel
   // dims and live actions lock (v3 rule 2).

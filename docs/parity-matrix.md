@@ -127,7 +127,7 @@
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
-| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ | `tests/integration/control/dashboard.test.ts` |
+| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | 🟡 core views + `uas serve`; open: hardware auto-detect, Resources/Doctor/Cost cards, approval gate, Playwright E2E | `tests/integration/control/dashboard.test.ts` + `dashboard/src/**/*.test.ts(x)` |
 | Status line | `docs/STATUSLINE.md` | CC-003 | `src/control/cli/commands/status.ts` | ⬜ | — |
 | Control pane | `scripts/control-pane.js` | CC-004 | `src/control/cli/commands/control.ts` | ⬜ | — |
 | Work items | `scripts/work-items.js` | CC-005 | `src/control/cli/commands/work-items.ts` | ⬜ | — |

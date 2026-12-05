@@ -112,6 +112,34 @@ describe('CC-002 integration: dashboard served by the UAS API', () => {
     expect(body).not.toContain('top-secret');
   });
 
+  it('with an API key: the dashboard page opens, the API needs the key', async () => {
+    const keyed = new UasApiServer({ runtime, port: 0, staticDir: dist, apiKey: 'k-123' });
+    const keyedBase = keyed.baseUrl(await keyed.listen());
+    try {
+      expect((await fetch(`${keyedBase}/`)).status).toBe(200);
+      expect((await fetch(`${keyedBase}/api/v1/status`)).status).toBe(401);
+      const ok = await fetch(`${keyedBase}/api/v1/status`, { headers: { authorization: 'Bearer k-123' } });
+      expect(ok.status).toBe(200);
+    } finally {
+      await keyed.close();
+    }
+  });
+
+  it('answers an unknown API path with a JSON 404, not the dashboard page', async () => {
+    const res = await fetch(`${base}/api/v1/nope`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('application/json');
+  });
+
+  it('lists which providers send data off this machine', async () => {
+    const body = (await (await fetch(`${base}/api/v1/providers`)).json()) as {
+      providers: string[];
+      remote: string[];
+    };
+    // The mock provider has no known endpoint, so it counts as remote.
+    expect(body.remote).toEqual(body.providers);
+  });
+
   it('keeps /health and /api/v1/status reachable from the same origin', async () => {
     const health = (await (await fetch(`${base}/health`)).json()) as { status: string };
     expect(health.status).toBe('ok');

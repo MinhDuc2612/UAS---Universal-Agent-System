@@ -10,19 +10,40 @@ import type { HealthInfo, MemoryHit, ModelInfo, SessionDetail, SessionSummary, S
 
 const BASE: string = (import.meta.env.VITE_UAS_API_BASE as string | undefined) ?? '';
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { headers: { 'content-type': 'application/json' } });
+/**
+ * `uas serve` prints a link with `#token=<key>`. Keep the key for this tab
+ * (sessionStorage), take it out of the address bar, and send it as a Bearer
+ * header on every call.
+ */
+function readApiKey(): string | null {
+  const fromLink = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  if (fromLink !== null && fromLink !== '') {
+    sessionStorage.setItem('uas.apiKey', fromLink);
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+  return sessionStorage.getItem('uas.apiKey');
+}
+const API_KEY = readApiKey();
+
+function headers(): Record<string, string> {
+  return { 'content-type': 'application/json', ...(API_KEY !== null ? { authorization: `Bearer ${API_KEY}` } : {}) };
+}
+
+function check(res: Response, path: string): void {
+  if (res.status === 401)
+    throw new Error('UAS API 401: open the dashboard link that `uas serve` printed (it holds the key).');
   if (!res.ok) throw new Error(`UAS API ${res.status} on ${path}`);
+}
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { headers: headers() });
+  check(res, path);
   return (await res.json()) as T;
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`UAS API ${res.status} on ${path}`);
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+  check(res, path);
   return (await res.json()) as T;
 }
 
@@ -33,7 +54,7 @@ export const api = {
   status(): Promise<StatusInfo> {
     return get('/api/v1/status');
   },
-  providers(): Promise<{ providers: readonly UasId[] }> {
+  providers(): Promise<{ providers: readonly UasId[]; remote: readonly UasId[] }> {
     return get('/api/v1/providers');
   },
   models(): Promise<{ models: readonly ModelInfo[] }> {

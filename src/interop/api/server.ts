@@ -27,7 +27,8 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
-import type { UasRuntime } from '../../runtime/factory.js';
+import { providerEndpoint, type UasRuntime } from '../../runtime/factory.js';
+import { isLocalDestination } from '../../security/residency.js';
 
 export interface ApiServerOptions {
   /** The composed runtime to serve. */
@@ -205,7 +206,9 @@ export class UasApiServer {
 
   private authorized(req: IncomingMessage, path: string): boolean {
     if (this.apiKey === undefined) return true;
-    if (path === '/health') return true; // liveness is open
+    // Only the API needs the key: /health and the dashboard files hold no data,
+    // and a browser cannot send a header when it opens the dashboard page.
+    if (!path.startsWith('/api/')) return true;
     const given = Buffer.from(req.headers['authorization'] ?? '');
     const expected = Buffer.from(`Bearer ${this.apiKey}`);
     return given.length === expected.length && timingSafeEqual(given, expected);
@@ -267,7 +270,13 @@ export class UasApiServer {
     }
 
     if (path === '/api/v1/providers') {
-      return sendJson(res, 200, { providers: this.runtime.listProviders() });
+      const providers = this.runtime.listProviders();
+      // Providers whose endpoint is off this machine (an unknown endpoint counts as remote).
+      const remote = providers.filter((id) => {
+        const url = providerEndpoint(this.runtime.config, id);
+        return url === undefined || !isLocalDestination(url);
+      });
+      return sendJson(res, 200, { providers, remote });
     }
 
     if (path === '/api/v1/models') {
@@ -315,8 +324,9 @@ export class UasApiServer {
     }
 
     // Static files (the built dashboard, M10). Only GET, only when a static
-    // directory is configured, and only for non-API paths.
-    if (this.staticDir !== undefined && method === 'GET') {
+    // directory is configured, and only for non-API paths (an unknown API
+    // path is a JSON 404, never the SPA page).
+    if (this.staticDir !== undefined && method === 'GET' && !path.startsWith('/api/')) {
       if (this.serveStatic(res, path)) return;
     }
 
@@ -347,7 +357,10 @@ export class UasApiServer {
   private sendFile(res: ServerResponse, file: string): boolean {
     const type = MIME_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
     res.writeHead(200, { 'content-type': type });
-    createReadStream(file).pipe(res);
+    // A file removed between stat and read must not crash the server.
+    createReadStream(file)
+      .on('error', () => res.destroy())
+      .pipe(res);
     return true;
   }
 

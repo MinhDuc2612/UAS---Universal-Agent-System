@@ -28,17 +28,13 @@ describe('footerMode (v3 rule 8)', () => {
     expect(footerMode('connecting', [])).toBe('disconnected');
   });
 
-  it('is local-only when there are no providers', () => {
+  it('is local-only when no provider is remote', () => {
     expect(footerMode('connected', [])).toBe('local-only');
   });
 
-  it('is local-only when every provider is local (ollama)', () => {
-    expect(footerMode('connected', ['ollama'])).toBe('local-only');
-  });
-
-  it('is hybrid when any remote provider is present', () => {
-    expect(footerMode('connected', ['ollama', 'anthropic'])).toBe('hybrid');
-    expect(footerMode('connected', ['openai'])).toBe('hybrid');
+  it('is hybrid when the server reports any remote provider', () => {
+    expect(footerMode('connected', ['anthropic'])).toBe('hybrid');
+    expect(footerMode('connected', ['ollama'])).toBe('hybrid'); // Ollama on another machine
   });
 });
 

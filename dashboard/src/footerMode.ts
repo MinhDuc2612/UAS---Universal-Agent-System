@@ -4,12 +4,11 @@ export type FooterMode = 'local-only' | 'hybrid' | 'disconnected';
 
 /**
  * Runtime mode for the footer (v3 rule 8): disconnected when unreachable;
- * local-only when every provider is local (Ollama); hybrid when any remote
- * provider is present.
+ * hybrid when any provider's endpoint is off this machine (the server decides
+ * from each endpoint: a LAN Ollama is remote, a localhost OpenAI-compatible
+ * server is local); otherwise local-only.
  */
-export function footerMode(state: string, providers: readonly UasId[]): FooterMode {
+export function footerMode(state: string, remoteProviders: readonly UasId[]): FooterMode {
   if (state !== 'connected') return 'disconnected';
-  if (providers.length === 0) return 'local-only';
-  const hasRemote = providers.some((p) => p !== 'ollama');
-  return hasRemote ? 'hybrid' : 'local-only';
+  return remoteProviders.length > 0 ? 'hybrid' : 'local-only';
 }
