@@ -3,3 +3,4 @@
 af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/ecosystem-validation.test.ts:generic-api-key:54
 af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/memory.test.ts:aws-access-token:104
 af29fd33199c01b78bf8121be3bbb35bdcc9bb53:tests/unit/security/dlp.test.ts:generic-api-key:24
+8f63e1e455ce795ab1507bd3557f9eaf57af60b3:tests/unit/ecosystem/importer.test.ts:generic-api-key:45
