@@ -19,9 +19,9 @@
  * requirements (SG-011 DLP, IN-017 residency, SG-010 spending, IF-013 SIEM
  * export, SG-019 compliance reports) build on.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { scrubSecrets } from '../infrastructure/observability/scrub.js';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { ensureLocalDir, scrubSecrets } from '../infrastructure/observability/scrub.js';
 
 /** The canonical action types an audit entry can record (SG-012). */
 export const AUDIT_ACTION_TYPES = Object.freeze([
@@ -104,9 +104,8 @@ export class AuditLog {
 
   constructor(options: AuditLogOptions = {}) {
     this.actor = options.actor;
-    const dir = options.dir ?? defaultAuditDir();
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    this.filePath = join(dir, 'audit.jsonl');
+    // The folder is made on the first write, so opening the log leaves no trace.
+    this.filePath = join(options.dir ?? defaultAuditDir(), 'audit.jsonl');
     this.entries = this.load();
     this.seq = this.entries.length;
   }
@@ -142,6 +141,7 @@ export class AuditLog {
       ...(entry.context !== undefined ? { context: scrubSecrets(entry.context) as Record<string, unknown> } : {}),
     };
     this.entries.push(recorded);
+    ensureLocalDir(dirname(this.filePath));
     appendFileSync(this.filePath, `${JSON.stringify(recorded)}\n`, 'utf8');
     return recorded;
   }

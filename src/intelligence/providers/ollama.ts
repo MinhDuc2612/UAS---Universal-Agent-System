@@ -35,7 +35,7 @@ import {
 import { detectProfile } from './capabilities.js';
 import { NoAuth, type ProviderAuth } from './auth.js';
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
+export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
 
 export interface OllamaOptions {
   /**

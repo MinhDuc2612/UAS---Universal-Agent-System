@@ -13,7 +13,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import type { ToolDefinition, ToolParameterSchema } from '../intelligence/providers/interface.js';
-import { matchGlob, type PermissionEngine, type Operation } from '../security/permissions.js';
+import { matchGlob, type PermissionChecker, type Operation } from '../security/permissions.js';
 import type { Sandbox } from '../security/sandbox.js';
 
 /** Result of a single tool invocation. */
@@ -326,8 +326,8 @@ export interface ToolExecutorOptions {
   readonly root: string;
   /** File-scoping + command isolation (SG-002). */
   readonly sandbox: Sandbox;
-  /** Permission policy (SG-001). */
-  readonly permissions: PermissionEngine;
+  /** Permission policy (SG-001), or the central policy engine (SG-004). */
+  readonly permissions: PermissionChecker;
   /** Tools to register. Defaults to the six built-ins. */
   readonly tools?: readonly Tool[];
   /**
@@ -345,7 +345,7 @@ export interface ToolExecutorOptions {
 export class ToolExecutor {
   private readonly tools: Map<string, Tool>;
   private readonly ctx: ToolContext;
-  private readonly permissions: PermissionEngine;
+  private readonly permissions: PermissionChecker;
   private readonly approver: Approver | undefined;
 
   constructor(options: ToolExecutorOptions) {

@@ -15,6 +15,7 @@
  *   local Ollama) cost 0. Every completed call appends a `CostEntry`.
  */
 import type { ChatRequest, ChatResponse, ProviderAdapter, StreamEvent, UasId } from './interface.js';
+import { toProviderErrorFromUnknown } from './http.js';
 
 /** Model id a caller sends when it names no model; replaced by `defaultModel`. */
 export const DEFAULT_MODEL = 'default';
@@ -160,7 +161,9 @@ export class ModelRouter {
         lastError = err;
       }
     }
-    throw lastError instanceof Error ? lastError : new Error(`ModelRouter: all providers failed: ${String(lastError)}`);
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`ModelRouter: all providers failed: ${toProviderErrorFromUnknown(lastError).message}`);
   }
 
   /**
@@ -203,7 +206,9 @@ export class ModelRouter {
       }
       // Fall through to the next candidate.
     }
-    throw lastError instanceof Error ? lastError : new Error(`ModelRouter: all providers failed: ${String(lastError)}`);
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`ModelRouter: all providers failed: ${toProviderErrorFromUnknown(lastError).message}`);
   }
 
   /** All cost entries, in call order. */

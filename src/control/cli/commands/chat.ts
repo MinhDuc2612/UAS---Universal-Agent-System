@@ -6,7 +6,7 @@
  * turn, and prints the assistant reply. Exit code 0 on success, 1 on failure.
  */
 import type { AgentResult } from '../../../runtime/agent-loop.js';
-import { flagString, runtimeFor } from '../index.js';
+import { askOnTerminal, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
 
 export const chatCommand: Command = {
@@ -19,7 +19,7 @@ export const chatCommand: Command = {
       ctx.err('Usage: uas chat "<message>"');
       return 2;
     }
-    const { runtime, close } = runtimeFor(ctx);
+    const { runtime, close } = runtimeFor(ctx, askOnTerminal);
     try {
       const result: AgentResult = await runtime.runTask({
         task: message,
