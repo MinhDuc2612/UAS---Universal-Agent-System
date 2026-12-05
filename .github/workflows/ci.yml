@@ -43,6 +43,12 @@ jobs:
       - name: Parity tests
         run: npm run parity
 
+      - name: Dashboard tests
+        run: npm run dashboard:test
+
+      - name: Dashboard typecheck + build
+        run: npm run dashboard:build
+
   security:
     runs-on: ubuntu-latest
     steps:

@@ -108,6 +108,15 @@ describe('CC-001 integration: uas CLI commands', () => {
     expect(captured.out.join('\n')).toContain('use blue-green deploys');
   });
 
+  it('serve: refuses a bad --port before starting anything', async () => {
+    for (const port of ['abc', '70000', '1.5', '']) {
+      captured.err = [];
+      const code = await cli.execute('serve', ['--port', port], ctxFor(runtime, root, captured));
+      expect(code).toBe(2);
+      expect(captured.err.join('\n')).toContain('Invalid --port');
+    }
+  });
+
   it('status: prints cwd, providers, and counts, exit 0', async () => {
     const code = await cli.execute('status', [], ctxFor(runtime, root, captured));
     expect(code).toBe(0);

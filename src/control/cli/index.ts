@@ -3,7 +3,7 @@
  *
  * The `uas` command-line entry point. A dependency-free argument parser and a
  * command dispatcher. Commands: `run`, `chat`, `memory`, `status`, `doctor`,
- * `acp` (ACP v1 agent server for Zed).
+ * `acp` (ACP v1 agent server for Zed), `serve` (API + dashboard server).
  *
  * The CLI is headless: it builds a runtime from layered config, runs the agent
  * loop, and prints results. It respects the same permission + sandbox boundary
@@ -23,6 +23,7 @@ import { memoryCommand } from './commands/memory.js';
 import { statusCommand } from './commands/status.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
+import { serveCommand } from './commands/serve.js';
 import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
@@ -175,6 +176,7 @@ export function createCli(): UasCli {
     .register(statusCommand)
     .register(doctorCommand)
     .register(acpCommand)
+    .register(serveCommand)
     .register(backupCommand)
     .register(restoreCommand)
     .register(syncCommand);
