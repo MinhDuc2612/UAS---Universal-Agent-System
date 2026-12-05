@@ -1,7 +1,8 @@
 /**
  * E2E test server: the real UAS API server + the built dashboard, with a
  * scripted model (no network, no key) that asks once to write package.json
- * so the approval gate shows up. Started by playwright.config.ts.
+ * so the approval gate shows up. Playwright runs it as `globalSetup` (it
+ * compiles TypeScript itself, so no tsx download is needed).
  */
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ export const E2E_ROOT = join(tmpdir(), 'uas-dashboard-e2e');
 export const E2E_KEY = 'e2e-key';
 export const E2E_PORT = 4799;
 
-async function main(): Promise<void> {
+export default async function startE2EServer(): Promise<() => Promise<void>> {
   rmSync(E2E_ROOT, { recursive: true, force: true });
   mkdirSync(E2E_ROOT, { recursive: true });
 
@@ -56,10 +57,8 @@ async function main(): Promise<void> {
     staticDir: resolve(import.meta.dirname, '..', 'dist'),
   });
   await server.listen();
-  process.stdout.write(`e2e server on ${server.baseUrl(E2E_PORT)}\n`);
-}
-
-// Run only when started as a script (the spec imports the constants).
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  void main();
+  return async () => {
+    await server.close();
+    runtime.close();
+  };
 }

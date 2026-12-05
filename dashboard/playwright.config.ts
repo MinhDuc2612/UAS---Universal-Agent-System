@@ -15,10 +15,6 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'npx tsx e2e/server.ts',
-    url: 'http://127.0.0.1:4799/health',
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  // The real UAS API server + built dashboard, started in the runner process.
+  globalSetup: './e2e/server.ts',
 });
