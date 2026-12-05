@@ -6,7 +6,16 @@
  * as the API (`uas serve`) and in dev (Vite proxy). An explicit base can be
  * supplied via `VITE_UAS_API_BASE`.
  */
-import type { HealthInfo, MemoryHit, ModelInfo, SessionDetail, SessionSummary, StatusInfo, UasId } from './types';
+import type {
+  HardwareInfo,
+  HealthInfo,
+  MemoryHit,
+  ModelInfo,
+  SessionDetail,
+  SessionSummary,
+  StatusInfo,
+  UasId,
+} from './types';
 
 const BASE: string = (import.meta.env.VITE_UAS_API_BASE as string | undefined) ?? '';
 
@@ -56,6 +65,9 @@ export const api = {
   },
   providers(): Promise<{ providers: readonly UasId[]; remote: readonly UasId[] }> {
     return get('/api/v1/providers');
+  },
+  hardware(): Promise<HardwareInfo> {
+    return get('/api/v1/hardware');
   },
   models(): Promise<{ models: readonly ModelInfo[] }> {
     return get('/api/v1/models');

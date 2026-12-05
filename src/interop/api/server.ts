@@ -10,7 +10,8 @@
  * Endpoints:
  *   GET  /health              — liveness (no auth)
  *   GET  /api/v1/status       — runtime status (providers, counts, cwd)
- *   GET  /api/v1/providers    — registered provider ids
+ *   GET  /api/v1/providers    — registered provider ids + which are remote
+ *   GET  /api/v1/hardware     — detected memory, GPUs, CPU, Ollama loaded models
  *   GET  /api/v1/models       — models across providers
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
@@ -29,6 +30,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import { providerEndpoint, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
+import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
 
 export interface ApiServerOptions {
   /** The composed runtime to serve. */
@@ -277,6 +279,15 @@ export class UasApiServer {
         return url === undefined || !isLocalDestination(url);
       });
       return sendJson(res, 200, { providers, remote });
+    }
+
+    if (path === '/api/v1/hardware') {
+      // Loaded models describe this machine only when Ollama runs here.
+      const ollama = this.runtime.listProviders().includes('ollama')
+        ? providerEndpoint(this.runtime.config, 'ollama')
+        : undefined;
+      const local = ollama !== undefined && isLocalDestination(ollama);
+      return sendJson(res, 200, await detectHardware(local ? { ollamaUrl: ollama } : {}));
     }
 
     if (path === '/api/v1/models') {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { StatusInfo } from '../api/types';
+import { ResourcesCard } from './ResourcesCard';
 
 /**
  * Status view (CC-002). Shows runtime status: working directory, provider
@@ -61,6 +62,8 @@ export function StatusView() {
           </div>
         </div>
       </div>
+
+      <ResourcesCard />
 
       <div className="card">
         <h2>Working directory</h2>

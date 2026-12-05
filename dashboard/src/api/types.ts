@@ -31,6 +31,25 @@ export interface StatusInfo {
   activeTasks: number;
 }
 
+/** `GET /api/v1/hardware` — what the machine has; an absent field means "not detected". */
+export interface GpuInfo {
+  vendor: 'nvidia' | 'amd' | 'apple';
+  index: number;
+  name: string;
+  totalBytes?: number;
+  usedBytes?: number;
+  utilizationPct?: number;
+  temperatureC?: number;
+}
+
+export interface HardwareInfo {
+  memory: { kind: 'unified' | 'discrete'; totalBytes: number; freeBytes: number; gpuLimitBytes?: number };
+  cpu: { model: string; cores: number; load1: number; temperatureC?: number };
+  gpus: readonly GpuInfo[];
+  /** Models Ollama holds in memory; absent when Ollama does not run on this machine. */
+  loadedModels?: readonly { name: string; sizeBytes: number; vramBytes: number }[];
+}
+
 export interface SessionSummary {
   id: UasId;
   createdAt: number;

@@ -25,6 +25,15 @@ export function SessionsView() {
     };
   }, []);
 
+  // Esc closes the side panel.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   async function openSession(id: string) {
     setLoadingDetail(true);
     try {
@@ -62,7 +71,11 @@ export function SessionsView() {
                   key={s.id}
                   className="clickable"
                   aria-selected={selected?.id === s.id}
+                  tabIndex={0}
                   onClick={() => void openSession(s.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void openSession(s.id);
+                  }}
                 >
                   <td className="mono">{shortId(s.id)}</td>
                   <td>{s.model ?? '—'}</td>

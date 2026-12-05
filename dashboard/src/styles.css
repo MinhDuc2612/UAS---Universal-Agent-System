@@ -505,3 +505,8 @@ body.disconnected .panel {
 .state.error {
   color: var(--err);
 }
+
+/* Something the user should know about, not an error (e.g. a model spilling to RAM). */
+.warn {
+  color: var(--warn);
+}
