@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -145,5 +145,37 @@ describe('tool executor (RT-002)', () => {
 
   it('BUILTIN_TOOLS has six entries', () => {
     expect(BUILTIN_TOOLS).toHaveLength(6);
+  });
+
+  it('edit keeps $ sequences in newText literal', async () => {
+    await writeFile(join(root, 'run.sh'), 'echo X; done\n');
+    const r = await executor.execute('edit', { path: 'run.sh', oldText: 'X', newText: "$$PID $'\\n' $&" });
+    expect(r.ok).toBe(true);
+    expect(await readFile(join(root, 'run.sh'), 'utf8')).toBe("echo $$PID $'\\n' $&; done\n");
+  });
+
+  it('edit refuses an empty oldText', async () => {
+    await writeFile(join(root, 'a.txt'), 'abc');
+    const r = await executor.execute('edit', { path: 'a.txt', oldText: '', newText: 'Z', replaceAll: true });
+    expect(r.ok).toBe(false);
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('abc');
+  });
+
+  it('grep and search skip files a deny rule protects', async () => {
+    await writeFile(join(root, '.env'), 'API_KEY=hunter2');
+    await writeFile(join(root, 'notes.txt'), 'API_KEY goes in .env');
+    const guarded = new ToolExecutor({
+      root,
+      sandbox: new Sandbox({ root, backend: new NullSandbox() }),
+      permissions: new PermissionEngine([
+        { name: 'deny-env', effect: 'deny', kind: 'file', match: '**/.env' },
+        ...permissivePolicy(),
+      ]),
+    });
+    const grep = await guarded.execute('grep', { pattern: 'API_KEY' });
+    expect(grep.output).toContain('notes.txt');
+    expect(grep.output).not.toContain('hunter2');
+    const search = await guarded.execute('search', { pattern: '**' });
+    expect(search.output).not.toContain('.env');
   });
 });

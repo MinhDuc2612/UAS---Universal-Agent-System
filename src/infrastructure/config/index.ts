@@ -6,7 +6,9 @@
  *   defaults < global file < project file < environment variables
  *
  * - Global file:  `<globalDir>/config.json` (default `~/.uas/config.json`)
- * - Project file: `<cwd>/.uas/config.json`
+ * - Project file: `<cwd>/.uas/config.json` — may set only `PROJECT_KEYS`. A
+ *   cloned repo must not redirect API keys, storage, or model traffic, so
+ *   any other key there is ignored with a warning.
  * - Env overrides: `UAS_HOME_DIR`, `UAS_STORAGE_BACKEND`, `UAS_STORAGE_PATH`, `UAS_LOG_LEVEL`
  *
  * Security: `redactConfig` masks sensitive values so config is safe to log.
@@ -20,13 +22,36 @@ export const UasConfigSchema = z.object({
   homeDir: z.string().default('~/.uas'),
   storage: z
     .object({
-      backend: z.enum(['sqlite', 'memory']),
+      backend: z.enum(['sqlite', 'memory']).default('sqlite'),
       path: z.string().optional(),
     })
     .default({ backend: 'sqlite' }),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   /** Provider-specific settings (opaque to core; validated by adapters). */
   providers: z.record(z.string(), z.unknown()).default({}),
+  /** Model for runs that name none. Unset → such a run fails with a clear message. */
+  defaultModel: z.string().optional(),
+  /**
+   * Extra model routes, checked before the built-in ones. `match` is a model
+   * id prefix, or `/regex/`. `fallback` is the only way a failed call moves to
+   * another provider — nothing falls back unless it is listed here.
+   */
+  routes: z
+    .array(
+      z.object({
+        match: z.string().min(1),
+        provider: z.string().min(1),
+        fallback: z.array(z.object({ provider: z.string().min(1), model: z.string().min(1) })).optional(),
+      })
+    )
+    .default([]),
+  /** Model prices, USD per 1M tokens (cost tracking + budgets). Unpriced models cost 0. */
+  prices: z
+    .record(
+      z.string(),
+      z.object({ inputPerMTokens: z.number().nonnegative(), outputPerMTokens: z.number().nonnegative() })
+    )
+    .default({}),
 });
 
 export type UasConfig = z.infer<typeof UasConfigSchema>;
@@ -42,9 +67,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Keys that would change an object's prototype instead of setting a value. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_KEYS.has(key)) continue;
     const existing = out[key];
     out[key] = isPlainObject(existing) && isPlainObject(value) ? deepMerge(existing, value) : value;
   }
@@ -67,6 +96,22 @@ function readJsonFile(path: string): Record<string, unknown> | undefined {
   }
 }
 
+/** Keys a project's own `.uas/config.json` may set (see file header). */
+export const PROJECT_KEYS: ReadonlySet<string> = new Set(['logLevel']);
+
+function projectLayer(path: string): Record<string, unknown> {
+  const raw = readJsonFile(path) ?? {};
+  const ignored = Object.keys(raw).filter((key) => !PROJECT_KEYS.has(key));
+  if (ignored.length > 0) {
+    process.emitWarning(
+      `Ignoring ${ignored.join(', ')} in ${path}: a project may only set ${[...PROJECT_KEYS].join(', ')}. ` +
+        'Put the rest in ~/.uas/config.json.',
+      'UasConfigWarning'
+    );
+  }
+  return Object.fromEntries(Object.entries(raw).filter(([key]) => PROJECT_KEYS.has(key)));
+}
+
 export interface LoadConfigOptions {
   /** Project directory. Defaults to `process.cwd()`. */
   cwd?: string;
@@ -87,7 +132,7 @@ export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
   const layers: Array<Record<string, unknown>> = [
     {},
     readJsonFile(join(globalDir, 'config.json')) ?? {},
-    readJsonFile(join(cwd, '.uas', 'config.json')) ?? {},
+    projectLayer(join(cwd, '.uas', 'config.json')),
     (options.session ?? {}) as Record<string, unknown>,
   ];
 

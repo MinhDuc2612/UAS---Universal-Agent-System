@@ -23,6 +23,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import type { UasRuntime } from '../../runtime/factory.js';
 
@@ -46,18 +47,57 @@ interface ActiveTask {
   done: boolean;
 }
 
-/** Read and parse a JSON request body. */
+/** Largest accepted request body. */
+const MAX_BODY_BYTES = 1024 * 1024;
+/** How long a finished task stays available for stream replay. */
+const FINISHED_TASK_TTL_MS = 10 * 60_000;
+/** Hosts that only this machine can reach. */
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/** An error that maps to an HTTP status (anything else is a 500). */
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+function hostnameOf(hostHeader: string): string {
+  try {
+    return new URL(`http://${hostHeader}`).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/** Read and parse a JSON object request body (max `MAX_BODY_BYTES`). */
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolvePromise, rejectPromise) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        rejectPromise(new HttpError(413, `Request body over ${MAX_BODY_BYTES} bytes`));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => {
       if (chunks.length === 0) return resolvePromise({});
+      let parsed: unknown;
       try {
-        resolvePromise(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       } catch (err) {
-        rejectPromise(new Error(`Invalid JSON body: ${String(err)}`));
+        return rejectPromise(new HttpError(400, `Invalid JSON body: ${String(err)}`));
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return rejectPromise(new HttpError(400, 'JSON body must be an object'));
+      }
+      resolvePromise(parsed as Record<string, unknown>);
     });
     req.on('error', rejectPromise);
   });
@@ -87,10 +127,11 @@ export class UasApiServer {
     this.runtime = options.runtime;
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 0;
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey === '' ? undefined : options.apiKey;
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err) => {
-        if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        const status = err instanceof HttpError ? err.status : 500;
+        if (!res.headersSent) sendJson(res, status, { error: err instanceof Error ? err.message : String(err) });
         else res.end();
       });
     });
@@ -98,6 +139,10 @@ export class UasApiServer {
 
   /** Start listening. Resolves with the bound port. */
   async listen(): Promise<number> {
+    // Anyone on the network could run agents on this machine: never without a key.
+    if (!LOOPBACK.has(this.host) && this.apiKey === undefined) {
+      throw new Error(`Refusing to listen on ${this.host} without an apiKey (only loopback may run keyless)`);
+    }
     await new Promise<void>((resolvePromise, rejectPromise) => {
       this.server.once('error', rejectPromise);
       this.server.listen(this.port, this.host, () => resolvePromise());
@@ -123,14 +168,47 @@ export class UasApiServer {
   private authorized(req: IncomingMessage, path: string): boolean {
     if (this.apiKey === undefined) return true;
     if (path === '/health') return true; // liveness is open
-    const header = req.headers['authorization'];
-    return header === `Bearer ${this.apiKey}`;
+    const given = Buffer.from(req.headers['authorization'] ?? '');
+    const expected = Buffer.from(`Bearer ${this.apiKey}`);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
+
+  /**
+   * Browser-attack guard. Without a key, the `Host` must be loopback (stops DNS
+   * rebinding). A browser `Origin` must be this same host or loopback (stops a
+   * web page posting to the API). A POST must be JSON, so a cross-site page
+   * cannot send it without a CORS preflight, which this server never grants.
+   */
+  private refuseBrowserAttack(req: IncomingMessage, method: string): HttpError | undefined {
+    const host = req.headers.host ?? '';
+    if (this.apiKey === undefined && !LOOPBACK.has(hostnameOf(host))) {
+      return new HttpError(403, `Host "${host}" is not allowed`);
+    }
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      let originUrl: URL | undefined;
+      try {
+        originUrl = new URL(origin);
+      } catch {
+        originUrl = undefined;
+      }
+      if (originUrl === undefined || (originUrl.host !== host && !LOOPBACK.has(originUrl.hostname))) {
+        return new HttpError(403, `Origin "${origin}" is not allowed`);
+      }
+    }
+    if (method === 'POST' && !(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+      return new HttpError(415, 'POST bodies must be application/json');
+    }
+    return undefined;
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
     const method = req.method ?? 'GET';
+
+    const refused = this.refuseBrowserAttack(req, method);
+    if (refused !== undefined) return sendJson(res, refused.status, { error: refused.message });
 
     if (!this.authorized(req, path)) {
       return sendJson(res, 401, { error: 'Unauthorized' });
@@ -146,7 +224,7 @@ export class UasApiServer {
         providers: this.runtime.listProviders(),
         sessions: this.runtime.sessions.listSessions().length,
         tasks: this.runtime.tasks.listTasks().length,
-        activeTasks: this.tasks.size,
+        activeTasks: [...this.tasks.values()].filter((t) => !t.done).length,
       });
     }
 
@@ -224,6 +302,16 @@ export class UasApiServer {
       }),
     };
     this.tasks.set(id, active);
+    // A finished task stays replayable for a while, then is dropped. A task that
+    // throws ends its stream with an error result instead of an unhandled rejection.
+    const forget = (): void => void setTimeout(() => this.tasks.delete(id), FINISHED_TASK_TTL_MS).unref();
+    active.result.then(forget, (err: unknown) => {
+      const record = { type: 'result', result: { ok: false, stopReason: 'error', error: String(err) } };
+      active.events.push(record);
+      active.done = true;
+      for (const listener of active.listeners) listener(record);
+      forget();
+    });
     return active;
   }
 

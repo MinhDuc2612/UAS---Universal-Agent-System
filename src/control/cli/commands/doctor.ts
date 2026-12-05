@@ -7,23 +7,17 @@
  * and memory vault access.
  */
 import { createStorage } from '../../../runtime/storage/index.js';
-import { loadConfig } from '../../../infrastructure/config/index.js';
+import { buildProviderRouter, resolveHomeDir } from '../../../runtime/factory.js';
 import { Sandbox } from '../../../security/sandbox.js';
 import { MemoryVault } from '../../../runtime/memory/vault.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
 import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
 import { mkdir } from 'node:fs/promises';
 
 interface Check {
   name: string;
   ok: boolean;
   detail: string;
-}
-
-function resolveHomeDir(homeDir: string): string {
-  if (homeDir === '~/.uas' || homeDir.startsWith('~')) return join(homedir(), homeDir.slice(1));
-  return homeDir;
 }
 
 export const doctorCommand: Command = {
@@ -42,23 +36,16 @@ export const doctorCommand: Command = {
       detail: `v${process.versions.node} (need >= 22)`,
     });
 
-    // 2. Config load.
-    let config;
-    try {
-      config = loadConfig({ cwd });
-      checks.push({ name: 'config', ok: true, detail: 'loaded' });
-    } catch (err) {
-      config = undefined;
-      checks.push({ name: 'config', ok: false, detail: String(err) });
-    }
+    // 2. Config: the CLI entry point already loaded and validated it (an
+    // invalid config stops `uas` before any command runs).
+    const config = ctx.config;
+    checks.push({ name: 'config', ok: true, detail: 'loaded' });
 
     // 3. Storage open.
     let storage: ReturnType<typeof createStorage> | undefined;
     try {
-      const homeDir = config?.homeDir ?? '~/.uas';
-      const backend = config?.storage.backend ?? 'sqlite';
-      const path =
-        config?.storage.path !== undefined ? config.storage.path : join(resolveHomeDir(homeDir), 'uas-doctor.sqlite');
+      const backend = config.storage.backend;
+      const path = config.storage.path ?? join(resolveHomeDir(config), 'uas-doctor.sqlite');
       if (backend === 'sqlite') await mkdir(dirname(path), { recursive: true });
       storage = createStorage({
         backend,
@@ -69,18 +56,17 @@ export const doctorCommand: Command = {
       checks.push({ name: 'storage', ok: false, detail: String(err) });
     }
 
-    // 4. Providers configured.
-    const providers = Object.keys(config?.providers ?? {});
-    const hasEnvKey = Boolean(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY);
+    // 4. Providers: exactly what the real router registers (no network call).
+    // Local Ollama is always registered, so this never fails on its own.
+    const providerIds = buildProviderRouter(config).providerIds;
     checks.push({
       name: 'providers',
-      ok: providers.length > 0 || hasEnvKey,
+      ok: true,
       detail:
-        providers.length > 0
-          ? providers.join(', ')
-          : hasEnvKey
-            ? 'env API key present'
-            : 'none configured (add a provider to config or set an API key)',
+        `${providerIds.join(', ')} · ` +
+        (config.defaultModel !== undefined
+          ? `default model ${config.defaultModel}`
+          : 'no defaultModel (pass --model, or set it in ~/.uas/config.json)'),
     });
 
     // 5. Sandbox availability (informational). No isolation backend is the
@@ -97,9 +83,8 @@ export const doctorCommand: Command = {
 
     // 6. Memory vault access.
     try {
-      const homeDir = config?.homeDir ?? '~/.uas';
       const vault = new MemoryVault({
-        rootDir: join(resolveHomeDir(homeDir), 'memory'),
+        rootDir: join(resolveHomeDir(config), 'memory'),
         storage: storage ?? createStorage({ backend: 'memory' }),
       });
       vault.list();
