@@ -14,7 +14,7 @@
  * NO network, NO live keys — the inference engine is a mock. `doctor` runs
  * against a temp project config so it never touches `~/.uas`.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -119,19 +119,13 @@ describe('CC-001 integration: uas CLI commands', () => {
   });
 
   it('doctor: all checks pass, exit 0, prints ✓ lines (temp config, no ~/.uas)', async () => {
-    // Point the project config at temp paths so doctor stays local-first.
-    const uasDir = join(root, '.uas');
-    await mkdir(uasDir, { recursive: true });
-    await writeFile(
-      join(uasDir, 'config.json'),
-      JSON.stringify({
-        homeDir: join(root, 'home'),
-        storage: { backend: 'sqlite', path: join(root, 'home', 'uas-doctor.sqlite') },
-        providers: { ollama: {} },
-      })
-    );
-
-    const code = await cli.execute('doctor', [], ctxFor(runtime, root, captured));
+    // Temp home + storage through the env layer (a project config file may not
+    // set these), so doctor never touches ~/.uas.
+    const config = loadConfig({
+      cwd: root,
+      env: { UAS_HOME_DIR: join(root, 'home'), UAS_STORAGE_PATH: join(root, 'home', 'uas-doctor.sqlite') },
+    });
+    const code = await cli.execute('doctor', [], { ...ctxFor(runtime, root, captured), config });
     expect(code).toBe(0);
     const text = captured.out.join('\n');
     for (const name of ['node version', 'config', 'storage', 'providers', 'sandbox', 'memory vault']) {

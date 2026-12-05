@@ -62,6 +62,7 @@ describe('sandbox (SG-002)', () => {
     expect(argv).toContain('none');
     expect(argv).toContain('-v');
     expect(argv).toContain(`${root}:${root}:rw`);
+    expect(argv.join(' ')).toContain('--cap-drop ALL --security-opt no-new-privileges --pids-limit 256');
     expect(argv[argv.length - 1]).toBe('echo hi');
   });
 
@@ -73,6 +74,23 @@ describe('sandbox (SG-002)', () => {
     expect(profile).toContain('(deny default)');
     expect(profile).toContain(`(allow file-write* (subpath "${root}") (literal "${root}"))`);
     expect(profile).toContain('(deny network*)');
+  });
+
+  // Runs the real profile: text checks alone missed a profile sandbox-exec rejected.
+  it.runIf(process.platform === 'darwin')('SeatbeltSandbox really runs commands and blocks host files', async () => {
+    writeFileSync(join(root, 'in.txt'), 'inside');
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'uas-outside-')));
+    writeFileSync(join(outside, 'secret.txt'), 'outside');
+    try {
+      const sandbox = new Sandbox({ root, backend: new SeatbeltSandbox() });
+      const ok = await sandbox.run('cat in.txt && echo made > out.txt && cat out.txt');
+      expect(ok).toMatchObject({ exitCode: 0, stdout: 'insidemade\n' });
+      expect((await sandbox.run(`cat ${outside}/secret.txt`)).exitCode).not.toBe(0);
+      expect((await sandbox.run(`echo x > ${outside}/w.txt`)).exitCode).not.toBe(0);
+      expect((await sandbox.run('/usr/bin/pbpaste')).exitCode).not.toBe(0);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('a real backend can run when available (Docker path, mocked by availability)', async () => {

@@ -112,4 +112,9 @@ describe('config system (IF-001)', () => {
     expect(redacted.logLevel).toBe('info');
     expect(redactConfig(config)).not.toContain('sk-ant-secret');
   });
+
+  it('UAS_STORAGE_PATH alone keeps the sqlite backend', () => {
+    const config = loadConfig({ cwd: tmpdir(), env: { UAS_STORAGE_PATH: '/tmp/x.sqlite' }, globalDir: '/nonexistent' });
+    expect(config.storage).toEqual({ backend: 'sqlite', path: '/tmp/x.sqlite' });
+  });
 });

@@ -163,6 +163,7 @@ export class AgentLoop {
           ...(tools.length > 0 ? { tools } : {}),
           ...(this.options.temperature !== undefined ? { temperature: this.options.temperature } : {}),
           ...(this.options.maxTokens !== undefined ? { maxTokens: this.options.maxTokens } : {}),
+          ...(this.options.signal !== undefined ? { signal: this.options.signal } : {}),
         };
 
         let response: ChatResponse;

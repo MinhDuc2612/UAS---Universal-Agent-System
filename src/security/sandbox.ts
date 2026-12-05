@@ -102,6 +102,13 @@ export class DockerSandbox implements SandboxBackend {
       '--init',
       '--network',
       'none',
+      // No Linux capabilities, no setuid privilege gain, no fork bomb.
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '--pids-limit',
+      '256',
       '--memory',
       '512m',
       '--cpus',
@@ -167,10 +174,31 @@ export class SeatbeltSandbox implements SandboxBackend {
    * plus a small set of essential system paths (binaries, dynamic libraries,
    * system configuration). This prevents reading arbitrary host files such as
    * `~/.ssh` (bug 8), which the previous `(allow default)` profile permitted.
+   *
+   * Checked by really running commands on macOS (tests/unit/sandbox.test.ts):
+   * - `/` itself must be readable or every process aborts at start (exit 134);
+   * - `system-fsctl` has no `*` form — `system-fsctl*` made sandbox-exec
+   *   reject the whole profile, so no command ever ran;
+   * - only the `/private/var` parts tools need are readable, not
+   *   `/private/var/folders` (every app's temp files and caches);
+   * - `/opt` (Homebrew) and Xcode are read-only tool locations;
+   * - the clipboard service is blocked.
    */
   buildProfile(root: string): string {
     const safe = (p: string) => p.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    const systemPaths = ['/usr', '/bin', '/sbin', '/System', '/Library', '/private/var', '/dev'];
+    const systemPaths = [
+      '/usr',
+      '/bin',
+      '/sbin',
+      '/System',
+      '/Library',
+      '/dev',
+      '/private/etc',
+      '/private/var/select',
+      '/private/var/db/timezone',
+      '/opt',
+      '/Applications/Xcode.app',
+    ];
     const readAllows = [root, ...systemPaths].map(
       (p) => `(allow file-read* (subpath "${safe(p)}") (literal "${safe(p)}"))`
     );
@@ -184,9 +212,11 @@ export class SeatbeltSandbox implements SandboxBackend {
       '(allow process-fork)',
       '(allow signal (target self))',
       '(allow sysctl-read)',
-      '(allow system-fsctl*)',
+      '(allow system-fsctl)',
       '(allow system-socket)',
       '(allow mach-lookup)',
+      '(deny mach-lookup (global-name "com.apple.pasteboard.1"))',
+      '(allow file-read* (literal "/"))',
       '(allow pseudo-tty)',
       '(allow file-ioctl (literal "/dev/null"))',
       ...readAllows,

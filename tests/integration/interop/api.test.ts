@@ -13,6 +13,7 @@
  *
  * NO network beyond loopback, NO live keys — the inference engine is a mock.
  */
+import { request } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -164,5 +165,65 @@ describe('IP-004 integration: UasApiServer + typed SDK', () => {
     const status = await client.status();
     expect(status.cwd).toBe(root);
     await server.close();
+  });
+
+  // Raw node:http so Host/Origin are sent exactly as a browser or attacker would.
+  function raw(
+    port: number,
+    opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }
+  ): Promise<number> {
+    return new Promise((resolvePromise, rejectPromise) => {
+      const req = request(
+        { host: '127.0.0.1', port, method: opts.method ?? 'GET', path: opts.path, headers: opts.headers },
+        (res) => {
+          res.resume();
+          resolvePromise(res.statusCode ?? 0);
+        }
+      );
+      req.on('error', rejectPromise);
+      req.end(opts.body);
+    });
+  }
+
+  it('refuses browser attacks: cross-site text/plain POST, foreign Origin, DNS-rebound Host', async () => {
+    const server = new UasApiServer({ runtime });
+    const port = await server.listen();
+    const body = JSON.stringify({ task: 'run a shell command' });
+    // The exact request a hostile web page can send without a CORS preflight.
+    expect(
+      await raw(port, {
+        method: 'POST',
+        path: '/api/v1/tasks',
+        headers: { 'content-type': 'text/plain', origin: 'https://evil.example' },
+        body,
+      })
+    ).toBe(403);
+    expect(
+      await raw(port, { method: 'POST', path: '/api/v1/tasks', headers: { 'content-type': 'text/plain' }, body })
+    ).toBe(415);
+    expect(await raw(port, { path: '/api/v1/status', headers: { host: `attacker.example:${port}` } })).toBe(403);
+    expect(await raw(port, { path: '/api/v1/status', headers: { origin: 'https://evil.example' } })).toBe(403);
+    // Same-origin and plain local calls still work.
+    expect(await raw(port, { path: '/api/v1/status', headers: { origin: `http://127.0.0.1:${port}` } })).toBe(200);
+    expect(await raw(port, { path: '/api/v1/status', headers: { host: `localhost:${port}` } })).toBe(200);
+    expect(runtime.tasks.listTasks()).toHaveLength(0);
+    await server.close();
+  });
+
+  it('returns 400 for bad JSON and 413 for an oversized body', async () => {
+    const server = new UasApiServer({ runtime });
+    const port = await server.listen();
+    const json = { 'content-type': 'application/json' };
+    expect(await raw(port, { method: 'POST', path: '/api/v1/tasks', headers: json, body: '{oops' })).toBe(400);
+    expect(await raw(port, { method: 'POST', path: '/api/v1/tasks', headers: json, body: '[1]' })).toBe(400);
+    const big = JSON.stringify({ task: 'x'.repeat(1024 * 1024 + 10) });
+    expect(await raw(port, { method: 'POST', path: '/api/v1/tasks', headers: json, body: big }).catch(() => 413)).toBe(
+      413
+    );
+    await server.close();
+  });
+
+  it('will not listen on a network address without an apiKey', async () => {
+    await expect(new UasApiServer({ runtime, host: '0.0.0.0' }).listen()).rejects.toThrow('without an apiKey');
   });
 });

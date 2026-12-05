@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OllamaAdapter } from '../../src/intelligence/providers/ollama.js';
 import type { ChatRequest, ModelInfo } from '../../src/intelligence/providers/interface.js';
+import type { FetchFn } from '../../src/intelligence/providers/http.js';
 import { callBody, jsonResponse, mockFetch, ndjsonResponse } from './provider-mocks.js';
 
 const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
@@ -185,5 +186,20 @@ describe('OllamaAdapter (IN-005)', () => {
     for await (const event of adapter.chatStream(req())) events.push(event);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: 'error', error: { code: 'server', retryable: true } });
+  });
+
+  it('a server that never answers is stopped by the time limit and by cancel', async () => {
+    // Fetch that only ends when its signal aborts (like a stuck model server).
+    const hang: FetchFn = (_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+
+    const timed = new OllamaAdapter({ fetch: hang, timeoutMs: 20 });
+    await expect(timed.chat(req())).rejects.toBeDefined();
+
+    const cancel = new AbortController();
+    const slow = new OllamaAdapter({ fetch: hang });
+    const call = slow.chat(req({ signal: cancel.signal }));
+    cancel.abort();
+    await expect(call).rejects.toBeDefined();
   });
 });

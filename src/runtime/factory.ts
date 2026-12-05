@@ -25,6 +25,7 @@ import { PermissionEngine, type PermissionRule } from '../security/permissions.j
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import { AnthropicAdapter, ModelRouter, OllamaAdapter, OpenAIAdapter } from '../intelligence/providers/index.js';
+import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -119,13 +120,43 @@ export function resolveHomeDir(config: UasConfig): string {
   return resolve(dir);
 }
 
+/** Config route match: `/regex/` or a model id prefix. */
+function toMatcher(match: string): RegExp | string {
+  if (match.length > 2 && match.startsWith('/') && match.endsWith('/')) {
+    try {
+      return new RegExp(match.slice(1, -1));
+    } catch (err) {
+      throw new Error(`Invalid route regex ${match} in config: ${String(err)}`);
+    }
+  }
+  return match;
+}
+
 /**
  * Build a real `ModelRouter` from layered config (production path). Registers
  * an adapter for each provider present in `config.providers` or in the
  * environment (ANTHROPIC_API_KEY / OPENAI_API_KEY / Ollama local default).
+ *
+ * Routing is local-first: config `routes` first, then Claude models to
+ * Anthropic and OpenAI models to OpenAI (only when their key is set), and
+ * every other model to local Ollama. Tagged ids (`name:tag`) and `gpt-oss`
+ * are Ollama models and never leave the machine.
  */
 export function buildProviderRouter(config: UasConfig): ModelRouter {
-  const router = new ModelRouter();
+  const router = new ModelRouter({
+    rules: [
+      ...config.routes.map((route) => ({
+        match: toMatcher(route.match),
+        provider: route.provider,
+        ...(route.fallback !== undefined ? { fallback: route.fallback } : {}),
+      })),
+      { match: /^claude-[^:]*$/, provider: 'anthropic' },
+      { match: /^(gpt-(?!oss)|o\d|chatgpt-)[^:]*$/, provider: 'openai' },
+      { match: /^/, provider: 'ollama' },
+    ],
+    prices: config.prices,
+    ...(config.defaultModel !== undefined ? { defaultModel: config.defaultModel } : {}),
+  });
   const providers = config.providers as Record<string, Record<string, unknown>>;
 
   const anthropic = providers['anthropic'] ?? {};
@@ -198,7 +229,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     executor,
     memory,
     async runTask(runOptions) {
-      const model = runOptions.model ?? 'default';
+      const model = runOptions.model ?? DEFAULT_MODEL;
       // Continuing a session: seed the model context with its prior turns so
       // the conversation carries over (CLI chat, API, editor sessions).
       const context = new ContextManager(options.context);

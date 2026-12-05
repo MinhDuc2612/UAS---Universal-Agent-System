@@ -24,6 +24,19 @@ export type FetchFn = (url: string, init?: FetchInit) => Promise<Response>;
 /** Default fetch backed by the platform global. */
 export const defaultFetch: FetchFn = (url, init) => fetch(url, init);
 
+/** Default time limit for one model call. */
+export const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Signal for one model call: the caller's cancel signal plus a time limit, so
+ * a stuck server cannot hang the agent and a cancel stops the call at once.
+ * ponytail: total-time limit; switch to an idle timer if long local streams hit it.
+ */
+export function callSignal(cancel: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const limit = AbortSignal.timeout(timeoutMs);
+  return cancel === undefined ? limit : AbortSignal.any([cancel, limit]);
+}
+
 /** Parse a JSON response body. */
 export async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
