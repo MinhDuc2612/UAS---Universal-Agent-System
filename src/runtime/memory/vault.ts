@@ -16,7 +16,7 @@
  *   normalized document and throws before a file is created.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { StorageBackend } from '../storage/index.js';
 import {
@@ -35,6 +35,19 @@ import {
 import { findPotentialSecrets } from './secret-scanner.js';
 
 const INDEX_PREFIX = 'vault/';
+
+/**
+ * Validate a memory document that arrives from outside (backup file, sync
+ * peer): parse + schema checks + secret scan (SG-003). Throws on any problem.
+ */
+export function checkMemoryImport(raw: string): MemoryDocument {
+  const memory = parseMemoryDocument(raw, '<imported memory>');
+  const secretKinds = findPotentialSecrets(memory);
+  if (secretKinds.length > 0) {
+    throw new Error(`Refusing to import memory ${memory.id}: suspected secret (${secretKinds.join(', ')}).`);
+  }
+  return memory;
+}
 
 /** A record in the derived SQLite index. */
 export interface VaultIndexRecord {
@@ -212,7 +225,7 @@ export class MemoryVault {
       throw error;
     }
 
-    this.writeIndex(this.toIndexRecord(memory, path, 'active'));
+    this.writeIndex(this.toIndexRecord(memory, 'active'));
     return { memory, path };
   }
 
@@ -241,7 +254,10 @@ export class MemoryVault {
   read(id: string): MemoryRead {
     const record = this.readIndex(id);
     if (!record) throw new Error(`Memory ${id} not found.`);
-    const memory = parseMemoryDocument(readFileSync(record.path, 'utf8'), record.path);
+    // Index paths are relative to rootDir (portable across machines); records
+    // written by older versions hold absolute paths, which resolve() keeps.
+    const path = resolve(this.rootDir, record.path);
+    const memory = parseMemoryDocument(readFileSync(path, 'utf8'), path);
     return { memory, status: record.status, ...(record.supersededBy ? { supersededBy: record.supersededBy } : {}) };
   }
 
@@ -310,6 +326,9 @@ export class MemoryVault {
    * subsystems' data, so a full `clear()` is never used (bug 6).
    */
   rebuildIndex(): number {
+    // Parse every file BEFORE touching the index: one bad file must throw
+    // without wiping the existing index (and its lifecycle statuses).
+    const documents = this.documents();
     const priorKeys = this.storage.keys(INDEX_PREFIX);
     const prior = new Map<string, VaultIndexRecord>();
     for (const key of priorKeys) {
@@ -319,7 +338,46 @@ export class MemoryVault {
     for (const key of priorKeys) {
       this.storage.delete(key);
     }
-    let count = 0;
+    for (const { memory } of documents) {
+      const previous = prior.get(memory.id);
+      const status: MemoryStatus = previous?.status ?? 'active';
+      const record = this.toIndexRecord(memory, status);
+      if (previous?.supersededBy) record.supersededBy = previous.supersededBy;
+      this.writeIndex(record);
+    }
+    return documents.length;
+  }
+
+  /** Raw Markdown of every memory file (for backup and sync, IF-009). */
+  exportDocuments(): string[] {
+    return this.documents().map((d) => d.raw);
+  }
+
+  /**
+   * Write a memory file received from a backup or a sync peer. Same rules as
+   * `save`: validated, secret-scanned (SG-003), create-only. The path comes
+   * from the parsed scope/kind/id, never from the sender. Does not touch the
+   * index; call `rebuildIndex` after importing. Returns false when the memory
+   * already exists (the local file is kept).
+   */
+  importDocument(raw: string): boolean {
+    const memory = checkMemoryImport(raw);
+    mkdirSync(join(this.rootDir, memory.scope, `${memory.kind}s`), { recursive: true, mode: 0o700 });
+    try {
+      writeFileSync(this.filePath(memory.scope, memory.kind, memory.id), raw, {
+        encoding: 'utf8',
+        flag: 'wx',
+        mode: 0o600,
+      });
+      return true;
+    } catch (error) {
+      if (error && (error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error;
+    }
+  }
+
+  private documents(): Array<{ memory: MemoryDocument; raw: string }> {
+    const out: Array<{ memory: MemoryDocument; raw: string }> = [];
     for (const scope of MEMORY_SCOPES) {
       for (const kind of MEMORY_KINDS) {
         const dir = join(this.rootDir, scope, `${kind}s`);
@@ -329,30 +387,26 @@ export class MemoryVault {
         } catch {
           continue; // Directory may not exist; that's fine.
         }
-        for (const file of files) {
+        for (const file of files.sort()) {
           if (!file.endsWith('.md')) continue;
           const path = join(dir, file);
-          const memory = parseMemoryDocument(readFileSync(path, 'utf8'), path);
-          const previous = prior.get(memory.id);
-          const status: MemoryStatus = previous?.status ?? 'active';
-          const record = this.toIndexRecord(memory, path, status);
-          if (previous?.supersededBy) record.supersededBy = previous.supersededBy;
-          this.writeIndex(record);
-          count += 1;
+          const raw = readFileSync(path, 'utf8');
+          out.push({ memory: parseMemoryDocument(raw, path), raw });
         }
       }
     }
-    return count;
+    return out;
   }
 
   private filePath(scope: MemoryScope, kind: MemoryKind, id: string): string {
     return join(this.rootDir, scope, `${kind}s`, `${id}.md`);
   }
 
-  private toIndexRecord(memory: MemoryDocument, path: string, status: MemoryStatus): VaultIndexRecord {
+  private toIndexRecord(memory: MemoryDocument, status: MemoryStatus): VaultIndexRecord {
     return {
       id: memory.id,
-      path,
+      // Relative + '/'-separated so the record is identical on every machine.
+      path: `${memory.scope}/${memory.kind}s/${memory.id}.md`,
       status,
       title: memory.title,
       body: memory.body,

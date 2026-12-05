@@ -9,7 +9,7 @@
  * every Node fetch/http/net call; native addons could bypass it. Run this
  * suite under `sandbox-exec` / `unshare -n` in CI if that ever matters.
  */
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { OllamaAdapter } from '../../src/intelligence/providers/ollama.js';
 import { MemoryVault } from '../../src/runtime/memory/vault.js';
+import { syncWithFolder } from '../../src/infrastructure/offline-sync/index.js';
 import { createStorage } from '../../src/runtime/storage/index.js';
 import { ContextManager } from '../../src/runtime/context-manager.js';
 import { AgentLoop } from '../../src/runtime/agent-loop.js';
@@ -159,5 +160,19 @@ describe('offline guarantee', () => {
     const result = await fanOut({ runner, tasks: ['task one', 'task two'], maxConcurrency: 1 });
     expect(result.ok).toBe(true);
     expect(result.results.map((r) => r.output)).toEqual(['task one done', 'task two done']);
+  });
+
+  it('sync between two devices through a local folder (IF-009)', async () => {
+    const folder = join(root, 'usb-drive');
+    await mkdir(folder);
+    const devices = ['a', 'b'].map((name) => {
+      const storage = createStorage({ backend: 'memory' });
+      return { storage, memory: new MemoryVault({ rootDir: join(root, name), storage }) };
+    });
+    const [a, b] = devices as [(typeof devices)[0], (typeof devices)[0]];
+    a.memory.save({ id: 'mem_offline_sync', title: 'Synced', body: 'No network needed.' });
+    syncWithFolder(a, folder);
+    expect(syncWithFolder(b, folder).memoriesAdded).toBe(1);
+    expect(b.memory.read('mem_offline_sync').memory.body).toBe('No network needed.');
   });
 });

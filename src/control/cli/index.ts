@@ -19,6 +19,7 @@ import { memoryCommand } from './commands/memory.js';
 import { statusCommand } from './commands/status.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
+import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -151,7 +152,10 @@ export function createCli(): UasCli {
     .register(memoryCommand)
     .register(statusCommand)
     .register(doctorCommand)
-    .register(acpCommand);
+    .register(acpCommand)
+    .register(backupCommand)
+    .register(restoreCommand)
+    .register(syncCommand);
 }
 
 /** The default working directory for a CLI invocation. */

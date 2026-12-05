@@ -8,6 +8,8 @@
  * Values are JSON-serialized. Keys are opaque strings — use namespaced
  * prefixes (e.g. `vault/`, `ecosystem/`) to avoid collisions.
  */
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 
 /** Pluggable storage backend contract. */
@@ -80,6 +82,8 @@ export class SqliteBackend implements StorageBackend {
 
   init(): void {
     if (this.db !== null) return;
+    // First run on a fresh machine: the UAS home dir may not exist yet.
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     this.db = new Database(this.path);
     this.db.pragma('journal_mode = WAL');
     this.db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');

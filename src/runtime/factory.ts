@@ -112,7 +112,8 @@ export function openLocalPolicy(): PermissionRule[] {
   ];
 }
 
-function resolveHomeDir(config: UasConfig): string {
+/** Absolute UAS home dir from config (`~` expanded). */
+export function resolveHomeDir(config: UasConfig): string {
   const dir = config.homeDir;
   if (dir === '~/.uas' || dir.startsWith('~')) return join(homedir(), dir.slice(1));
   return resolve(dir);
