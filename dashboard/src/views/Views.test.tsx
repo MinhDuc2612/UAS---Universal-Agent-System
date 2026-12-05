@@ -5,6 +5,19 @@ import { ModelsView } from './ModelsView';
 import { SessionsView } from './SessionsView';
 import { StatusView } from './StatusView';
 import { ResourcesCard } from './ResourcesCard';
+import { ApprovalsCard } from './StatusCards';
+import { App } from '../App';
+
+const APPROVAL = {
+  id: 'ap-1',
+  taskId: 'task_1',
+  kind: 'file',
+  action: 'write',
+  target: 'package.json',
+  reason: 'package.json is a protected config file: needs approval',
+  impact: 'Changes package.json on disk',
+  createdAt: 0,
+};
 
 const GB = 2 ** 30;
 const HARDWARE = {
@@ -39,7 +52,35 @@ function mockFetch(): void {
           ? { cwd: '/tmp/uas', providers: ['ollama', 'anthropic'], sessions: 3, tasks: 5, activeTasks: 1 }
           : url.includes('/api/v1/hardware')
             ? HARDWARE
-            : {};
+            : url.includes('/api/v1/approvals')
+              ? { approvals: [APPROVAL] }
+              : url.includes('/api/v1/doctor')
+                ? {
+                    checks: [
+                      { name: 'node version', ok: true, detail: 'v22' },
+                      { name: 'gpu', ok: true, detail: 'RTX 3090 · discrete memory' },
+                    ],
+                  }
+                : url.includes('/api/v1/cost')
+                  ? {
+                      used: { costUsd: 0.04, calls: 3, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+                      limits: { maxCostUsd: 5 },
+                    }
+                  : url.includes('/api/v1/providers')
+                    ? {
+                        providers: ['ollama'],
+                        remote: [],
+                        details: [
+                          {
+                            id: 'ollama',
+                            remote: false,
+                            auth: 'no key needed',
+                            endpoint: 'http://127.0.0.1:11434',
+                            reachable: false,
+                          },
+                        ],
+                      }
+                    : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     })
   );
@@ -54,8 +95,12 @@ describe('ModelsView', () => {
     expect(await screen.findByText('Llama 3.1 8B')).toBeInTheDocument();
     expect(screen.getByText('Claude Sonnet 4.5')).toBeInTheDocument();
     // Provider is derived from the provider-scoped model id.
-    expect(screen.getByText('ollama')).toBeInTheDocument();
-    expect(screen.getByText('anthropic')).toBeInTheDocument();
+    expect(
+      within(screen.getByText('Llama 3.1 8B').closest('tr') as HTMLElement).getByText('ollama')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText('Claude Sonnet 4.5').closest('tr') as HTMLElement).getByText('anthropic')
+    ).toBeInTheDocument();
     // Capability badges render.
     expect(screen.getAllByText('tools').length).toBeGreaterThanOrEqual(2);
   });
@@ -66,7 +111,7 @@ describe('StatusView', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('renders runtime status counts and the CLI hint', async () => {
-    render(<StatusView />);
+    render(<StatusView connection="connected" />);
     // "Providers" appears as both a stat label and a card heading.
     expect((await screen.findAllByText('Providers')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Sessions')).toBeInTheDocument();
@@ -112,5 +157,58 @@ describe('SessionsView', () => {
     expect(await within(panel).findByText(id)).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(await within(panel).findByText('Select a session to view its messages.')).toBeInTheDocument();
+  });
+});
+
+describe('Status cards (design v3)', () => {
+  beforeEach(() => mockFetch());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows a waiting tool call with why and impact, and sends the decision', async () => {
+    render(<ApprovalsCard connection="connected" />);
+    expect(await screen.findByText('package.json')).toBeInTheDocument();
+    expect(screen.getByText('Changes package.json on disk')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Approve'));
+    await vi.waitFor(() => {
+      const calls = (fetch as unknown as { mock: { calls: Array<[string, RequestInit?]> } }).mock.calls;
+      const post = calls.find(([url, init]) => url.endsWith('/api/v1/approvals/ap-1') && init?.method === 'POST');
+      expect(post?.[1]?.body).toBe(JSON.stringify({ decision: 'approve' }));
+    });
+  });
+
+  it('locks Approve / Deny / Stop while disconnected', async () => {
+    render(<ApprovalsCard connection="disconnected" />);
+    const approve = await screen.findByText('Approve');
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAttribute('title', 'Reconnect to act on live data');
+  });
+
+  it('Status shows checks and cost', async () => {
+    render(<StatusView connection="connected" />);
+    expect(await screen.findByText('Checks 2/2')).toBeInTheDocument();
+    expect(await screen.findByText('$0.04')).toBeInTheDocument();
+    expect(screen.getByText('/ $5.00 limit')).toBeInTheDocument();
+  });
+
+  it('Models shows each provider with its key and state', async () => {
+    render(<ModelsView />);
+    expect(await screen.findByText('no key needed')).toBeInTheDocument();
+    expect(screen.getByText('◌ not reachable (stale)')).toBeInTheDocument();
+  });
+});
+
+describe('App', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows the connection-lost banner with Reconnect when the API does not answer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      })
+    );
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    expect(screen.getByText('Reconnect')).toBeInTheDocument();
   });
 });

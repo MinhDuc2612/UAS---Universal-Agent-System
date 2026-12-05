@@ -43,6 +43,7 @@ import {
   type BudgetAmount,
   type BudgetCheck,
   type BudgetLimits,
+  type BudgetUsage,
 } from '../infrastructure/resource-cost/budget.js';
 import type { AuditLog } from './audit-log.js';
 import { DEFAULT_GATED_OPS, DEFAULT_PROTECTED_CONFIGS, SecurityGates, type GovernanceRecord } from './gates.js';
@@ -349,6 +350,11 @@ export class PolicyEngine {
   /** The merged resource limits in effect. */
   get resourceLimits(): BudgetLimits {
     return this.budget.limits;
+  }
+
+  /** Calls, tokens and cost consumed so far. */
+  get resourceUsage(): BudgetUsage {
+    return this.budget.usage();
   }
 
   /** The merged delegation constraints in effect. */

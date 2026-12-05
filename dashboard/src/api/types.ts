@@ -50,6 +50,42 @@ export interface HardwareInfo {
   loadedModels?: readonly { name: string; sizeBytes: number; vramBytes: number }[];
 }
 
+/** `GET /api/v1/providers` details: where a provider sends data and whether it answers. */
+export interface ProviderDetail {
+  id: UasId;
+  remote: boolean;
+  auth: string;
+  endpoint?: string;
+  /** Absent = no known endpoint to check. */
+  reachable?: boolean;
+}
+
+export interface DoctorCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** `GET /api/v1/cost`: used since `uas serve` started; an absent limit = no limit. */
+export interface CostInfo {
+  used: { costUsd: number; inputTokens: number; outputTokens: number; totalTokens: number; calls: number };
+  limits: { maxCostUsd?: number; maxCalls?: number; maxTotalTokens?: number };
+}
+
+export type ApprovalDecision = 'approve' | 'deny' | 'stop';
+
+/** A tool call waiting for the user (`GET /api/v1/approvals`). */
+export interface PendingApproval {
+  id: string;
+  taskId?: string;
+  kind: string;
+  action?: string;
+  target: string;
+  reason: string;
+  impact: string;
+  createdAt: number;
+}
+
 export interface SessionSummary {
   id: UasId;
   createdAt: number;

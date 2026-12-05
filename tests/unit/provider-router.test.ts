@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MODEL, ModelRouter } from '../../src/intelligence/providers/router.js';
 import type {
   ChatRequest,
@@ -281,5 +281,16 @@ describe('ModelRouter (IN-007)', () => {
     const a = new StubAdapter('anthropic');
     const router = new ModelRouter().register(a).register(a);
     expect(router.providerIds).toEqual(['anthropic']);
+  });
+});
+
+describe('ModelRouter.listModels', () => {
+  it("lists every adapter's models; one failing adapter hides nothing else", async () => {
+    const good = new StubAdapter('ollama');
+    vi.spyOn(good, 'listModels').mockResolvedValue([{ id: 'ollama:qwen3' }] as never);
+    const bad = new StubAdapter('openai');
+    vi.spyOn(bad, 'listModels').mockRejectedValue(new Error('offline'));
+    const router = new ModelRouter().register(bad).register(good);
+    expect((await router.listModels()).map((m) => m.id)).toEqual(['ollama:qwen3']);
   });
 });

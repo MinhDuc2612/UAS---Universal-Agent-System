@@ -20,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { ApprovalQueue } from '../../../interop/api/approvals.js';
 import { UasApiServer } from '../../../interop/api/server.js';
 import { flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
@@ -45,7 +46,9 @@ export const serveCommand: Command = {
       return 2;
     }
     const apiKey = process.env.UAS_API_KEY || randomBytes(24).toString('base64url');
-    const { runtime, close } = runtimeFor(ctx);
+    // Tool calls that need approval wait for the dashboard (none in 10 min = deny).
+    const approvals = new ApprovalQueue();
+    const { runtime, close } = runtimeFor(ctx, approvals.approver);
     const staticDir = flagString(args, 'static') ?? defaultStaticDir();
 
     let effectiveStaticDir: string | undefined;
@@ -60,6 +63,7 @@ export const serveCommand: Command = {
       host,
       port,
       apiKey,
+      approvals,
       ...(effectiveStaticDir !== undefined ? { staticDir: effectiveStaticDir } : {}),
     });
     try {
