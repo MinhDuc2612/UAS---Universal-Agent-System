@@ -164,7 +164,7 @@ export class SecurityGates {
   }
 }
 
-const DEFAULT_PROTECTED_CONFIGS = [
+export const DEFAULT_PROTECTED_CONFIGS = [
   'package.json',
   'package-lock.json',
   'tsconfig.json',
@@ -178,7 +178,7 @@ const DEFAULT_PROTECTED_CONFIGS = [
   'Dockerfile',
 ];
 
-const DEFAULT_GATED_OPS = ['delete', 'drop', 'force-push', 'reset-hard', 'overwrite', 'rm'];
+export const DEFAULT_GATED_OPS = ['delete', 'drop', 'force-push', 'reset-hard', 'overwrite', 'rm'];
 
 /** Match a config pattern (supports trailing `*` glob) against a file path. */
 function matchesConfigPattern(pattern: string, filePath: string): boolean {

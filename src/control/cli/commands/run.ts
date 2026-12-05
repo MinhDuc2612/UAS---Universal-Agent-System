@@ -1,0 +1,49 @@
+/**
+ * UAS — `uas run` command (CC-001).
+ *
+ * Run a task headless: `uas run "task" [--model <id>] [--session <id>]
+ * [--max-iterations <n>]`. Builds a runtime from config (or uses an injected
+ * one), runs the agent loop, and prints the result. Exit code 0 on success,
+ * 1 on failure.
+ */
+import type { AgentResult } from '../../../runtime/agent-loop.js';
+import { flagString, runtimeFor } from '../index.js';
+import type { Command, ParsedArgs, CliContext } from '../index.js';
+
+function printResult(ctx: CliContext, result: AgentResult): void {
+  ctx.out(`\n${result.finalText}`);
+  ctx.out('');
+  ctx.out(
+    `— ${result.ok ? 'completed' : 'failed'} in ${result.iterations} iteration(s), ${result.usage.inputTokens}→${result.usage.outputTokens} tokens`
+  );
+  if (result.sessionId !== undefined) ctx.out(`session: ${result.sessionId}`);
+  if (result.error !== undefined) ctx.out(`error: ${result.error}`);
+}
+
+export const runCommand: Command = {
+  name: 'run',
+  description: 'run a task headless',
+  usage: 'uas run "<task>" [--model <id>] [--session <id>] [--max-iterations <n>]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const task = args.positionals.join(' ').trim();
+    if (task === '') {
+      ctx.err('Usage: uas run "<task>"');
+      return 2;
+    }
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const result = await runtime.runTask({
+        task,
+        ...(flagString(args, 'model') !== undefined ? { model: flagString(args, 'model') } : {}),
+        ...(flagString(args, 'session') !== undefined ? { sessionId: flagString(args, 'session') } : {}),
+        ...(flagString(args, 'max-iterations') !== undefined
+          ? { maxIterations: Number(flagString(args, 'max-iterations')) }
+          : {}),
+      });
+      printResult(ctx, result);
+      return result.ok ? 0 : 1;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};

@@ -20,5 +20,17 @@ ECC (Everything Claude Code)
 
 ---
 
+Superpowers
+  Source: https://github.com/obra/superpowers
+  License: MIT
+  Copyright (c) 2025 Jesse Vincent
+
+  UAS imports capability assets (skills) from Superpowers through its
+  Capability Ecosystem subsystem (EC-010 Superpowers adapter).
+  These assets retain their original MIT license and copyright notices.
+  No relicensing to Apache-2.0 is implied.
+
+---
+
 Additional third-party dependencies are listed in package.json and
 governed by their respective licenses. See node_modules/ for details.

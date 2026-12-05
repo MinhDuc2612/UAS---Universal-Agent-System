@@ -1,0 +1,148 @@
+/**
+ * UAS — CLI integration (CC-001).
+ *
+ * Drives the `uas` CLI commands through `createCli().execute(...)` with an
+ * injected runtime (mock provider) and captured stdout/stderr, proving the
+ * headless surface end to end:
+ *
+ * - `run` — headless task, exit 0, prints finalText
+ * - `chat` — one turn, exit 0, prints the reply
+ * - `memory` — add / list / search / show
+ * - `status` — prints cwd, providers, session/task counts
+ * - `doctor` — exit 0 when checks pass, prints ✓ lines
+ *
+ * NO network, NO live keys — the inference engine is a mock. `doctor` runs
+ * against a temp project config so it never touches `~/.uas`.
+ */
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRuntime, type UasRuntime } from '../../../src/runtime/factory.js';
+import { createStorage } from '../../../src/runtime/storage/index.js';
+import { loadConfig } from '../../../src/infrastructure/config/index.js';
+import { createCli, type CliContext } from '../../../src/control/cli/index.js';
+import { mockProvider, textResponse } from '../../unit/runtime/mock-provider.js';
+
+interface Captured {
+  out: string[];
+  err: string[];
+}
+
+function ctxFor(runtime: UasRuntime, root: string, captured: Captured): CliContext {
+  return {
+    cwd: root,
+    config: loadConfig({ cwd: root }),
+    out: (line) => captured.out.push(line),
+    err: (line) => captured.err.push(line),
+    runtime,
+  };
+}
+
+describe('CC-001 integration: uas CLI commands', () => {
+  let root: string;
+  let runtime: UasRuntime;
+  let captured: Captured;
+  let cli: ReturnType<typeof createCli>;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'uas-cli-int-'));
+    // A fresh mock provider per test (queued responses are consumed FIFO).
+    runtime = createRuntime({
+      provider: mockProvider({ responses: [textResponse('cli-done')] }),
+      cwd: root,
+      storage: createStorage({ backend: 'memory' }),
+      memoryRoot: join(root, 'memory'),
+    });
+    captured = { out: [], err: [] };
+    cli = createCli();
+  });
+  afterEach(async () => {
+    runtime.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('run: executes a task headless, exit 0, prints finalText', async () => {
+    const code = await cli.execute('run', ['do the thing'], ctxFor(runtime, root, captured));
+    expect(code).toBe(0);
+    expect(captured.out.join('\n')).toContain('cli-done');
+    expect(captured.out.join('\n')).toContain('completed');
+  });
+
+  it('run: missing task → usage error, exit 2', async () => {
+    const code = await cli.execute('run', [], ctxFor(runtime, root, captured));
+    expect(code).toBe(2);
+    expect(captured.err.join('\n')).toContain('Usage');
+  });
+
+  it('chat: one turn, exit 0, prints the reply', async () => {
+    const code = await cli.execute('chat', ['hello there'], ctxFor(runtime, root, captured));
+    expect(code).toBe(0);
+    expect(captured.out.join('\n')).toContain('cli-done');
+  });
+
+  it('memory: add → list → search → show', async () => {
+    const add = await cli.execute(
+      'memory',
+      ['add', 'Deploy notes', 'use blue-green deploys'],
+      ctxFor(runtime, root, captured)
+    );
+    expect(add).toBe(0);
+    const savedLine = captured.out.find((l) => l.startsWith('Saved memory'));
+    expect(savedLine).toBeDefined();
+    const id = savedLine?.replace('Saved memory ', '');
+
+    captured.out = [];
+    const list = await cli.execute('memory', ['list'], ctxFor(runtime, root, captured));
+    expect(list).toBe(0);
+    expect(captured.out).toContain(id);
+
+    captured.out = [];
+    const search = await cli.execute('memory', ['search', 'deploy'], ctxFor(runtime, root, captured));
+    expect(search).toBe(0);
+    expect(captured.out.join('\n')).toContain('Deploy notes');
+
+    captured.out = [];
+    const show = await cli.execute('memory', ['show', id ?? ''], ctxFor(runtime, root, captured));
+    expect(show).toBe(0);
+    expect(captured.out.join('\n')).toContain('use blue-green deploys');
+  });
+
+  it('status: prints cwd, providers, and counts, exit 0', async () => {
+    const code = await cli.execute('status', [], ctxFor(runtime, root, captured));
+    expect(code).toBe(0);
+    const text = captured.out.join('\n');
+    expect(text).toContain(`cwd:        ${root}`);
+    expect(text).toContain('providers:');
+    expect(text).toContain('sessions:');
+    expect(text).toContain('tasks:');
+  });
+
+  it('doctor: all checks pass, exit 0, prints ✓ lines (temp config, no ~/.uas)', async () => {
+    // Point the project config at temp paths so doctor stays local-first.
+    const uasDir = join(root, '.uas');
+    await mkdir(uasDir, { recursive: true });
+    await writeFile(
+      join(uasDir, 'config.json'),
+      JSON.stringify({
+        homeDir: join(root, 'home'),
+        storage: { backend: 'sqlite', path: join(root, 'home', 'uas-doctor.sqlite') },
+        providers: { ollama: {} },
+      })
+    );
+
+    const code = await cli.execute('doctor', [], ctxFor(runtime, root, captured));
+    expect(code).toBe(0);
+    const text = captured.out.join('\n');
+    for (const name of ['node version', 'config', 'storage', 'providers', 'sandbox', 'memory vault']) {
+      expect(text).toContain(`✓ ${name}`);
+    }
+    expect(text).toContain('All checks passed.');
+  });
+
+  it('unknown command → exit 2', async () => {
+    const code = await cli.execute('bogus', [], ctxFor(runtime, root, captured));
+    expect(code).toBe(2);
+    expect(captured.err.join('\n')).toContain('Unknown command');
+  });
+});

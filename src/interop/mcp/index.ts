@@ -1,0 +1,22 @@
+/**
+ * UAS — MCP domain (IP-003) barrel.
+ *
+ * The JSON-RPC 2.0 protocol core, the MCP server (expose UAS tools), and the
+ * MCP client (consume tools from MCP servers).
+ */
+export {
+  MCP_PROTOCOL_VERSION,
+  JSON_RPC,
+  InMemoryTransportPair,
+  type JsonRpcMessage,
+  type JsonRpcRequest,
+  type JsonRpcNotification,
+  type JsonRpcResponse,
+  type JsonRpcError,
+  type McpTransport,
+  type McpTool,
+  type McpToolResult,
+  type McpInitializeResult,
+} from './protocol.js';
+export { McpServer, createMcpServer, JsonRpcClient, type McpServerOptions } from './server.js';
+export { McpClient, createMcpClient, type McpClientOptions } from './client.js';

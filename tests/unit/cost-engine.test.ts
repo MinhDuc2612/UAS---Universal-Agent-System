@@ -249,6 +249,118 @@ describe('CostEngine (IN-016 cost optimization engine)', () => {
     expect(audit.query({ action: 'spending.breach' })).toHaveLength(0);
   });
 
+  it('a quota (maxCalls) limit blocks an over-quota call (SG-010 subscription usage)', () => {
+    const engine = new CostEngine({
+      manager: { prices },
+      limits: [{ scope: 'task', key: 't1', limits: { maxCalls: 2 } }],
+      audit,
+    });
+    // First two calls are within the 2-call quota.
+    expect(
+      engine.checkCall({
+        provider: 'anthropic',
+        model: 'claude-x',
+        inputTokens: 100,
+        outputTokens: 0,
+        task: 't1',
+        attribution: { user: 'alice' },
+      }).allowed
+    ).toBe(true);
+    engine.recordCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't1',
+      attribution: { user: 'alice' },
+    });
+    expect(
+      engine.checkCall({
+        provider: 'anthropic',
+        model: 'claude-x',
+        inputTokens: 100,
+        outputTokens: 0,
+        task: 't1',
+        attribution: { user: 'alice' },
+      }).allowed
+    ).toBe(true);
+    engine.recordCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't1',
+      attribution: { user: 'alice' },
+    });
+    // Third call exceeds the 2-call quota → blocked.
+    const c3 = engine.checkCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't1',
+      attribution: { user: 'alice' },
+    });
+    expect(c3.allowed).toBe(false);
+    expect(c3.reasons.some((r) => r.includes('[task:t1]') && r.includes('calls'))).toBe(true);
+  });
+
+  it('a user-level quota (maxCalls) limit aggregates across tasks (SG-010)', () => {
+    const engine = new CostEngine({
+      manager: { prices },
+      limits: [{ scope: 'user', key: 'alice', limits: { maxCalls: 2 } }],
+      audit,
+    });
+    // Two calls on different tasks, same user — within the 2-call user quota.
+    expect(
+      engine.checkCall({
+        provider: 'anthropic',
+        model: 'claude-x',
+        inputTokens: 100,
+        outputTokens: 0,
+        task: 't1',
+        attribution: { user: 'alice' },
+      }).allowed
+    ).toBe(true);
+    engine.recordCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't1',
+      attribution: { user: 'alice' },
+    });
+    expect(
+      engine.checkCall({
+        provider: 'anthropic',
+        model: 'claude-x',
+        inputTokens: 100,
+        outputTokens: 0,
+        task: 't2',
+        attribution: { user: 'alice' },
+      }).allowed
+    ).toBe(true);
+    engine.recordCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't2',
+      attribution: { user: 'alice' },
+    });
+    // Third call (any task) exceeds the user quota → blocked.
+    const c3 = engine.checkCall({
+      provider: 'anthropic',
+      model: 'claude-x',
+      inputTokens: 100,
+      outputTokens: 0,
+      task: 't3',
+      attribution: { user: 'alice' },
+    });
+    expect(c3.allowed).toBe(false);
+    expect(c3.reasons.some((r) => r.includes('[user:alice]') && r.includes('calls'))).toBe(true);
+  });
+
   it('offline / local-model operation is unaffected (a local model costs 0)', () => {
     const engine = new CostEngine({
       manager: { prices },

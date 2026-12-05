@@ -43,5 +43,7 @@ export const CAPABILITY_KINDS = [
   'tool',
   'memory',
   'orchestration',
+  'rule',
+  'context',
 ] as const;
 export type CapabilityKind = (typeof CAPABILITY_KINDS)[number];

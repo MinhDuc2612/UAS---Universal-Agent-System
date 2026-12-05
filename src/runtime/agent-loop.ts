@@ -40,19 +40,19 @@ export interface AgentLoopOptions {
   /** Model id to request. */
   readonly model: UasId;
   /** Hard cap on loop iterations (default 20). Prevents unbounded loops. */
-  readonly maxIterations?: number;
-  readonly temperature?: number;
-  readonly maxTokens?: number;
+  readonly maxIterations?: number | undefined;
+  readonly temperature?: number | undefined;
+  readonly maxTokens?: number | undefined;
   /** Optional session store for persistence (RT-005). */
-  readonly session?: SessionStore;
+  readonly session?: SessionStore | undefined;
   /** Session id to persist to (created on demand when a store is given). */
-  readonly sessionId?: UasId;
+  readonly sessionId?: UasId | undefined;
   /** Optional task lifecycle to drive (RT-012). */
-  readonly task?: TaskLifecycle;
+  readonly task?: TaskLifecycle | undefined;
   /** Task id to drive (created on demand when a lifecycle is given). */
-  readonly taskId?: UasId;
+  readonly taskId?: UasId | undefined;
   /** Per-iteration callback (tracing/observability hook). */
-  readonly onIteration?: (info: IterationInfo) => void;
+  readonly onIteration?: ((info: IterationInfo) => void) | undefined;
 }
 
 export interface IterationInfo {
