@@ -34,7 +34,8 @@
     "audit:build-order": "node scripts/p0-build-order.cjs",
     "security:secrets": "gitleaks detect --source . --no-banner --exit-code 1 -v",
     "security:deps": "npm audit --audit-level=high",
-    "dashboard:e2e": "npm run e2e -w dashboard"
+    "dashboard:e2e": "npm run e2e -w dashboard",
+    "test:offline": "sh scripts/test-offline.sh"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
