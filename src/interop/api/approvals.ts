@@ -85,7 +85,6 @@ export class ApprovalQueue {
         impact: impactOf(op),
         createdAt: Date.now(),
       };
-      let timer: NodeJS.Timeout | undefined;
       const settle = (decision: ApprovalDecision | 'timeout'): void => {
         clearTimeout(timer);
         this.open.delete(approval.id);
@@ -99,7 +98,8 @@ export class ApprovalQueue {
         if (decision === 'stop' && taskId !== undefined) this.onStop?.(taskId);
         resolve(decision === 'approve');
       };
-      timer = setTimeout(() => settle('timeout'), this.timeoutMs);
+      // settle() runs only after this line (on timeout or decide()), so `timer` is set by then.
+      const timer = setTimeout(() => settle('timeout'), this.timeoutMs);
       timer.unref();
       this.open.set(approval.id, settle);
       this.items.set(approval.id, approval);
