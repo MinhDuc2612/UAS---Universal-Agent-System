@@ -22,6 +22,8 @@
  * works with plain `fetch`/EventSource and needs no extra dependency.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import type { UasRuntime } from '../../runtime/factory.js';
@@ -35,6 +37,40 @@ export interface ApiServerOptions {
   readonly port?: number;
   /** When set, every /api/v1 request requires `Authorization: Bearer <key>`. */
   readonly apiKey?: string;
+  /**
+   * Optional directory of static files to serve (the built dashboard, M10).
+   * When set, non-API GET requests are served from this directory with an SPA
+   * fallback to `index.html`. The API remains the source of truth; the static
+   * files are read-only and never bypass the auth boundary (only `/health` and
+   * the dashboard assets are open).
+   */
+  readonly staticDir?: string;
+}
+
+/** MIME types for the dashboard's static assets. */
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+/** Resolve a request path to a file inside `root`, or null if it escapes it. */
+function resolveStaticFile(root: string, urlPath: string): string | null {
+  const rel = normalize(urlPath).replace(/^([/\\])+/, '');
+  const candidate = resolve(root, rel);
+  // Guard against path traversal: the candidate must stay within `root`.
+  if (candidate !== root && !candidate.startsWith(root + sep)) return null;
+  return candidate;
 }
 
 /** A tracked in-flight task and its SSE subscribers. */
@@ -81,6 +117,7 @@ export class UasApiServer {
   private readonly host: string;
   private readonly port: number;
   private readonly apiKey: string | undefined;
+  private readonly staticDir: string | undefined;
   private readonly tasks = new Map<string, ActiveTask>();
 
   constructor(options: ApiServerOptions) {
@@ -88,6 +125,7 @@ export class UasApiServer {
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 0;
     this.apiKey = options.apiKey;
+    this.staticDir = options.staticDir;
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err) => {
         if (!res.headersSent) sendJson(res, 500, { error: String(err) });
@@ -198,7 +236,41 @@ export class UasApiServer {
       return sendJson(res, 200, { results });
     }
 
+    // Static files (the built dashboard, M10). Only GET, only when a static
+    // directory is configured, and only for non-API paths.
+    if (this.staticDir !== undefined && method === 'GET') {
+      if (this.serveStatic(res, path)) return;
+    }
+
     return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
+  }
+
+  /**
+   * Serve a static file from `staticDir` for `path`, with an SPA fallback to
+   * `index.html`. Returns true when a response was sent.
+   */
+  private serveStatic(res: ServerResponse, path: string): boolean {
+    if (this.staticDir === undefined) return false;
+    const root = resolve(this.staticDir);
+    if (!existsSync(root) || !statSync(root).isDirectory()) return false;
+
+    // A direct file (e.g. /assets/index-abc.js) is served as-is.
+    const direct = resolveStaticFile(root, path);
+    if (direct !== null && existsSync(direct) && statSync(direct).isFile()) {
+      return this.sendFile(res, direct);
+    }
+
+    // SPA fallback: any other path serves index.html (client-side routing).
+    const index = join(root, 'index.html');
+    if (existsSync(index)) return this.sendFile(res, index);
+    return false;
+  }
+
+  private sendFile(res: ServerResponse, file: string): boolean {
+    const type = MIME_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type });
+    createReadStream(file).pipe(res);
+    return true;
   }
 
   private startTask(task: string, model: string | undefined, sessionId: string | undefined): ActiveTask {

@@ -1,0 +1,88 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client';
+import type { ModelCapabilities, ModelInfo } from '../api/types';
+
+const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: string }> = [
+  { key: 'toolCalling', label: 'tools' },
+  { key: 'streaming', label: 'stream' },
+  { key: 'multimodal', label: 'multimodal' },
+  { key: 'structuredOutput', label: 'structured' },
+];
+
+/**
+ * Models view (CC-002). Lists models across providers with their detected
+ * capabilities (IN-008) and context windows. Capability detection is
+ * conservative — a missing badge means "not confirmed", not "unsupported".
+ */
+export function ModelsView() {
+  const [models, setModels] = useState<readonly ModelInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .models()
+      .then((m) => {
+        if (alive) {
+          setModels(m.models);
+          setError(null);
+        }
+      })
+      .catch((e: unknown) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (error !== null) return <p className="state error">Failed to load models: {error}</p>;
+  if (models === null) return <p className="state">Loading models…</p>;
+  if (models.length === 0) return <p className="state">No models available (no providers configured).</p>;
+
+  return (
+    <div className="card">
+      <h2>Models ({models.length})</h2>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th>Provider</th>
+            <th>Capabilities</th>
+            <th>Context</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.map((m) => (
+            <tr key={m.id}>
+              <td>
+                {m.name}
+                <div className="mono" style={{ color: 'var(--dim)' }}>
+                  {m.id}
+                </div>
+              </td>
+              <td>{providerOf(m.id)}</td>
+              <td>
+                {CAP_LABELS.map(({ key, label }) => (
+                  <span key={key} className={`badge ${m.capabilities[key] ? 'on' : 'off'}`}>
+                    {label}
+                  </span>
+                ))}
+              </td>
+              <td className="mono">{m.maxContextTokens ? `${m.maxContextTokens.toLocaleString()} tok` : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="cli-hint">
+        <span className="prompt">$</span> uas status
+      </div>
+    </div>
+  );
+}
+
+/** Provider id is the part of a provider-scoped model id before the first `:`. */
+function providerOf(modelId: string): string {
+  const idx = modelId.indexOf(':');
+  return idx === -1 ? modelId : modelId.slice(0, idx);
+}
