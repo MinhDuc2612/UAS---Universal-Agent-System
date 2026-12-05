@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildProviderRouter } from '../../src/runtime/factory.js';
+import { buildProviderRouter, providerEndpoint } from '../../src/runtime/factory.js';
 import { loadConfig, type UasConfig } from '../../src/infrastructure/config/index.js';
 import type { ChatRequest } from '../../src/intelligence/providers/interface.js';
 
@@ -107,6 +107,15 @@ describe('provider routing never leaks local work to the cloud', () => {
     await router.chat(ask('default'));
     expect(cloud.hits.map((h) => h.model)).toEqual(['claude-sonnet-4-5']);
     expect(router.totalCostUsd()).toBeCloseTo(18 / 1_000_000, 12); // config prices reach the router
+  });
+});
+
+describe('providerEndpoint', () => {
+  it('gives the configured or built-in endpoint of each provider', () => {
+    const cfg = config({ providers: { ollama: { baseUrl: 'http://192.168.1.50:11434' } } });
+    expect(providerEndpoint(cfg, 'ollama')).toBe('http://192.168.1.50:11434');
+    expect(providerEndpoint(cfg, 'anthropic')).toBe('https://api.anthropic.com');
+    expect(providerEndpoint(cfg, 'mock')).toBeUndefined();
   });
 });
 

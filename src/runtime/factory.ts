@@ -203,6 +203,18 @@ function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceE
   };
 }
 
+const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
+  anthropic: ANTHROPIC_URL,
+  openai: OPENAI_URL,
+  ollama: OLLAMA_URL,
+};
+
+/** The endpoint a provider talks to: its `baseUrl` in config, else the built-in default (unknown id → undefined). */
+export function providerEndpoint(config: UasConfig, id: string): string | undefined {
+  const baseUrl = (config.providers as Record<string, Record<string, unknown> | undefined>)[id]?.['baseUrl'];
+  return typeof baseUrl === 'string' ? baseUrl : DEFAULT_ENDPOINTS[id];
+}
+
 /** Config route match: `/regex/` or a model id prefix. */
 function toMatcher(match: string): RegExp | string {
   if (match.length > 2 && match.startsWith('/') && match.endsWith('/')) {
@@ -241,16 +253,13 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
     ...(config.defaultModel !== undefined ? { defaultModel: config.defaultModel } : {}),
   });
   const providers = config.providers as Record<string, Record<string, unknown>>;
-  const urlOf = (p: Record<string, unknown>, fallback: string): string =>
-    typeof p['baseUrl'] === 'string' ? p['baseUrl'] : fallback;
-
   const anthropic = providers['anthropic'] ?? {};
   const anthropicKey = (anthropic['apiKey'] as string | undefined) ?? process.env.ANTHROPIC_API_KEY;
-  const anthropicUrl = urlOf(anthropic, ANTHROPIC_URL);
+  const anthropicUrl = providerEndpoint(config, 'anthropic') ?? ANTHROPIC_URL;
   const openai = providers['openai'] ?? {};
   const openaiKey = (openai['apiKey'] as string | undefined) ?? process.env.OPENAI_API_KEY;
-  const openaiUrl = urlOf(openai, OPENAI_URL);
-  const ollamaUrl = urlOf(providers['ollama'] ?? {}, OLLAMA_URL);
+  const openaiUrl = providerEndpoint(config, 'openai') ?? OPENAI_URL;
+  const ollamaUrl = providerEndpoint(config, 'ollama') ?? OLLAMA_URL;
 
   // Model calls may go only to the endpoints of the providers set up here (the
   // user's own config + keys), and leave the machine only after DLP.
