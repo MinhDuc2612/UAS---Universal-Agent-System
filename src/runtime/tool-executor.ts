@@ -13,7 +13,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import type { ToolDefinition, ToolParameterSchema } from '../intelligence/providers/interface.js';
-import { matchGlob, type PermissionEngine, type Operation } from '../security/permissions.js';
+import { matchGlob, type PermissionChecker, type Operation } from '../security/permissions.js';
 import type { Sandbox } from '../security/sandbox.js';
 
 /** Result of a single tool invocation. */
@@ -41,6 +41,12 @@ export interface ToolContext {
   root: string;
   /** File-scoping + command isolation (SG-002). */
   sandbox: Sandbox;
+  /**
+   * Per-file read check for tools that touch many files (grep, search). The
+   * executor checks only the tool's own target, so without this a deny rule
+   * on one file (e.g. `.env`) would not stop `grep` from reading it.
+   */
+  canRead?: (relPath: string) => boolean;
 }
 
 /** A single tool: schema + implementation. */
@@ -167,13 +173,16 @@ const editTool: Tool = {
     const replaceAll = bool(input, 'replaceAll') ?? false;
     if (path === undefined || oldText === undefined || newText === undefined)
       return { ok: false, output: '', error: 'edit: `path`, `oldText`, and `newText` are required' };
+    if (oldText === '') return { ok: false, output: '', error: 'edit: `oldText` must not be empty' };
     try {
       const abs = ctx.sandbox.resolveExistingWithinRoot(path);
       const original = await readFile(abs, 'utf8');
       if (!original.includes(oldText)) {
         return { ok: false, output: '', error: 'edit: `oldText` not found in file' };
       }
-      const updated = replaceAll ? original.split(oldText).join(newText) : original.replace(oldText, newText);
+      // A function replacer keeps `newText` literal: a string replacer would
+      // expand `$$`, `$&`, `$'` (common in shell code) and corrupt the file.
+      const updated = replaceAll ? original.split(oldText).join(newText) : original.replace(oldText, () => newText);
       await writeFile(abs, updated, 'utf8');
       return { ok: true, output: `Edited ${path}` };
     } catch (err) {
@@ -236,7 +245,7 @@ const searchTool: Tool = {
       const files = await walkFiles(ctx.root);
       const matches = files
         .map((f) => relative(ctx.root, f).split(sep).join('/'))
-        .filter((rel) => matchGlob(pattern, rel))
+        .filter((rel) => matchGlob(pattern, rel) && (ctx.canRead?.(rel) ?? true))
         .slice(0, MAX_SEARCH_RESULTS);
       return { ok: true, output: matches.length > 0 ? matches.join('\n') : 'No files matched.' };
     } catch (err) {
@@ -279,13 +288,14 @@ const grepTool: Tool = {
       const files = await walkFiles(searchRoot);
       const lines: string[] = [];
       for (const file of files) {
+        const rel = relative(ctx.root, file).split(sep).join('/');
+        if (!(ctx.canRead?.(rel) ?? true)) continue; // denied files are never opened
         let content: string;
         try {
           content = await readFile(file, 'utf8');
         } catch {
           continue; // binary or unreadable
         }
-        const rel = relative(ctx.root, file).split(sep).join('/');
         const rows = content.split('\n');
         for (let i = 0; i < rows.length; i++) {
           if (regex.test(rows[i]!)) {
@@ -316,8 +326,8 @@ export interface ToolExecutorOptions {
   readonly root: string;
   /** File-scoping + command isolation (SG-002). */
   readonly sandbox: Sandbox;
-  /** Permission policy (SG-001). */
-  readonly permissions: PermissionEngine;
+  /** Permission policy (SG-001), or the central policy engine (SG-004). */
+  readonly permissions: PermissionChecker;
   /** Tools to register. Defaults to the six built-ins. */
   readonly tools?: readonly Tool[];
   /**
@@ -335,12 +345,16 @@ export interface ToolExecutorOptions {
 export class ToolExecutor {
   private readonly tools: Map<string, Tool>;
   private readonly ctx: ToolContext;
-  private readonly permissions: PermissionEngine;
+  private readonly permissions: PermissionChecker;
   private readonly approver: Approver | undefined;
 
   constructor(options: ToolExecutorOptions) {
-    this.ctx = { root: resolve(options.root), sandbox: options.sandbox };
     this.permissions = options.permissions;
+    this.ctx = {
+      root: resolve(options.root),
+      sandbox: options.sandbox,
+      canRead: (rel) => this.permissions.isAllowed({ kind: 'file', target: rel, action: 'read' }),
+    };
     this.approver = options.approver;
     this.tools = new Map();
     for (const tool of options.tools ?? BUILTIN_TOOLS) {

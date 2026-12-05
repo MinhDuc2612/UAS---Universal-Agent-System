@@ -10,6 +10,23 @@ describe('glob matcher', () => {
     expect(matchGlob('t?st.ts', 'test.ts')).toBe(true);
     expect(matchGlob('t?st.ts', 'aTest.ts')).toBe(false);
   });
+
+  it('`**/` matches whole directories only', () => {
+    expect(matchGlob('**/.env', '.env')).toBe(true);
+    expect(matchGlob('**/.env', 'a/b/.env')).toBe(true);
+    expect(matchGlob('**/.env', '/abs/proj/.env')).toBe(true);
+    expect(matchGlob('**/.env', 'prod.env')).toBe(false);
+    expect(matchGlob('**/node_modules', 'xnode_modules')).toBe(false);
+    expect(matchGlob('src/**/*.ts', 'src/a.ts')).toBe(true);
+  });
+
+  it('an approval matches the same file however its path is written', () => {
+    const engine = new PermissionEngine([
+      { name: 'approve-writes', effect: 'allow', kind: 'file', requiresApproval: true },
+    ]);
+    engine.approve('file', 'src/./a.ts', 'write');
+    expect(engine.evaluate({ kind: 'file', target: 'src/a.ts', action: 'write' }).decision).toBe('allow');
+  });
 });
 
 describe('permission engine (SG-001)', () => {

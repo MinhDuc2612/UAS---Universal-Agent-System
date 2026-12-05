@@ -7,19 +7,33 @@
  * - Rules match on the request's model id (regex or string prefix) and name
  *   a target provider. The first matching rule wins; unmatched requests go to
  *   the first registered adapter.
- * - Fallback: on any provider failure the router tries the remaining
- *   adapters in registration order (resolved adapter first).
+ * - Fallback is explicit: a failed call moves on only along the matched
+ *   rule's `fallback` list (each entry names its own provider + model). There
+ *   is no implicit "try every adapter" — that sent prompts for a local model
+ *   to cloud providers, under a model id they do not even serve.
  * - Cost: per-model price table (USD per 1M tokens). Unknown models (e.g.
  *   local Ollama) cost 0. Every completed call appends a `CostEntry`.
  */
 import type { ChatRequest, ChatResponse, ProviderAdapter, StreamEvent, UasId } from './interface.js';
+import { toProviderErrorFromUnknown } from './http.js';
 
-/** A routing rule: model-id match → provider. */
+/** Model id a caller sends when it names no model; replaced by `defaultModel`. */
+export const DEFAULT_MODEL = 'default';
+
+/** A provider + the model id to ask it for. */
+export interface RouteTarget {
+  readonly provider: UasId;
+  readonly model: UasId;
+}
+
+/** A routing rule: model-id match → provider (+ optional explicit fallbacks). */
 export interface RouteRule {
   /** Match against the request model id. String = prefix match. */
   readonly match: RegExp | string;
   /** Provider id of the target adapter. */
   readonly provider: UasId;
+  /** Tried in order when the target fails. Nothing else is ever tried. */
+  readonly fallback?: readonly RouteTarget[];
 }
 
 /** Price per 1M tokens (USD) for a model. */
@@ -44,6 +58,8 @@ export interface RouterOptions {
   readonly rules?: readonly RouteRule[];
   /** Per-model prices (USD per 1M tokens). Unknown models cost 0. */
   readonly prices?: Partial<Record<UasId, ModelPrice>>;
+  /** Model used for requests whose model is `DEFAULT_MODEL`. */
+  readonly defaultModel?: UasId;
 }
 
 /**
@@ -55,9 +71,11 @@ export class ModelRouter {
   private readonly rules: RouteRule[];
   private readonly prices: Map<UasId, ModelPrice>;
   private readonly costLog: CostEntry[] = [];
+  private readonly defaultModel: UasId | undefined;
 
   constructor(options: RouterOptions = {}) {
     this.rules = [...(options.rules ?? [])];
+    this.defaultModel = options.defaultModel;
     const entries: Array<[UasId, ModelPrice]> = [];
     for (const [model, price] of Object.entries(options.prices ?? {})) {
       if (price !== undefined) entries.push([model, price]);
@@ -91,40 +109,61 @@ export class ModelRouter {
 
   /** The adapter a request would be routed to (no fallback applied). */
   resolve(request: ChatRequest): ProviderAdapter {
+    return this.route(this.withModel(request)).adapter;
+  }
+
+  /** Swap `DEFAULT_MODEL` for the configured default; refuse when there is none. */
+  private withModel(request: ChatRequest): ChatRequest {
+    if (request.model !== DEFAULT_MODEL) return request;
+    if (this.defaultModel === undefined) {
+      throw new Error('No model chosen: pass --model <id>, or set "defaultModel" in ~/.uas/config.json');
+    }
+    return { ...request, model: this.defaultModel };
+  }
+
+  /** First rule whose match hits and whose provider is registered. */
+  private route(request: ChatRequest): { adapter: ProviderAdapter; rule?: RouteRule } {
     if (this.adapters.length === 0) throw new Error('ModelRouter: no adapters registered');
     for (const rule of this.rules) {
       const hit =
         typeof rule.match === 'string' ? request.model.startsWith(rule.match) : rule.match.test(request.model);
       if (!hit) continue;
-      const target = this.adapters.find((a) => a.id === rule.provider);
-      if (target) return target;
+      const adapter = this.adapters.find((a) => a.id === rule.provider);
+      if (adapter) return { adapter, rule };
     }
-    return this.adapters[0]!;
+    return { adapter: this.adapters[0]! };
   }
 
-  /** Adapters in fallback order for a request (resolved first, then the rest). */
-  private candidates(request: ChatRequest): readonly ProviderAdapter[] {
-    const first = this.resolve(request);
-    const rest = this.adapters.filter((a) => a !== first);
-    return [first, ...rest];
+  /** The resolved call, then the matched rule's explicit fallbacks (registered ones only). */
+  private candidates(request: ChatRequest): ReadonlyArray<{ adapter: ProviderAdapter; request: ChatRequest }> {
+    const resolved = this.withModel(request);
+    const { adapter, rule } = this.route(resolved);
+    const out = [{ adapter, request: resolved }];
+    for (const target of rule?.fallback ?? []) {
+      const fallback = this.adapters.find((a) => a.id === target.provider);
+      if (fallback) out.push({ adapter: fallback, request: { ...request, model: target.model } });
+    }
+    return out;
   }
 
   /**
-   * Chat with fallback: tries each candidate adapter in order until one
-   * succeeds. Cost is tracked for the call that produced the response.
+   * Chat with fallback: tries the resolved adapter, then the matched rule's
+   * explicit fallbacks, until one succeeds. Cost is tracked for the call that produced the response.
    */
   async chat(request: ChatRequest): Promise<ChatResponse> {
     let lastError: unknown;
-    for (const adapter of this.candidates(request)) {
+    for (const { adapter, request: call } of this.candidates(request)) {
       try {
-        const response = await adapter.chat(request);
-        this.recordCost(adapter.id, request.model, response.usage);
+        const response = await adapter.chat(call);
+        this.recordCost(adapter.id, call.model, response.usage);
         return response;
       } catch (err) {
         lastError = err;
       }
     }
-    throw lastError instanceof Error ? lastError : new Error(`ModelRouter: all providers failed: ${String(lastError)}`);
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`ModelRouter: all providers failed: ${toProviderErrorFromUnknown(lastError).message}`);
   }
 
   /**
@@ -135,11 +174,11 @@ export class ModelRouter {
    */
   async *chatStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
     let lastError: unknown;
-    for (const adapter of this.candidates(request)) {
+    for (const { adapter, request: call } of this.candidates(request)) {
       let yielded = false;
       let failed = false;
       try {
-        for await (const event of adapter.chatStream(request)) {
+        for await (const event of adapter.chatStream(call)) {
           if (event.type === 'error') {
             if (yielded) {
               yield event;
@@ -150,7 +189,7 @@ export class ModelRouter {
             break;
           }
           if (event.type === 'done') {
-            this.recordCost(adapter.id, request.model, event.response.usage);
+            this.recordCost(adapter.id, call.model, event.response.usage);
             yield event;
             return;
           }
@@ -167,7 +206,9 @@ export class ModelRouter {
       }
       // Fall through to the next candidate.
     }
-    throw lastError instanceof Error ? lastError : new Error(`ModelRouter: all providers failed: ${String(lastError)}`);
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`ModelRouter: all providers failed: ${toProviderErrorFromUnknown(lastError).message}`);
   }
 
   /** All cost entries, in call order. */

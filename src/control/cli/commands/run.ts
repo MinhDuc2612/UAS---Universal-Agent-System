@@ -7,7 +7,7 @@
  * 1 on failure.
  */
 import type { AgentResult } from '../../../runtime/agent-loop.js';
-import { flagString, runtimeFor } from '../index.js';
+import { askOnTerminal, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
 
 function printResult(ctx: CliContext, result: AgentResult): void {
@@ -30,7 +30,7 @@ export const runCommand: Command = {
       ctx.err('Usage: uas run "<task>"');
       return 2;
     }
-    const { runtime, close } = runtimeFor(ctx);
+    const { runtime, close } = runtimeFor(ctx, askOnTerminal);
     try {
       const result = await runtime.runTask({
         task,

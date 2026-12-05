@@ -10,9 +10,13 @@
  * as the API (the runtime factory composes the tool executor).
  */
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
 import { loadConfig, type UasConfig } from '../../infrastructure/config/index.js';
 import { buildProviderRouter, createRuntime, type UasRuntime } from '../../runtime/factory.js';
+import type { Approver } from '../../runtime/tool-executor.js';
+import { AuditLog, defaultAuditDir } from '../../security/audit-log.js';
+import type { Operation } from '../../security/permissions.js';
 import { runCommand } from './commands/run.js';
 import { chatCommand } from './commands/chat.js';
 import { memoryCommand } from './commands/memory.js';
@@ -85,12 +89,30 @@ export interface CliContext {
 }
 
 /** Build a runtime from layered config (provider router + executor + stores). */
-export function buildRuntime(cwd: string, config: UasConfig): UasRuntime {
+export function buildRuntime(cwd: string, config: UasConfig, approver?: Approver): UasRuntime {
+  const audit = new AuditLog({ dir: defaultAuditDir(cwd) });
   return createRuntime({
-    provider: buildProviderRouter(config),
+    provider: buildProviderRouter(config, audit),
     cwd,
     config,
+    audit,
+    ...(approver !== undefined ? { approver } : {}),
   });
+}
+
+/**
+ * Ask on the terminal before an approval-required tool call (e.g. a write to
+ * package.json or .env). No terminal (pipe, editor, server) → denied.
+ */
+export async function askOnTerminal(op: Operation): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await rl.question(`\nAllow ${op.kind} ${op.action ?? ''} ${op.target}? [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
 }
 
 /**
@@ -98,9 +120,9 @@ export function buildRuntime(cwd: string, config: UasConfig): UasRuntime {
  * a `close` flag so the command only closes a runtime it created (an injected
  * runtime is owned by the caller, e.g. a test).
  */
-export function runtimeFor(ctx: CliContext): { runtime: UasRuntime; close: boolean } {
+export function runtimeFor(ctx: CliContext, approver?: Approver): { runtime: UasRuntime; close: boolean } {
   if (ctx.runtime !== undefined) return { runtime: ctx.runtime, close: false };
-  return { runtime: buildRuntime(ctx.cwd, ctx.config), close: true };
+  return { runtime: buildRuntime(ctx.cwd, ctx.config, approver), close: true };
 }
 
 export interface Command {

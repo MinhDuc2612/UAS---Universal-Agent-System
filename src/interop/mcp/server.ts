@@ -74,9 +74,18 @@ export class McpServer {
         case 'tools/list':
           result = { tools: this.listTools() };
           break;
-        case 'tools/call':
-          result = await this.callTool(request.params as { name: string; arguments?: Record<string, unknown> });
+        case 'tools/call': {
+          const params = request.params as { name?: unknown; arguments?: Record<string, unknown> } | undefined;
+          if (typeof params?.name !== 'string') {
+            error = { code: JSON_RPC.INVALID_PARAMS, message: 'tools/call needs params.name' };
+            break;
+          }
+          result = await this.callTool({
+            name: params.name,
+            ...(params.arguments ? { arguments: params.arguments } : {}),
+          });
           break;
+        }
         case 'notifications/initialized':
         case 'ping':
           result = {};

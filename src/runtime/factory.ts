@@ -16,15 +16,26 @@ import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
 import { ContextManager, type ContextManagerOptions } from './context-manager.js';
-import { ToolExecutor, type Executor } from './tool-executor.js';
+import { ToolExecutor, type Approver, type Executor } from './tool-executor.js';
 import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
 import { MemoryVault } from './memory/vault.js';
-import { PermissionEngine, type PermissionRule } from '../security/permissions.js';
+import type { PermissionRule } from '../security/permissions.js';
+import { AuditLog, defaultAuditDir } from '../security/audit-log.js';
+import { createPolicyEngine, PolicyFileSchema, type PolicyEngine } from '../security/policy-engine.js';
+import { DlpFilter } from '../security/dlp.js';
+import { isLocalDestination, ResidencyGuard, residencyFetch, urlOrigin } from '../security/residency.js';
+import { RunObserver } from '../infrastructure/observability/observer.js';
+import { TracingExecutor } from '../infrastructure/observability/tracing-executor.js';
+import type { FetchFn } from '../intelligence/providers/http.js';
+import { DEFAULT_BASE_URL as ANTHROPIC_URL } from '../intelligence/providers/anthropic.js';
+import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai.js';
+import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import { AnthropicAdapter, ModelRouter, OllamaAdapter, OpenAIAdapter } from '../intelligence/providers/index.js';
+import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -96,6 +107,10 @@ export interface RuntimeOptions {
   readonly sandboxBackend?: SandboxBackend;
   /** Memory vault root. Defaults to `<homeDir>/memory`. */
   readonly memoryRoot?: string;
+  /** Audit log (SG-012). Defaults to `<cwd>/.uas/audit/audit.jsonl`. */
+  readonly audit?: AuditLog;
+  /** Asks the user about approval-required tool calls (e.g. a write to package.json). None → denied. */
+  readonly approver?: Approver;
 }
 
 /**
@@ -120,40 +135,152 @@ export function resolveHomeDir(config: UasConfig): string {
 }
 
 /**
+ * The permission engine the runtime enforces (SG-004): the base `rules` plus
+ * `~/.uas/policy.json` and `<cwd>/.uas/policy.json`, most restrictive wins (a
+ * project file can only tighten). Protected config writes need approval.
+ */
+export function runtimePolicy(
+  cwd: string,
+  config: UasConfig,
+  rules: readonly PermissionRule[],
+  audit?: AuditLog
+): PolicyEngine {
+  return createPolicyEngine({
+    cwd,
+    globalDir: resolveHomeDir(config),
+    layers: [{ name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) }],
+    ...(audit !== undefined ? { audit } : {}),
+  });
+}
+
+/**
+ * The fetch every model adapter uses (IN-017 + SG-011): the destination must
+ * be local or an endpoint the user configured, and a call that leaves the
+ * machine goes through the DLP filter first.
+ */
+export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: FetchFn = fetch): FetchFn {
+  return residencyFetch(residency, async (url, init) => {
+    if (init?.body === undefined || isLocalDestination(url)) return inner(url, init);
+    const result = dlp.checkOutbound(JSON.parse(init.body), { destination: urlOrigin(url) ?? url });
+    if (result.blocked) {
+      const kinds = [...new Set(result.findings.map((f) => f.category).filter((c) => dlp.actionFor(c) === 'block'))];
+      throw {
+        code: 'unknown',
+        retryable: false,
+        message:
+          `DLP blocked a call to ${urlOrigin(url) ?? url}: the conversation holds ${kinds.join(', ')}. ` +
+          'Remove it, use a local model, or change "dlp" in ~/.uas/config.json.',
+      };
+    }
+    return inner(url, result.decision === 'redact' ? { ...init, body: JSON.stringify(result.value) } : init);
+  });
+}
+
+/**
+ * IF-008: refuse a model call once a `resourceLimits` limit from policy.json
+ * is reached, and count each call after it returns. Cost comes from the
+ * router's price table (local and unpriced models cost 0). The budget lives as
+ * long as the runtime: one `uas run`, or the life of a server.
+ */
+function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceEngine {
+  const spent = (): number => (provider instanceof ModelRouter ? provider.totalCostUsd() : 0);
+  let counted = spent();
+  return {
+    async chat(request) {
+      const check = policy.checkResource({ calls: 1 });
+      if (!check.allowed) throw new Error(`Budget limit reached (policy.json): ${check.reasons.join('; ')}`);
+      const response = await provider.chat(request);
+      const total = spent();
+      policy.consumeResource({
+        calls: 1,
+        inputTokens: response.usage.inputTokens,
+        outputTokens: response.usage.outputTokens,
+        costUsd: total - counted,
+      });
+      counted = total;
+      return response;
+    },
+  };
+}
+
+/** Config route match: `/regex/` or a model id prefix. */
+function toMatcher(match: string): RegExp | string {
+  if (match.length > 2 && match.startsWith('/') && match.endsWith('/')) {
+    try {
+      return new RegExp(match.slice(1, -1));
+    } catch (err) {
+      throw new Error(`Invalid route regex ${match} in config: ${String(err)}`);
+    }
+  }
+  return match;
+}
+
+/**
  * Build a real `ModelRouter` from layered config (production path). Registers
  * an adapter for each provider present in `config.providers` or in the
  * environment (ANTHROPIC_API_KEY / OPENAI_API_KEY / Ollama local default).
+ *
+ * Routing is local-first: config `routes` first, then Claude models to
+ * Anthropic and OpenAI models to OpenAI (only when their key is set), and
+ * every other model to local Ollama. Tagged ids (`name:tag`) and `gpt-oss`
+ * are Ollama models and never leave the machine.
  */
-export function buildProviderRouter(config: UasConfig): ModelRouter {
-  const router = new ModelRouter();
+export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelRouter {
+  const router = new ModelRouter({
+    rules: [
+      ...config.routes.map((route) => ({
+        match: toMatcher(route.match),
+        provider: route.provider,
+        ...(route.fallback !== undefined ? { fallback: route.fallback } : {}),
+      })),
+      { match: /^claude-[^:]*$/, provider: 'anthropic' },
+      { match: /^(gpt-(?!oss)|o\d|chatgpt-)[^:]*$/, provider: 'openai' },
+      { match: /^/, provider: 'ollama' },
+    ],
+    prices: config.prices,
+    ...(config.defaultModel !== undefined ? { defaultModel: config.defaultModel } : {}),
+  });
   const providers = config.providers as Record<string, Record<string, unknown>>;
+  const urlOf = (p: Record<string, unknown>, fallback: string): string =>
+    typeof p['baseUrl'] === 'string' ? p['baseUrl'] : fallback;
 
   const anthropic = providers['anthropic'] ?? {};
   const anthropicKey = (anthropic['apiKey'] as string | undefined) ?? process.env.ANTHROPIC_API_KEY;
-  if (anthropicKey !== undefined) {
-    router.register(
-      new AnthropicAdapter({
-        apiKey: anthropicKey,
-        ...(typeof anthropic['baseUrl'] === 'string' ? { baseUrl: anthropic['baseUrl'] } : {}),
-      })
-    );
-  }
-
+  const anthropicUrl = urlOf(anthropic, ANTHROPIC_URL);
   const openai = providers['openai'] ?? {};
   const openaiKey = (openai['apiKey'] as string | undefined) ?? process.env.OPENAI_API_KEY;
-  if (openaiKey !== undefined) {
-    router.register(
-      new OpenAIAdapter({
-        apiKey: openaiKey,
-        ...(typeof openai['baseUrl'] === 'string' ? { baseUrl: openai['baseUrl'] } : {}),
-      })
-    );
-  }
+  const openaiUrl = urlOf(openai, OPENAI_URL);
+  const ollamaUrl = urlOf(providers['ollama'] ?? {}, OLLAMA_URL);
 
+  // Model calls may go only to the endpoints of the providers set up here (the
+  // user's own config + keys), and leave the machine only after DLP.
+  // Runtime DLP default: block secrets + SSNs. Redacting PII silently changes
+  // code the model edits ("doctor" is a health word, any 10-digit number a
+  // phone), so those stay off unless "dlp" in ~/.uas/config.json turns them on.
+  const fetch = guardedFetch(
+    new ResidencyGuard({
+      allowedEndpoints: [
+        ...(anthropicKey !== undefined ? [anthropicUrl] : []),
+        ...(openaiKey !== undefined ? [openaiUrl] : []),
+        ollamaUrl,
+      ],
+      ...(audit !== undefined ? { audit } : {}),
+    }),
+    new DlpFilter({
+      policy: { actions: { secret: 'block', ssn: 'block', ...config.dlp } },
+      ...(audit !== undefined ? { audit } : {}),
+    })
+  );
+
+  if (anthropicKey !== undefined) {
+    router.register(new AnthropicAdapter({ apiKey: anthropicKey, baseUrl: anthropicUrl, fetch }));
+  }
+  if (openaiKey !== undefined) {
+    router.register(new OpenAIAdapter({ apiKey: openaiKey, baseUrl: openaiUrl, fetch }));
+  }
   // Ollama is local-first and needs no key; register it by default so local
   // models are always available.
-  const ollama = providers['ollama'] ?? {};
-  router.register(new OllamaAdapter(typeof ollama['baseUrl'] === 'string' ? { baseUrl: ollama['baseUrl'] } : {}));
+  router.register(new OllamaAdapter({ baseUrl: ollamaUrl, fetch }));
 
   return router;
 }
@@ -174,12 +301,16 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         : { sqlitePath: join(resolveHomeDir(config), 'uas.sqlite') }),
     });
 
+  const audit = options.audit ?? new AuditLog({ dir: defaultAuditDir(cwd) });
+  const policy = runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit);
+  const provider = withBudget(options.provider, policy);
   const executor =
     options.executor ??
     new ToolExecutor({
       root: cwd,
       sandbox: new Sandbox({ root: cwd, ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}) }),
-      permissions: new PermissionEngine(options.permissions ?? openLocalPolicy()),
+      permissions: policy,
+      ...(options.approver !== undefined ? { approver: options.approver } : {}),
     });
 
   const sessions = new SessionStore(storage);
@@ -198,7 +329,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     executor,
     memory,
     async runTask(runOptions) {
-      const model = runOptions.model ?? 'default';
+      const model = runOptions.model ?? DEFAULT_MODEL;
       // Continuing a session: seed the model context with its prior turns so
       // the conversation carries over (CLI chat, API, editor sessions).
       const context = new ContextManager(options.context);
@@ -206,9 +337,16 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         const prior = sessions.getSession(runOptions.sessionId);
         if (prior !== undefined && prior.messages.length > 0) context.setMessages([...prior.messages]);
       }
+      // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
+      const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
       const loop = new AgentLoop({
-        provider: options.provider,
-        executor: runOptions.executor ?? executor,
+        provider,
+        executor: new TracingExecutor({
+          executor: runOptions.executor ?? executor,
+          tracer: observer.tracer,
+          risk: observer.risk,
+          audit,
+        }),
         context,
         model,
         session: sessions,
@@ -216,19 +354,30 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
         ...(runOptions.maxIterations !== undefined ? { maxIterations: runOptions.maxIterations } : {}),
         ...(runOptions.signal !== undefined ? { signal: runOptions.signal } : {}),
-        ...(runOptions.onEvent !== undefined
-          ? {
-              onIteration: (info: IterationInfo) =>
-                runOptions.onEvent?.({
-                  type: 'iteration',
-                  iteration: info.iteration,
-                  toolCalls: info.toolCalls,
-                  text: info.text,
-                }),
-            }
-          : {}),
+        onIteration: (info: IterationInfo) => {
+          observer.iteration({
+            iteration: info.iteration,
+            toolCalls: info.toolCalls,
+            inputTokens: info.usage.inputTokens,
+            outputTokens: info.usage.outputTokens,
+          });
+          runOptions.onEvent?.({
+            type: 'iteration',
+            iteration: info.iteration,
+            toolCalls: info.toolCalls,
+            text: info.text,
+          });
+        },
       });
-      const result = await loop.run(runOptions.task);
+      observer.start();
+      let result: AgentResult;
+      try {
+        result = await loop.run(runOptions.task);
+      } catch (err) {
+        observer.end(false, String(err));
+        throw err;
+      }
+      observer.end(result.ok, result.error);
       runOptions.onEvent?.({ type: 'result', result });
       return result;
     },

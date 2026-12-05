@@ -29,11 +29,13 @@ import {
   toProviderError,
   toProviderErrorFromUnknown,
   type FetchFn,
+  callSignal,
+  DEFAULT_TIMEOUT_MS,
 } from './http.js';
 import { knownModels } from './capabilities.js';
 import { ApiKeyAuth, NoAuth, type ProviderAuth } from './auth.js';
 
-const DEFAULT_BASE_URL = 'https://api.openai.com';
+export const DEFAULT_BASE_URL = 'https://api.openai.com';
 
 export interface OpenAIOptions {
   /**
@@ -49,6 +51,8 @@ export interface OpenAIOptions {
   modelMap?: Partial<Record<UasId, UasId>>;
   /** Injectable fetch for testing. Defaults to the platform `fetch`. */
   fetch?: FetchFn;
+  /** Time limit for one chat call, ms. Defaults to `DEFAULT_TIMEOUT_MS`. */
+  timeoutMs?: number;
 }
 
 /** A known OpenAI model id (offline capability table). */
@@ -103,12 +107,14 @@ export class OpenAIAdapter implements ProviderAdapter {
   private readonly baseUrl: string;
   private readonly modelMap: Partial<Record<UasId, UasId>>;
   private readonly fetch: FetchFn;
+  private readonly timeoutMs: number;
 
   constructor(options: OpenAIOptions = {}) {
     this.auth = options.auth ?? (options.apiKey ? new ApiKeyAuth(options.apiKey) : new NoAuth());
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
     this.modelMap = options.modelMap ?? {};
     this.fetch = options.fetch ?? defaultFetch;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
@@ -123,6 +129,7 @@ export class OpenAIAdapter implements ProviderAdapter {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        signal: callSignal(request.signal, this.timeoutMs),
       });
     } catch (err) {
       throw toProviderErrorFromUnknown(err);
@@ -140,6 +147,7 @@ export class OpenAIAdapter implements ProviderAdapter {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        signal: callSignal(request.signal, this.timeoutMs),
       });
     } catch (err) {
       yield { type: 'error', error: toProviderErrorFromUnknown(err) };

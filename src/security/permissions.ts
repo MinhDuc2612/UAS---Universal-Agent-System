@@ -57,6 +57,9 @@ export interface Operation {
 
 export type PermissionDecision = 'allow' | 'deny' | 'approval-required';
 
+/** What the tool executor needs from a permission engine (PermissionEngine or PolicyEngine). */
+export type PermissionChecker = Pick<PermissionEngine, 'evaluate' | 'isAllowed' | 'approve' | 'revoke'>;
+
 export interface PermissionResult {
   decision: PermissionDecision;
   /** The rule that decided (undefined when default-deny applied). */
@@ -72,9 +75,13 @@ export function matchGlob(pattern: string, value: string): boolean {
     const ch = pattern.charAt(i);
     if (ch === '*') {
       if (pattern.charAt(i + 1) === '*') {
-        regex += '.*';
         i++;
-        if (pattern.charAt(i + 1) === '/') i++; // `**/` matches zero or more dirs
+        if (pattern.charAt(i + 1) === '/') {
+          regex += '(?:.*/)?'; // `**/` = zero or more whole dirs (`**/.env` must not match `prod.env`)
+          i++;
+        } else {
+          regex += '.*';
+        }
       } else {
         regex += '[^/]*';
       }
@@ -141,16 +148,16 @@ export class PermissionEngine {
 
   /** Grant an explicit approval for a specific operation. */
   approve(kind: OperationKind, target: string, action?: string): void {
-    this.approvals.add(`${kind}:${action ?? ''}:${target}`);
+    this.approvals.add(`${kind}:${action ?? ''}:${normalizeTarget(target)}`);
   }
 
   /** Revoke a previously granted approval. */
   revoke(kind: OperationKind, target: string, action?: string): void {
-    this.approvals.delete(`${kind}:${action ?? ''}:${target}`);
+    this.approvals.delete(`${kind}:${action ?? ''}:${normalizeTarget(target)}`);
   }
 
   private isApproved(op: Operation): boolean {
-    return this.approvals.has(`${op.kind}:${op.action ?? ''}:${op.target}`);
+    return this.approvals.has(`${op.kind}:${op.action ?? ''}:${normalizeTarget(op.target)}`);
   }
 
   /**

@@ -186,8 +186,10 @@ function matchesConfigPattern(pattern: string, filePath: string): boolean {
   if (pattern.endsWith('*')) {
     const prefix = pattern.slice(0, -1);
     if (prefix.includes('/')) {
-      // Directory glob (e.g. `.github/workflows/*`): matches anything under that directory.
-      return filePath.startsWith(prefix);
+      // Directory glob (e.g. `.github/workflows/*`): matches anything under that
+      // directory, also as `./.github/...` or an absolute path.
+      const path = filePath.replace(/^(\.\/)+/, '');
+      return path.startsWith(prefix) || path.includes(`/${prefix}`);
     }
     return name.startsWith(prefix);
   }

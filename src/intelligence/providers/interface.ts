@@ -78,6 +78,8 @@ export interface ChatRequest {
   readonly stopSequences?: readonly string[];
   /** Optional request id for tracing/observability. */
   readonly requestId?: UasId;
+  /** Cancels the call. Adapters also apply their own time limit. */
+  readonly signal?: AbortSignal;
 }
 
 export interface UsageStats {

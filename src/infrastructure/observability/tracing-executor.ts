@@ -11,34 +11,39 @@
  * `ToolResult` untouched and exposes the same `definitions()` / `toolNames`
  * surface, so it is a drop-in for the agent loop.
  */
-import type { ToolExecutor, ToolResult } from '../../runtime/tool-executor.js';
+import type { Executor, ToolResult } from '../../runtime/tool-executor.js';
+import type { AuditLog } from '../../security/audit-log.js';
 import type { Tracer } from './tracer.js';
 import type { RiskLedger } from './risk-ledger.js';
 
 export interface TracingExecutorOptions {
   /** The executor to wrap. */
-  readonly executor: ToolExecutor;
+  readonly executor: Executor;
   readonly tracer: Tracer;
   readonly risk?: RiskLedger;
+  /** SG-012: each tool call is also an audit entry (long inputs shortened). */
+  readonly audit?: AuditLog;
 }
 
 /**
  * Wraps a `ToolExecutor` to trace every tool call (IF-002).
  */
 export class TracingExecutor {
-  private readonly executor: ToolExecutor;
+  private readonly executor: Executor;
   private readonly tracer: Tracer;
   private readonly risk: RiskLedger | undefined;
+  private readonly audit: AuditLog | undefined;
 
   constructor(options: TracingExecutorOptions) {
     this.executor = options.executor;
     this.tracer = options.tracer;
     this.risk = options.risk;
+    this.audit = options.audit;
   }
 
   /** Tool names (delegates to the wrapped executor). */
   get toolNames(): readonly string[] {
-    return this.executor.toolNames;
+    return this.executor.definitions().map((d) => d.name);
   }
 
   /** Tool schemas for the model (delegates to the wrapped executor). */
@@ -57,6 +62,19 @@ export class TracingExecutor {
       tool: name,
       ok: result.ok,
       ...(result.error !== undefined ? { error: result.error } : {}),
+    });
+    this.audit?.recordAction('tool.call', {
+      target: name,
+      outcome: result.ok ? 'ok' : 'error',
+      context: {
+        input: Object.fromEntries(
+          Object.entries(input).map(([k, v]) => [
+            k,
+            typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v,
+          ])
+        ),
+        ...(result.error !== undefined ? { error: result.error } : {}),
+      },
     });
     if (!result.ok) {
       this.risk?.record({

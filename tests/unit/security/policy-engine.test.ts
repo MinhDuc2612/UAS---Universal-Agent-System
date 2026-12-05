@@ -177,12 +177,14 @@ describe('SG-004 PolicyEngine.evaluate (most-restrictive-wins)', () => {
     expect(result.layer).toBe('project');
   });
 
-  it('allows when all layers allow', () => {
+  it('a layer with no rule for the op has no opinion', () => {
     const e = engine([userAllowsRead, projectDeniesSecrets]);
     const result = e.evaluate({ kind: 'file', action: 'read', target: 'src/a.ts' });
-    // project layer has no allow for src → default-deny → most restrictive is deny
-    expect(result.decision).toBe('deny');
-    expect(result.layer).toBe('project');
+    // project layer has no rule for src → silent → the user allow decides
+    expect(result.decision).toBe('allow');
+    expect(result.layer).toBe('user');
+    // no layer has a rule → default-deny
+    expect(e.evaluate({ kind: 'command', target: 'ls' }).decision).toBe('deny');
   });
 
   it('a layer catch-all deny is NOT overridden by another layer allow (flat-merge trap)', () => {
@@ -191,15 +193,26 @@ describe('SG-004 PolicyEngine.evaluate (most-restrictive-wins)', () => {
     const e = engine([userAllowsRead]);
     // user layer allows read of anything; a single layer → allow.
     expect(e.evaluate({ kind: 'file', action: 'read', target: 'anything.txt' }).decision).toBe('allow');
-    // Add a project layer that only denies writes (no read rules) → read default-denies in project.
+    // A project layer with an explicit catch-all deny wins over the user allow.
     const e2 = engine([
       userAllowsRead,
       {
         name: 'project',
-        policy: { permissions: [{ name: 'deny-write', effect: 'deny', kind: 'file', actions: ['write'] }] },
+        policy: { permissions: [{ name: 'deny-all-files', effect: 'deny', kind: 'file' }] },
       },
     ]);
     expect(e2.evaluate({ kind: 'file', action: 'read', target: 'anything.txt' }).decision).toBe('deny');
+  });
+
+  it('a write to a protected config file needs approval, then passes', () => {
+    const e = engine([{ name: 'user', policy: { permissions: [{ name: 'files', effect: 'allow', kind: 'file' }] } }]);
+    for (const target of ['package.json', 'sub/.env', './.github/workflows/ci.yml', '/abs/.github/workflows/x.yml']) {
+      expect(e.evaluate({ kind: 'file', action: 'write', target }).decision).toBe('approval-required');
+    }
+    expect(e.evaluate({ kind: 'file', action: 'write', target: 'src/a.ts' }).decision).toBe('allow');
+    expect(e.evaluate({ kind: 'file', action: 'read', target: '.env' }).decision).toBe('allow');
+    e.approve('file', 'package.json', 'write', 'add a script');
+    expect(e.evaluate({ kind: 'file', action: 'write', target: 'package.json' }).decision).toBe('allow');
   });
 
   it('ranks approval-required above allow', () => {

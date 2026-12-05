@@ -10,6 +10,8 @@
  * still slip through. The marker records *which* shape was detected so the
  * scrub is auditable without leaking the secret.
  */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { findPotentialSecrets } from '../../runtime/memory/secret-scanner.js';
 
 function redactString(value: string): string {
@@ -33,4 +35,14 @@ export function scrubSecrets(value: unknown): unknown {
     return out;
   }
   return value;
+}
+
+/**
+ * Make a folder for local run data (traces, audit) with a `.gitignore` of `*`,
+ * so the data never ends up in a commit of the user's project.
+ */
+export function ensureLocalDir(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  const ignore = join(dir, '.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
 }
