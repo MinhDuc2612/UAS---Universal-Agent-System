@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ModelRouter } from '../../src/intelligence/providers/router.js';
+import { DEFAULT_MODEL, ModelRouter } from '../../src/intelligence/providers/router.js';
 import type {
   ChatRequest,
   ChatResponse,
@@ -120,26 +120,49 @@ describe('ModelRouter (IN-007)', () => {
     expect(router.providerIds).toEqual(['anthropic', 'openai']);
   });
 
-  it('falls back to the next adapter when the resolved one fails', async () => {
+  it("falls back along the rule's explicit list, asking for the fallback's own model", async () => {
     const anthropic = new StubAdapter('anthropic', { fail: 'always', error: 'anthropic down' });
     const openai = new StubAdapter('openai');
-    const router = new ModelRouter({ rules: [{ match: /^claude-/, provider: 'anthropic' }] })
+    const router = new ModelRouter({
+      rules: [{ match: /^claude-/, provider: 'anthropic', fallback: [{ provider: 'openai', model: 'gpt-4o' }] }],
+    })
       .register(anthropic)
       .register(openai);
 
     const res = await router.chat(req('claude-sonnet-4-5'));
     expect(res.content[0]).toEqual({ type: 'text', text: 'ok from openai' });
+    expect(res.model).toBe('gpt-4o');
     expect(anthropic.callCount).toBe(1);
     expect(openai.callCount).toBe(1);
   });
 
-  it('throws when all adapters fail', async () => {
+  it('never tries another provider that is not in the fallback list (no data leak)', async () => {
+    const ollama = new StubAdapter('ollama', { fail: 'always', error: 'ollama is off' });
+    const cloud = new StubAdapter('anthropic');
+    const router = new ModelRouter({ rules: [{ match: /^/, provider: 'ollama' }] }).register(cloud).register(ollama);
+    await expect(router.chat(req('qwen3:27b'))).rejects.toThrow('ollama is off');
+    expect(cloud.callCount).toBe(0);
+  });
+
+  it('throws the last error when every listed fallback fails', async () => {
     const a = new StubAdapter('anthropic', { fail: 'always', error: 'a down' });
     const b = new StubAdapter('openai', { fail: 'always', error: 'b down' });
-    const router = new ModelRouter().register(a).register(b);
+    const router = new ModelRouter({
+      rules: [{ match: 'claude-', provider: 'anthropic', fallback: [{ provider: 'openai', model: 'gpt-4o' }] }],
+    })
+      .register(a)
+      .register(b);
     await expect(router.chat(req('claude-sonnet-4-5'))).rejects.toThrow('b down');
     expect(a.callCount).toBe(1);
     expect(b.callCount).toBe(1);
+  });
+
+  it("uses defaultModel for the 'default' model and refuses when none is set", async () => {
+    const a = new StubAdapter('ollama');
+    const withDefault = new ModelRouter({ defaultModel: 'qwen3:27b' }).register(a);
+    expect((await withDefault.chat(req(DEFAULT_MODEL))).model).toBe('qwen3:27b');
+    const without = new ModelRouter().register(new StubAdapter('ollama'));
+    await expect(without.chat(req(DEFAULT_MODEL))).rejects.toThrow('No model chosen');
   });
 
   it('throws a clear error when no adapters are registered', async () => {
@@ -204,7 +227,11 @@ describe('ModelRouter (IN-007)', () => {
   it('streams with fallback before any event is yielded', async () => {
     const a = new StubAdapter('anthropic', { fail: 'always', error: 'a down' });
     const b = new StubAdapter('openai');
-    const router = new ModelRouter().register(a).register(b);
+    const router = new ModelRouter({
+      rules: [{ match: 'claude-', provider: 'anthropic', fallback: [{ provider: 'openai', model: 'gpt-4o' }] }],
+    })
+      .register(a)
+      .register(b);
     const events: StreamEvent[] = [];
     for await (const event of router.chatStream(req())) events.push(event);
     expect(events.at(-1)?.type).toBe('done');

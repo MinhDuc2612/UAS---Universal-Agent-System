@@ -22,7 +22,16 @@ import type {
   ToolDefinition,
   UasId,
 } from './interface.js';
-import { defaultFetch, ndjson, readJson, toProviderError, toProviderErrorFromUnknown, type FetchFn } from './http.js';
+import {
+  defaultFetch,
+  ndjson,
+  readJson,
+  toProviderError,
+  toProviderErrorFromUnknown,
+  type FetchFn,
+  callSignal,
+  DEFAULT_TIMEOUT_MS,
+} from './http.js';
 import { detectProfile } from './capabilities.js';
 import { NoAuth, type ProviderAuth } from './auth.js';
 
@@ -38,6 +47,8 @@ export interface OllamaOptions {
   baseUrl?: string;
   /** Injectable fetch for testing. Defaults to the platform `fetch`. */
   fetch?: FetchFn;
+  /** Time limit for one chat call, ms. Defaults to `DEFAULT_TIMEOUT_MS`. */
+  timeoutMs?: number;
 }
 
 interface OllamaTag {
@@ -90,6 +101,7 @@ export class OllamaAdapter implements ProviderAdapter {
   private readonly auth: ProviderAuth;
   private readonly baseUrl: string;
   private readonly fetch: FetchFn;
+  private readonly timeoutMs: number;
   /** Offline cache of discovered models (lets listModels work without network). */
   private modelCache: readonly ModelInfo[] = [];
 
@@ -97,6 +109,7 @@ export class OllamaAdapter implements ProviderAdapter {
     this.auth = options.auth ?? new NoAuth();
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
     this.fetch = options.fetch ?? defaultFetch;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   /** Seed the offline model cache (e.g. from a prior discovery). */
@@ -106,7 +119,7 @@ export class OllamaAdapter implements ProviderAdapter {
 
   async listModels(): Promise<readonly ModelInfo[]> {
     try {
-      const res = await this.fetch(`${this.baseUrl}/api/tags`);
+      const res = await this.fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await readJson<OllamaTagsResponse>(res);
       const models = data.models.map((m) => this.toModelInfo(m.name));
@@ -126,6 +139,7 @@ export class OllamaAdapter implements ProviderAdapter {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        signal: callSignal(request.signal, this.timeoutMs),
       });
     } catch (err) {
       throw toProviderErrorFromUnknown(err);
@@ -143,6 +157,7 @@ export class OllamaAdapter implements ProviderAdapter {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        signal: callSignal(request.signal, this.timeoutMs),
       });
     } catch (err) {
       yield { type: 'error', error: toProviderErrorFromUnknown(err) };
