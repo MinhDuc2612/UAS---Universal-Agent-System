@@ -14,7 +14,7 @@
  * - Cost: per-model price table (USD per 1M tokens). Unknown models (e.g.
  *   local Ollama) cost 0. Every completed call appends a `CostEntry`.
  */
-import type { ChatRequest, ChatResponse, ProviderAdapter, StreamEvent, UasId } from './interface.js';
+import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, StreamEvent, UasId } from './interface.js';
 import { toProviderErrorFromUnknown } from './http.js';
 
 /** Model id a caller sends when it names no model; replaced by `defaultModel`. */
@@ -105,6 +105,12 @@ export class ModelRouter {
   /** All registered adapter ids, in fallback order. */
   get providerIds(): readonly UasId[] {
     return this.adapters.map((a) => a.id);
+  }
+
+  /** Models of every registered adapter; one adapter failing does not hide the others. */
+  async listModels(): Promise<readonly ModelInfo[]> {
+    const lists = await Promise.allSettled(this.adapters.map((a) => a.listModels()));
+    return lists.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   }
 
   /** The adapter a request would be routed to (no fallback applied). */

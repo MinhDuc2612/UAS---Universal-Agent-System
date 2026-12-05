@@ -28,7 +28,7 @@ const NAV: Array<{ key: ViewKey; label: string }> = [
 export function App() {
   const [view, setView] = useState<ViewKey>('status');
   const { theme, toggle } = useTheme();
-  const { state, refresh } = useConnection();
+  const { state, refresh, lastOk } = useConnection();
   const [remote, setRemote] = useState<readonly UasId[]>([]);
 
   useEffect(() => {
@@ -72,9 +72,25 @@ export function App() {
         </button>
       </header>
 
+      {state === 'disconnected' && (
+        <div className="banner" role="alert">
+          <span>◌</span>
+          <span>
+            Connection lost. Showing data from{' '}
+            <span className="mono">
+              {lastOk !== null ? lastOk.toLocaleTimeString() : 'before the connection was lost'}
+            </span>
+            . Retrying.
+          </span>
+          <button className="btn" onClick={() => void refresh()}>
+            Reconnect
+          </button>
+        </div>
+      )}
+
       <main className="main">
         <div className={view === 'sessions' ? 'view' : 'view single'}>
-          {view === 'status' && <StatusView />}
+          {view === 'status' && <StatusView connection={state} />}
           {view === 'agents' && <AgentsView connection={state} />}
           {view === 'models' && <ModelsView />}
           {view === 'sessions' && <SessionsView />}

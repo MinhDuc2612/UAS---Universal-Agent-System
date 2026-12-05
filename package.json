@@ -33,7 +33,8 @@
     "audit:registry": "node scripts/audit-registry.cjs",
     "audit:build-order": "node scripts/p0-build-order.cjs",
     "security:secrets": "gitleaks detect --source . --no-banner --exit-code 1 -v",
-    "security:deps": "npm audit --audit-level=high"
+    "security:deps": "npm audit --audit-level=high",
+    "dashboard:e2e": "npm run e2e -w dashboard"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

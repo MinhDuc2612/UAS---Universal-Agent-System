@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { ModelCapabilities, ModelInfo } from '../api/types';
+import type { ModelCapabilities, ModelInfo, ProviderDetail } from '../api/types';
 
 const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: string }> = [
   { key: 'toolCalling', label: 'tools' },
@@ -17,9 +17,16 @@ const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: string }> = [
 export function ModelsView() {
   const [models, setModels] = useState<readonly ModelInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<readonly ProviderDetail[]>([]);
 
   useEffect(() => {
     let alive = true;
+    api
+      .providers()
+      .then((p) => {
+        if (alive) setProviders(p.details);
+      })
+      .catch(() => {});
     api
       .models()
       .then((m) => {
@@ -36,46 +43,93 @@ export function ModelsView() {
     };
   }, []);
 
-  if (error !== null) return <p className="state error">Failed to load models: {error}</p>;
-  if (models === null) return <p className="state">Loading models…</p>;
-  if (models.length === 0) return <p className="state">No models available (no providers configured).</p>;
-
-  return (
+  const providersCard = providers.length > 0 && (
     <div className="card">
-      <h2>Models ({models.length})</h2>
+      <h2>Providers</h2>
       <table className="table">
         <thead>
           <tr>
-            <th>Model</th>
             <th>Provider</th>
-            <th>Capabilities</th>
-            <th>Context</th>
+            <th>Where</th>
+            <th>Key</th>
+            <th>State</th>
           </tr>
         </thead>
         <tbody>
-          {models.map((m) => (
-            <tr key={m.id}>
+          {providers.map((p) => (
+            <tr key={p.id}>
               <td>
-                {m.name}
-                <div className="mono" style={{ color: 'var(--dim)' }}>
-                  {m.id}
-                </div>
+                {p.id}
+                {p.endpoint !== undefined && (
+                  <div className="mono" style={{ color: 'var(--dim)' }}>
+                    {p.endpoint}
+                  </div>
+                )}
               </td>
-              <td>{providerOf(m.id)}</td>
-              <td>
-                {CAP_LABELS.map(({ key, label }) => (
-                  <span key={key} className={`badge ${m.capabilities[key] ? 'on' : 'off'}`}>
-                    {label}
-                  </span>
-                ))}
+              <td>{p.remote ? 'remote' : 'this machine'}</td>
+              <td>{p.auth}</td>
+              <td className={p.reachable === false ? 'warn' : undefined}>
+                {p.reachable === undefined ? '—' : p.reachable ? '● reachable' : '◌ not reachable (stale)'}
               </td>
-              <td className="mono">{m.maxContextTokens ? `${m.maxContextTokens.toLocaleString()} tok` : '—'}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="cli-hint">
-        <span className="prompt">$</span> uas status
+    </div>
+  );
+
+  if (error !== null) return <p className="state error">Failed to load models: {error}</p>;
+  if (models === null) return <p className="state">Loading models…</p>;
+  if (models.length === 0) {
+    return (
+      <div>
+        {providersCard}
+        <p className="state">
+          No models found. Start Ollama, or set a provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY).
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {providersCard}
+      <div className="card">
+        <h2>Models ({models.length})</h2>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Provider</th>
+              <th>Capabilities</th>
+              <th>Context</th>
+            </tr>
+          </thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.id}>
+                <td>
+                  {m.name}
+                  <div className="mono" style={{ color: 'var(--dim)' }}>
+                    {m.id}
+                  </div>
+                </td>
+                <td>{providerOf(m.id)}</td>
+                <td>
+                  {CAP_LABELS.map(({ key, label }) => (
+                    <span key={key} className={`badge ${m.capabilities[key] ? 'on' : 'off'}`}>
+                      {label}
+                    </span>
+                  ))}
+                </td>
+                <td className="mono">{m.maxContextTokens ? `${m.maxContextTokens.toLocaleString()} tok` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="cli-hint">
+          <span className="prompt">$</span> uas status
+        </div>
       </div>
     </div>
   );

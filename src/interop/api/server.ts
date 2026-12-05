@@ -12,6 +12,10 @@
  *   GET  /api/v1/status       — runtime status (providers, counts, cwd)
  *   GET  /api/v1/providers    — registered provider ids + which are remote
  *   GET  /api/v1/hardware     — detected memory, GPUs, CPU, Ollama loaded models
+ *   GET  /api/v1/doctor       — health checks (same as `uas doctor`)
+ *   GET  /api/v1/cost         — calls, tokens, cost used + policy limits
+ *   GET  /api/v1/approvals    — tool calls waiting for the user
+ *   POST /api/v1/approvals/:id — decide one ({decision: approve|deny|stop})
  *   GET  /api/v1/models       — models across providers
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
@@ -31,6 +35,8 @@ import type { AgentResult } from '../../runtime/agent-loop.js';
 import { providerEndpoint, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
 import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
+import { runDoctorChecks } from '../../runtime/doctor.js';
+import type { ApprovalDecision, ApprovalEvent, ApprovalQueue } from './approvals.js';
 
 export interface ApiServerOptions {
   /** The composed runtime to serve. */
@@ -49,6 +55,19 @@ export interface ApiServerOptions {
    * the dashboard assets are open).
    */
   readonly staticDir?: string;
+  /** Approval queue whose `approver` the runtime uses; enables the dashboard approval gate. */
+  readonly approvals?: ApprovalQueue;
+}
+
+/** Any HTTP answer means the endpoint is up (no key is sent); undefined = no known endpoint. */
+async function isReachable(url: string | undefined): Promise<boolean | undefined> {
+  if (url === undefined) return undefined;
+  try {
+    await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(2000) });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** MIME types for the dashboard's static assets. */
@@ -84,6 +103,8 @@ interface ActiveTask {
   readonly events: Array<{ type: string; [key: string]: unknown }>;
   readonly listeners: Set<(event: { type: string; [key: string]: unknown }) => void>;
   done: boolean;
+  /** Cancels the run (the dashboard's "stop"). */
+  readonly abort: AbortController;
 }
 
 /** Largest accepted request body. */
@@ -162,9 +183,23 @@ export class UasApiServer {
   private readonly apiKey: string | undefined;
   private readonly staticDir: string | undefined;
   private readonly tasks = new Map<string, ActiveTask>();
+  private readonly approvals: ApprovalQueue | undefined;
 
   constructor(options: ApiServerOptions) {
     this.runtime = options.runtime;
+    this.approvals = options.approvals;
+    if (this.approvals !== undefined) {
+      // A waiting approval shows in its task's stream; "stop" cancels the task.
+      this.approvals.onChange = (event: ApprovalEvent) => {
+        const taskId = event.type === 'approval' ? event.approval.taskId : event.taskId;
+        const active = taskId !== undefined ? this.tasks.get(taskId) : undefined;
+        if (active === undefined) return;
+        const record = { ...event };
+        active.events.push(record);
+        for (const listener of active.listeners) listener(record);
+      };
+      this.approvals.onStop = (taskId) => this.tasks.get(taskId)?.abort.abort();
+    }
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 0;
     this.apiKey = options.apiKey === '' ? undefined : options.apiKey;
@@ -194,6 +229,7 @@ export class UasApiServer {
 
   /** Stop the server and close the runtime. */
   async close(): Promise<void> {
+    this.approvals?.close();
     for (const task of this.tasks.values()) {
       for (const listener of task.listeners) listener({ type: 'done' });
     }
@@ -278,7 +314,28 @@ export class UasApiServer {
         const url = providerEndpoint(this.runtime.config, id);
         return url === undefined || !isLocalDestination(url);
       });
-      return sendJson(res, 200, { providers, remote });
+      const configured = this.runtime.config.providers as Record<string, Record<string, unknown> | undefined>;
+      const details = await Promise.all(
+        providers.map(async (id) => {
+          const endpoint = providerEndpoint(this.runtime.config, id);
+          const reachable = await isReachable(endpoint);
+          // A hosted provider is only registered when it has a key.
+          const auth =
+            id === 'ollama'
+              ? 'no key needed'
+              : typeof configured[id]?.['apiKey'] === 'string'
+                ? 'key set (config)'
+                : 'key set (environment)';
+          return {
+            id,
+            remote: remote.includes(id),
+            auth,
+            ...(endpoint !== undefined ? { endpoint } : {}),
+            ...(reachable !== undefined ? { reachable } : {}),
+          };
+        })
+      );
+      return sendJson(res, 200, { providers, remote, details });
     }
 
     if (path === '/api/v1/hardware') {
@@ -288,6 +345,31 @@ export class UasApiServer {
         : undefined;
       const local = ollama !== undefined && isLocalDestination(ollama);
       return sendJson(res, 200, await detectHardware(local ? { ollamaUrl: ollama } : {}));
+    }
+
+    if (path === '/api/v1/doctor') {
+      return sendJson(res, 200, { checks: await runDoctorChecks(this.runtime.config, this.runtime.cwd) });
+    }
+
+    if (path === '/api/v1/cost') {
+      return sendJson(res, 200, this.runtime.usage());
+    }
+
+    if (path === '/api/v1/approvals' && method === 'GET') {
+      return sendJson(res, 200, { approvals: this.approvals?.list() ?? [] });
+    }
+
+    const approvalMatch = path.match(/^\/api\/v1\/approvals\/([^/]+)$/);
+    if (approvalMatch && method === 'POST') {
+      const body = await readJsonBody(req);
+      const decision = body['decision'];
+      if (decision !== 'approve' && decision !== 'deny' && decision !== 'stop') {
+        return sendJson(res, 400, { error: '`decision` must be approve, deny, or stop' });
+      }
+      const done = this.approvals?.decide(decodeURIComponent(approvalMatch[1]!), decision as ApprovalDecision) ?? false;
+      return done
+        ? sendJson(res, 200, { ok: true })
+        : sendJson(res, 404, { error: 'No such approval (already decided or timed out)' });
     }
 
     if (path === '/api/v1/models') {
@@ -377,13 +459,11 @@ export class UasApiServer {
 
   private startTask(task: string, model: string | undefined, sessionId: string | undefined): ActiveTask {
     const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const active: ActiveTask = {
-      id,
-      events: [],
-      listeners: new Set(),
-      done: false,
-      result: this.runtime.runTask({
+    const abort = new AbortController();
+    const run = (): Promise<AgentResult> =>
+      this.runtime.runTask({
         task,
+        signal: abort.signal,
         ...(model !== undefined ? { model } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         onEvent: (event) => {
@@ -395,7 +475,15 @@ export class UasApiServer {
           for (const listener of active.listeners) listener(record);
           if (event.type === 'result') active.done = true;
         },
-      }),
+      });
+    const active: ActiveTask = {
+      id,
+      events: [],
+      listeners: new Set(),
+      done: false,
+      abort,
+      // Approvals asked during this run name this task.
+      result: this.approvals !== undefined ? this.approvals.runFor(id, run) : run(),
     };
     this.tasks.set(id, active);
     // A finished task stays replayable for a while, then is dropped. A task that

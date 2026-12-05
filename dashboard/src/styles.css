@@ -510,3 +510,37 @@ body.disconnected .panel {
 .warn {
   color: var(--warn);
 }
+
+/* Connection-lost banner (v3: "Connection lost. Showing data from … Retrying."). */
+.banner {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 24px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
+
+.banner .btn {
+  margin-left: auto;
+}
+
+/* Approval gate: what, why, impact, then Approve / Deny / Stop task. */
+.gate {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.gate-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+}
+
+.gate-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}

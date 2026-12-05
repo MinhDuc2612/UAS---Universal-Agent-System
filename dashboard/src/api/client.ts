@@ -7,10 +7,15 @@
  * supplied via `VITE_UAS_API_BASE`.
  */
 import type {
+  ApprovalDecision,
+  CostInfo,
+  DoctorCheck,
   HardwareInfo,
   HealthInfo,
   MemoryHit,
   ModelInfo,
+  PendingApproval,
+  ProviderDetail,
   SessionDetail,
   SessionSummary,
   StatusInfo,
@@ -63,8 +68,20 @@ export const api = {
   status(): Promise<StatusInfo> {
     return get('/api/v1/status');
   },
-  providers(): Promise<{ providers: readonly UasId[]; remote: readonly UasId[] }> {
+  providers(): Promise<{ providers: readonly UasId[]; remote: readonly UasId[]; details: readonly ProviderDetail[] }> {
     return get('/api/v1/providers');
+  },
+  doctor(): Promise<{ checks: readonly DoctorCheck[] }> {
+    return get('/api/v1/doctor');
+  },
+  cost(): Promise<CostInfo> {
+    return get('/api/v1/cost');
+  },
+  approvals(): Promise<{ approvals: readonly PendingApproval[] }> {
+    return get('/api/v1/approvals');
+  },
+  decide(id: string, decision: ApprovalDecision): Promise<{ ok: boolean }> {
+    return post(`/api/v1/approvals/${encodeURIComponent(id)}`, { decision });
   },
   hardware(): Promise<HardwareInfo> {
     return get('/api/v1/hardware');

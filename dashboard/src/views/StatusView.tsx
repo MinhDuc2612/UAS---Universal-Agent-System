@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { StatusInfo } from '../api/types';
 import { ResourcesCard } from './ResourcesCard';
+import { ApprovalsCard, CostCard, DoctorCard } from './StatusCards';
+import type { ConnectionState } from '../hooks/useConnection';
 
 /**
  * Status view (CC-002). Shows runtime status: working directory, provider
  * count, session/task counts, and active tasks. Every action shows its CLI
  * command (v3 rule 1).
  */
-export function StatusView() {
+export function StatusView({ connection }: { connection: ConnectionState }) {
   const [status, setStatus] = useState<StatusInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +43,8 @@ export function StatusView() {
 
   return (
     <div>
+      <ApprovalsCard connection={connection} />
+
       <div className="card">
         <h2>Runtime</h2>
         <div className="grid">
@@ -64,6 +68,8 @@ export function StatusView() {
       </div>
 
       <ResourcesCard />
+      <DoctorCard />
+      <CostCard />
 
       <div className="card">
         <h2>Working directory</h2>
