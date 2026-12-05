@@ -127,7 +127,7 @@
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
-| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ⬜ | `tests/integration/control/dashboard.test.ts` |
+| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ | `tests/integration/control/dashboard.test.ts` |
 | Status line | `docs/STATUSLINE.md` | CC-003 | `src/control/cli/commands/status.ts` | ⬜ | — |
 | Control pane | `scripts/control-pane.js` | CC-004 | `src/control/cli/commands/control.ts` | ⬜ | — |
 | Work items | `scripts/work-items.js` | CC-005 | `src/control/cli/commands/work-items.ts` | ⬜ | — |
@@ -190,10 +190,10 @@
 | Security & Governance | 10 | 8 | 0 | 2 | 0 |
 | Infrastructure | 7 | 4 | 0 | 3 | 0 |
 | Interoperability | 11 | 4 | 0 | 7 | 0 |
-| Control Center | 11 | 1 | 0 | 10 | 0 |
+| Control Center | 11 | 2 | 0 | 9 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
 | Intelligence (beyond ECC) | 6 | 2 | 0 | 3 | 0 |
-| **Total** | **94** | **44** | **0** | **50** | **0** |
+| **Total** | **94** | **45** | **0** | **49** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
