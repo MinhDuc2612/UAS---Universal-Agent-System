@@ -213,6 +213,9 @@ describe('SG-004 PolicyEngine.evaluate (most-restrictive-wins)', () => {
     expect(e.evaluate({ kind: 'file', action: 'read', target: '.env' }).decision).toBe('allow');
     e.approve('file', 'package.json', 'write', 'add a script');
     expect(e.evaluate({ kind: 'file', action: 'write', target: 'package.json' }).decision).toBe('allow');
+    // Revoke clears the config gate too (needed for "approve once").
+    e.revoke('file', 'package.json', 'write');
+    expect(e.evaluate({ kind: 'file', action: 'write', target: 'package.json' }).decision).toBe('approval-required');
   });
 
   it('ranks approval-required above allow', () => {

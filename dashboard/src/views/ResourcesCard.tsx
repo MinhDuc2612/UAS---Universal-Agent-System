@@ -77,7 +77,7 @@ export function ResourcesCard() {
 
       <div className="label">GPUs</div>
       {gpus.length === 0 ? (
-        <p className="state">No GPU detected (no nvidia-smi or rocm-smi answered).</p>
+        <p className="state">No GPU detected (no nvidia-smi, rocm-smi or mthreads-gmi answered).</p>
       ) : (
         <ul className="mono">
           {gpus.map((g) => (

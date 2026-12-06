@@ -33,7 +33,7 @@ export interface StatusInfo {
 
 /** `GET /api/v1/hardware` — what the machine has; an absent field means "not detected". */
 export interface GpuInfo {
-  vendor: 'nvidia' | 'amd' | 'apple';
+  vendor: 'nvidia' | 'amd' | 'apple' | 'moore-threads';
   index: number;
   name: string;
   totalBytes?: number;

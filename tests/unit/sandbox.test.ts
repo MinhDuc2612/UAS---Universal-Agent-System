@@ -1,8 +1,14 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import { Sandbox, NullSandbox, DockerSandbox, SeatbeltSandbox } from '../../src/security/sandbox.js';
+import {
+  Sandbox,
+  NullSandbox,
+  DockerSandbox,
+  SeatbeltSandbox,
+  DEFAULT_SANDBOX_IMAGE,
+} from '../../src/security/sandbox.js';
 
 let root: string;
 
@@ -52,6 +58,14 @@ describe('sandbox (SG-002)', () => {
     expect(() => sandbox.resolveExistingWithinRoot('link.txt')).toThrow(/escapes sandbox root/);
   });
 
+  it('DockerSandbox pins its default image and mounts secret files read-only', () => {
+    writeFileSync(join(root, '.env'), 'KEY=1');
+    const argv = new DockerSandbox().buildCommand('echo hi', { root });
+    expect(argv).toContain(DEFAULT_SANDBOX_IMAGE);
+    expect(DEFAULT_SANDBOX_IMAGE).toMatch(/^alpine:[\d.]+@sha256:[0-9a-f]{64}$/);
+    expect(argv).toContain(`${root}/.env:${root}/.env:ro`);
+  });
+
   it('DockerSandbox builds an isolated command (network none, root bind)', () => {
     const docker = new DockerSandbox('alpine:latest');
     const argv = docker.buildCommand('echo hi', { root });
@@ -85,6 +99,12 @@ describe('sandbox (SG-002)', () => {
       const sandbox = new Sandbox({ root, backend: new SeatbeltSandbox() });
       const ok = await sandbox.run('cat in.txt && echo made > out.txt && cat out.txt');
       expect(ok).toMatchObject({ exitCode: 0, stdout: 'insidemade\n' });
+      // Secret files: no write, no new one, at any depth.
+      writeFileSync(join(root, '.env'), 'KEY=1');
+      expect((await sandbox.run('echo KEY=2 > .env')).exitCode).not.toBe(0);
+      expect(readFileSync(join(root, '.env'), 'utf8')).toBe('KEY=1');
+      expect((await sandbox.run('mkdir -p sub && echo x > sub/.env.local')).exitCode).not.toBe(0);
+      expect((await sandbox.run('echo fine > sub/env.txt')).exitCode).toBe(0);
       expect((await sandbox.run(`cat ${outside}/secret.txt`)).exitCode).not.toBe(0);
       expect((await sandbox.run(`echo x > ${outside}/w.txt`)).exitCode).not.toBe(0);
       expect((await sandbox.run('/usr/bin/pbpaste')).exitCode).not.toBe(0);

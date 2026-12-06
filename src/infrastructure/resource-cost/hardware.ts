@@ -3,7 +3,8 @@
  *
  * Reads what the machine really has, for the dashboard Resources card:
  * - memory: unified (Apple Silicon — the GPU shares RAM) or discrete (RAM + VRAM);
- * - GPUs per vendor: NVIDIA (`nvidia-smi`), AMD (`rocm-smi`), Apple (`sysctl`);
+ * - GPUs per vendor: NVIDIA (`nvidia-smi`), AMD (`rocm-smi`), Apple (`sysctl`),
+ *   Moore Threads (`mthreads-gmi`);
  * - CPU model, cores, load, and temperature (Linux hwmon);
  * - the models Ollama has loaded, and how much of each spilled to RAM (`/api/ps`).
  *
@@ -15,7 +16,7 @@ import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 export interface GpuInfo {
-  readonly vendor: 'nvidia' | 'amd' | 'apple';
+  readonly vendor: 'nvidia' | 'amd' | 'apple' | 'moore-threads';
   readonly index: number;
   readonly name: string;
   readonly totalBytes?: number;
@@ -129,6 +130,46 @@ export function parseRocmSmi(json: string): GpuInfo[] {
 }
 
 /**
+ * Parse plain `mthreads-gmi` (Moore Threads). The tool has no CSV or JSON
+ * output, so this reads its table. Each GPU is two or three lines:
+ *
+ * ```
+ * ID   Name           |PCIe                |%GPU  Mem
+ *      Device Type    |Pcie Lane Width     |Temp  MPC Capable
+ * +-------------------------------------------------------------+
+ * 0    MTT S80        |00000000:01:00.0    |98%   1339MiB(16384MiB)
+ *      Physical       |16x(16x)            |56C   YES
+ * ```
+ *
+ * Column widths differ by model (S80, S4000, S5000) and tool version, so this
+ * splits on `|` and never on fixed offsets. A line it cannot read is skipped.
+ */
+export function parseMthreadsGmi(text: string): GpuInfo[] {
+  const lines = text.split('\n');
+  const gpus: GpuInfo[] = [];
+  for (const [i, line] of lines.entries()) {
+    const cells = line.split('|').map((c) => c.trim());
+    const head = /^(\d+)\s+(\S.*)$/.exec(cells[0] ?? '');
+    // The last cell of a GPU row is "<used>MiB(<total>MiB)" after "<n>%".
+    const mem = /^(\d+)%\s+(\d+)MiB\((\d+)MiB\)$/.exec(cells[cells.length - 1] ?? '');
+    if (head === null || mem === null || cells.length < 3) continue;
+    // Temperature is on the next line, in the same column: "|56C   YES".
+    const next = (lines[i + 1] ?? '').split('|');
+    const temp = /(\d+)C(\s|$)/.exec(next[next.length - 1] ?? '');
+    gpus.push({
+      vendor: 'moore-threads' as const,
+      index: num(head[1]) ?? 0,
+      name: head[2]?.trim() || 'Moore Threads GPU',
+      ...known('totalBytes', (num(mem[3]) ?? 0) * MIB),
+      ...known('usedBytes', (num(mem[2]) ?? 0) * MIB),
+      ...known('utilizationPct', num(mem[1])),
+      ...known('temperatureC', temp === null ? undefined : num(temp[1])),
+    });
+  }
+  return gpus;
+}
+
+/**
  * macOS `vm_stat`: free + inactive pages, i.e. memory apps can get quickly.
  * `os.freemem()` on macOS counts only empty pages, so it shows ~0 on a busy Mac.
  */
@@ -191,7 +232,7 @@ export async function detectHardware(options: DetectOptions = {}): Promise<Hardw
   const run = options.run ?? runTool;
   const platform = options.platform ?? process.platform;
   const apple = platform === 'darwin' ? await appleSilicon(run) : undefined;
-  const [nvidia, amd, temperatureC, models, vmStat] = await Promise.all([
+  const [nvidia, amd, moore, temperatureC, models, vmStat] = await Promise.all([
     apple
       ? undefined
       : run('nvidia-smi', [
@@ -201,6 +242,7 @@ export async function detectHardware(options: DetectOptions = {}): Promise<Hardw
     apple
       ? undefined
       : run('rocm-smi', ['--showproductname', '--showmeminfo', 'vram', '--showuse', '--showtemp', '--json']),
+    apple ? undefined : run('mthreads-gmi', []),
     platform === 'linux' ? cpuTemperature(options.hwmonDir ?? '/sys/class/hwmon') : undefined,
     options.ollamaUrl !== undefined ? loadedModels(options.ollamaUrl, options.fetch ?? fetch) : undefined,
     platform === 'darwin' ? run('vm_stat', []) : undefined,
@@ -221,7 +263,11 @@ export async function detectHardware(options: DetectOptions = {}): Promise<Hardw
     },
     gpus: apple
       ? [{ vendor: 'apple', index: 0, name: apple.name }]
-      : [...(nvidia ? parseNvidiaSmi(nvidia) : []), ...(amd ? parseRocmSmi(amd) : [])],
+      : [
+          ...(nvidia ? parseNvidiaSmi(nvidia) : []),
+          ...(amd ? parseRocmSmi(amd) : []),
+          ...(moore ? parseMthreadsGmi(moore) : []),
+        ],
     ...known('loadedModels', models),
   };
 }

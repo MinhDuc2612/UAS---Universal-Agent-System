@@ -74,7 +74,7 @@ export function ApprovalsCard({ connection }: { connection: ConnectionState }) {
           </div>
           <div className="gate-actions">
             <button className="btn primary" {...lockedProps(connection)} onClick={() => void act(a.id, 'approve')}>
-              Approve
+              Approve once
             </button>
             <button className="btn" {...lockedProps(connection)} onClick={() => void act(a.id, 'deny')}>
               Deny
@@ -86,8 +86,7 @@ export function ApprovalsCard({ connection }: { connection: ConnectionState }) {
         </div>
       ))}
       <p className="state">
-        Approve allows this action on this target until <span className="mono">uas serve</span> stops. No answer in 10
-        minutes = deny.
+        Approve once allows this one call; the next one asks again. No answer in 10 minutes = deny.
       </p>
     </section>
   );

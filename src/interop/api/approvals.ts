@@ -8,7 +8,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { Approver } from '../../runtime/tool-executor.js';
+import type { ApprovalAnswer, Approver } from '../../runtime/tool-executor.js';
 import type { Operation } from '../../security/permissions.js';
 
 export type ApprovalDecision = 'approve' | 'deny' | 'stop';
@@ -71,9 +71,9 @@ export class ApprovalQueue {
     return [...this.items.values()];
   }
 
-  /** The runtime's approver: waits for the user's decision. */
+  /** The runtime's approver: waits for the user's decision. Approve = this one call only. */
   readonly approver: Approver = (op, reason) =>
-    new Promise<boolean>((resolve) => {
+    new Promise<ApprovalAnswer>((resolve) => {
       const taskId = this.task.getStore();
       const approval: PendingApproval = {
         id: randomUUID(),
@@ -96,7 +96,7 @@ export class ApprovalQueue {
           decision,
         });
         if (decision === 'stop' && taskId !== undefined) this.onStop?.(taskId);
-        resolve(decision === 'approve');
+        resolve(decision === 'approve' ? 'once' : false);
       };
       // settle() runs only after this line (on timeout or decide()), so `timer` is set by then.
       const timer = setTimeout(() => settle('timeout'), this.timeoutMs);
