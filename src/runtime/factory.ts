@@ -45,6 +45,7 @@ import {
   OpenAIAdapter,
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
+import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -95,6 +96,8 @@ export interface UasRuntime {
   listModels(): Promise<readonly ModelInfo[]>;
   /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
   usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
+  /** The Local Model Hub (IN-010): manage local models across engines. */
+  readonly modelHub: ModelHub;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -371,6 +374,16 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const memoryRoot = options.memoryRoot ?? join(resolveHomeDir(config), 'memory');
   const memory = new MemoryVault({ rootDir: memoryRoot, storage });
 
+  // IN-010: the Local Model Hub. It manages local models over the Ollama engine
+  // (the local-first default) and the shared storage. The engine is best-effort:
+  // if Ollama is not reachable the hub still works (its store + hardware are
+  // offline); engine calls surface the failure to the caller.
+  const ollamaUrl = providerEndpoint(config, 'ollama') ?? OLLAMA_URL;
+  const modelHub = new ModelHub({
+    storage,
+    engine: new OllamaEngine({ baseUrl: ollamaUrl }),
+  });
+
   return {
     config,
     cwd,
@@ -380,6 +393,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     lifecycle,
     executor,
     memory,
+    modelHub,
     async runTask(runOptions) {
       const model = runOptions.model ?? DEFAULT_MODEL;
       // Continuing a session: seed the model context with its prior turns so

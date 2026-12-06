@@ -21,6 +21,7 @@ import { runCommand } from './commands/run.js';
 import { chatCommand } from './commands/chat.js';
 import { memoryCommand } from './commands/memory.js';
 import { statusCommand } from './commands/status.js';
+import { modelsCommand } from './commands/models.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
@@ -174,6 +175,7 @@ export function createCli(): UasCli {
     .register(chatCommand)
     .register(memoryCommand)
     .register(statusCommand)
+    .register(modelsCommand)
     .register(doctorCommand)
     .register(acpCommand)
     .register(serveCommand)

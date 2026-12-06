@@ -17,6 +17,7 @@
  *   GET  /api/v1/approvals    — tool calls waiting for the user
  *   POST /api/v1/approvals/:id — decide one ({decision: approve|deny|stop})
  *   GET  /api/v1/models       — models across providers
+ *   GET  /api/v1/models/hub   — Local Model Hub: installed + engine models, resources, endpoint
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
@@ -375,6 +376,10 @@ export class UasApiServer {
     if (path === '/api/v1/models') {
       const models = await this.runtime.listModels();
       return sendJson(res, 200, { models });
+    }
+
+    if (path === '/api/v1/models/hub') {
+      return sendJson(res, 200, await this.runtime.modelHub.overview());
     }
 
     if (path === '/api/v1/sessions' && method === 'GET') {
