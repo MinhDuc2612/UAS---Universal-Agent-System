@@ -73,6 +73,28 @@ const TABLES: Record<UasId, readonly KnownModel[]> = {
       },
     },
   ],
+  gemini: [
+    {
+      match: /^gemini-/i,
+      profile: {
+        capabilities: { toolCalling: true, streaming: true, multimodal: true, structuredOutput: false },
+        maxContextTokens: 1_000_000,
+        maxOutputTokens: 8_192,
+      },
+    },
+  ],
+  custom: [
+    {
+      // An OpenAI-compatible endpoint: assume the same shape as gpt-4o. The
+      // user can override per-model via config; this is the conservative default.
+      match: /^(gpt-|o\d|chatgpt-)/i,
+      profile: {
+        capabilities: { toolCalling: true, streaming: true, multimodal: true, structuredOutput: true },
+        maxContextTokens: 128_000,
+        maxOutputTokens: 16_384,
+      },
+    },
+  ],
 };
 
 /** Conservative default: an unknown model declares no capabilities. */

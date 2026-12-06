@@ -49,4 +49,6 @@ export { ApiKeyAuth, NoAuth, apiKeyAuth, type AuthKind, type ProviderAuth } from
 export { AnthropicAdapter, KNOWN_ANTHROPIC_MODELS, type AnthropicOptions } from './anthropic.js';
 export { OpenAIAdapter, KNOWN_OPENAI_MODELS, type OpenAIOptions } from './openai.js';
 export { OllamaAdapter, type OllamaOptions } from './ollama.js';
+export { GeminiAdapter, KNOWN_GEMINI_MODELS, type GeminiOptions } from './gemini.js';
+export { CustomEndpointAdapter, type CustomEndpointOptions } from './custom.js';
 export { ModelRouter, type RouteRule, type ModelPrice, type CostEntry, type RouterOptions } from './router.js';

@@ -33,9 +33,17 @@ import type { FetchFn } from '../intelligence/providers/http.js';
 import { DEFAULT_BASE_URL as ANTHROPIC_URL } from '../intelligence/providers/anthropic.js';
 import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai.js';
 import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
+import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
-import { AnthropicAdapter, ModelRouter, OllamaAdapter, OpenAIAdapter } from '../intelligence/providers/index.js';
+import {
+  AnthropicAdapter,
+  CustomEndpointAdapter,
+  GeminiAdapter,
+  ModelRouter,
+  OllamaAdapter,
+  OpenAIAdapter,
+} from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 
 /** A streaming progress event emitted while a task runs. */
@@ -210,7 +218,11 @@ const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   anthropic: ANTHROPIC_URL,
   openai: OPENAI_URL,
   ollama: OLLAMA_URL,
+  gemini: GEMINI_URL,
 };
+
+/** Provider ids handled by a dedicated adapter (not a user custom endpoint). */
+const BUILTIN_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'ollama', 'gemini']);
 
 /** The endpoint a provider talks to: its `baseUrl` in config, else the built-in default (unknown id → undefined). */
 export function providerEndpoint(config: UasConfig, id: string): string | undefined {
@@ -250,6 +262,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
       })),
       { match: /^claude-[^:]*$/, provider: 'anthropic' },
       { match: /^(gpt-(?!oss)|o\d|chatgpt-)[^:]*$/, provider: 'openai' },
+      { match: /^gemini-[^:]*$/, provider: 'gemini' },
       { match: /^/, provider: 'ollama' },
     ],
     prices: config.prices,
@@ -263,6 +276,11 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
   const openaiKey = (openai['apiKey'] as string | undefined) ?? process.env.OPENAI_API_KEY;
   const openaiUrl = providerEndpoint(config, 'openai') ?? OPENAI_URL;
   const ollamaUrl = providerEndpoint(config, 'ollama') ?? OLLAMA_URL;
+  const gemini = providers['gemini'] ?? {};
+  const geminiKey = (gemini['apiKey'] as string | undefined) ?? process.env.GEMINI_API_KEY;
+  const geminiUrl = providerEndpoint(config, 'gemini') ?? GEMINI_URL;
+  // Any other provider id in config is a user custom endpoint (IN-006).
+  const customEndpoints = Object.entries(providers).filter(([id]) => !BUILTIN_PROVIDERS.has(id));
 
   // Model calls may go only to the endpoints of the providers set up here (the
   // user's own config + keys), and leave the machine only after DLP.
@@ -274,6 +292,10 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
       allowedEndpoints: [
         ...(anthropicKey !== undefined ? [anthropicUrl] : []),
         ...(openaiKey !== undefined ? [openaiUrl] : []),
+        ...(geminiKey !== undefined ? [geminiUrl] : []),
+        ...customEndpoints
+          .map(([id]) => providerEndpoint(config, id))
+          .filter((u): u is string => typeof u === 'string'),
         ollamaUrl,
       ],
       ...(audit !== undefined ? { audit } : {}),
@@ -289,6 +311,24 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
   }
   if (openaiKey !== undefined) {
     router.register(new OpenAIAdapter({ apiKey: openaiKey, baseUrl: openaiUrl, fetch }));
+  }
+  if (geminiKey !== undefined) {
+    router.register(new GeminiAdapter({ apiKey: geminiKey, baseUrl: geminiUrl, fetch }));
+  }
+  for (const [id, cfg] of customEndpoints) {
+    const baseUrl = providerEndpoint(config, id);
+    if (baseUrl === undefined) continue;
+    const apiKey = cfg['apiKey'] as string | undefined;
+    const modelMap = cfg['modelMap'] as Partial<Record<UasId, UasId>> | undefined;
+    router.register(
+      new CustomEndpointAdapter({
+        providerId: id,
+        baseUrl,
+        ...(apiKey !== undefined ? { apiKey } : {}),
+        ...(modelMap !== undefined ? { modelMap } : {}),
+        fetch,
+      })
+    );
   }
   // Ollama is local-first and needs no key; register it by default so local
   // models are always available.
