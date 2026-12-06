@@ -40,6 +40,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Offline guarantee (network cut at OS level, M11)
+        run: npm run test:offline
+
       - name: Parity tests
         run: npm run parity
 

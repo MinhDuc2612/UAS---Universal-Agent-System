@@ -1,0 +1,9 @@
+;; macOS seatbelt profile for the M11 offline suite (scripts/test-offline.sh).
+;; Blocks every outbound connection and DNS; loopback and local unix sockets
+;; (test servers, vitest workers) still work.
+(version 1)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket))
+(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))

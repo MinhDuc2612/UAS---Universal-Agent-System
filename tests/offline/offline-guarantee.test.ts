@@ -1,76 +1,49 @@
 /**
- * UAS — Offline guarantee suite (Phase 0 / M11).
+ * UAS — Offline guarantee suite (M11).
  *
- * Blocks every non-loopback network call (fetch + raw sockets), then proves
- * the core works with no network: local model (Ollama on loopback), tools,
- * memory vault, the agent loop, and a fan-out project workflow.
+ * Proves the core works with no network: local model (Ollama on loopback),
+ * tools, memory vault, the agent loop, a fan-out project workflow, and the
+ * real `uas run` path from config files to SQLite.
  *
- * ponytail: in-process guard, not an OS-level network namespace. It catches
- * every Node fetch/http/net call; native addons could bypass it. Run this
- * suite under `sandbox-exec` / `unshare -n` in CI if that ever matters.
+ * Two layers:
+ * - Always: an in-process guard (./guard.ts) blocks and records every
+ *   non-loopback fetch/socket call; any recorded call fails the test, even
+ *   one the code caught and hid.
+ * - `npm run test:offline`: the same suite with the network cut at OS level
+ *   (macOS seatbelt / Linux network namespace), plus a child-process probe
+ *   that proves DNS and outbound TCP are really gone.
  */
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { OllamaAdapter } from '../../src/intelligence/providers/ollama.js';
-import { MemoryVault } from '../../src/runtime/memory/vault.js';
+import { createCli, type CliContext } from '../../src/control/cli/index.js';
+import { loadConfig } from '../../src/infrastructure/config/index.js';
 import { syncWithFolder } from '../../src/infrastructure/offline-sync/index.js';
-import { createStorage } from '../../src/runtime/storage/index.js';
-import { ContextManager } from '../../src/runtime/context-manager.js';
+import { OllamaAdapter } from '../../src/intelligence/providers/ollama.js';
 import { AgentLoop } from '../../src/runtime/agent-loop.js';
-import { ToolExecutor } from '../../src/runtime/tool-executor.js';
-import { agentLoopRunner } from '../../src/runtime/orchestration/orchestrator.js';
+import { ContextManager } from '../../src/runtime/context-manager.js';
+import { MemoryVault } from '../../src/runtime/memory/vault.js';
 import { fanOut } from '../../src/runtime/orchestration/fan-out.js';
+import { agentLoopRunner } from '../../src/runtime/orchestration/orchestrator.js';
+import { createStorage } from '../../src/runtime/storage/index.js';
+import { ToolExecutor } from '../../src/runtime/tool-executor.js';
 import { PermissionEngine } from '../../src/security/permissions.js';
 import { NullSandbox, Sandbox } from '../../src/security/sandbox.js';
 import { mockProvider, textResponse, toolCallResponse } from '../unit/runtime/mock-provider.js';
+import { installOfflineGuard, type OfflineGuard } from './guard.js';
 
-const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
+const OS_LEVEL = process.env.UAS_OFFLINE_OS === '1';
 
-function blocked(host: string): Error {
-  return new Error(`offline guard: blocked network access to ${host}`);
-}
-
-type Connect = (this: net.Socket, ...args: unknown[]) => net.Socket;
-const socketProto = net.Socket.prototype as unknown as { connect: Connect };
-let realConnect: Connect;
-let realFetch: typeof fetch;
-
-/** Target host of a Socket#connect call; undefined = local (IPC path or default localhost). */
-function hostOf(args: unknown[]): string | undefined {
-  // net.connect() passes its normalized args as one array.
-  const list = Array.isArray(args[0]) ? (args[0] as unknown[]) : args;
-  const [first, second] = list;
-  if (typeof first === 'object' && first !== null) {
-    const opts = first as { host?: string; path?: string };
-    return opts.path !== undefined ? undefined : opts.host;
-  }
-  return typeof second === 'string' ? second : undefined;
-}
-
+let guard: OfflineGuard;
 beforeAll(() => {
-  realFetch = globalThis.fetch;
-  globalThis.fetch = (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    if (!LOOPBACK.has(host)) return Promise.reject(blocked(host));
-    return realFetch(input, init);
-  };
-  realConnect = socketProto.connect;
-  socketProto.connect = function (this: net.Socket, ...args: unknown[]) {
-    const host = hostOf(args);
-    if (host !== undefined && !LOOPBACK.has(host)) throw blocked(host);
-    return realConnect.apply(this, args);
-  };
+  guard = installOfflineGuard();
 });
-
-afterAll(() => {
-  globalThis.fetch = realFetch;
-  socketProto.connect = realConnect;
-});
+afterAll(() => guard.uninstall());
 
 let root: string;
 beforeEach(async () => {
@@ -78,6 +51,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
+  // No outbound call may happen, not even one that the code caught.
+  expect(guard.blocked).toEqual([]);
 });
 
 function executor(): ToolExecutor {
@@ -91,36 +66,105 @@ function executor(): ToolExecutor {
   });
 }
 
+/** A fake Ollama on loopback: lists `qwen3:8b` and answers `/api/chat` with `replies` in order. */
+async function fakeOllama(replies: readonly object[]): Promise<{ url: string; server: Server }> {
+  let next = 0;
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/tags') {
+      res.end(JSON.stringify({ models: [{ name: 'qwen3:8b', model: 'qwen3:8b', size: 5e9 }] }));
+      return;
+    }
+    const message = replies[Math.min(next++, replies.length - 1)];
+    res.end(JSON.stringify({ model: 'qwen3:8b', message, done: true, prompt_eval_count: 3, eval_count: 2 }) + '\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, server };
+}
+
 describe('offline guarantee', () => {
   it('the guard really blocks external network', async () => {
     await expect(fetch('https://example.com/')).rejects.toThrow(/offline guard/);
     expect(() => net.connect(443, '93.184.216.34')).toThrow(/offline guard/);
+    guard.blocked.length = 0;
+  });
+
+  it.runIf(OS_LEVEL)('OS level: a child process gets no DNS and no outbound TCP', () => {
+    // The child is not patched by the guard: only the OS block can stop it.
+    const probe = `
+      const net = require('node:net'), dns = require('node:dns');
+      const tcp = new Promise((r) => {
+        const s = net.connect(443, '1.1.1.1');
+        s.setTimeout(3000, () => { s.destroy(); r('open-or-hung'); });
+        s.on('connect', () => { s.destroy(); r('open'); });
+        s.on('error', () => r('blocked'));
+      });
+      dns.lookup('example.com', (e) => tcp.then((t) => console.log((e ? 'blocked' : 'resolved') + ' ' + t)));`;
+    expect(execFileSync(process.execPath, ['-e', probe], { encoding: 'utf8' }).trim()).toBe('blocked blocked');
   });
 
   it('local model: Ollama on loopback answers', async () => {
-    const server = createServer((_req, res) => {
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          model: 'qwen',
-          message: { role: 'assistant', content: 'hello offline' },
-          done: true,
-          prompt_eval_count: 3,
-          eval_count: 2,
-        })
-      );
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { url, server } = await fakeOllama([{ role: 'assistant', content: 'hello offline' }]);
     try {
-      const { port } = server.address() as net.AddressInfo;
-      const ollama = new OllamaAdapter({ baseUrl: `http://127.0.0.1:${port}` });
-      const response = await ollama.chat({
-        model: 'qwen',
+      const response = await new OllamaAdapter({ baseUrl: url }).chat({
+        model: 'qwen3:8b',
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       });
       expect(response.content).toContainEqual({ type: 'text', text: 'hello offline' });
     } finally {
       server.close();
+    }
+  });
+
+  it('`uas run` end to end: config files, local model, tools, SQLite', async () => {
+    const { url, server } = await fakeOllama([
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'write', arguments: { path: 'offline.txt', content: 'written offline' } } }],
+      },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'read', arguments: { path: 'offline.txt' } } }],
+      },
+      { role: 'assistant', content: 'done offline' },
+    ]);
+    // Cloud keys in the developer's shell must not add cloud providers here.
+    const saved = { a: process.env.ANTHROPIC_API_KEY, o: process.env.OPENAI_API_KEY };
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    try {
+      const globalDir = join(root, 'global');
+      await mkdir(globalDir);
+      await writeFile(
+        join(globalDir, 'config.json'),
+        JSON.stringify({ homeDir: join(root, 'home'), providers: { ollama: { baseUrl: url } } })
+      );
+      const project = join(root, 'project');
+      await mkdir(project);
+      const out: string[] = [];
+      const ctx: CliContext = {
+        cwd: project,
+        config: loadConfig({ cwd: project, env: {}, globalDir }),
+        out: (line) => out.push(line),
+        err: (line) => out.push(line),
+      };
+      const cli = createCli();
+
+      expect(await cli.execute('run', ['write a file and read it back', '--model', 'qwen3:8b'], ctx)).toBe(0);
+      expect(out.join('\n')).toContain('done offline');
+      expect(await readFile(join(project, 'offline.txt'), 'utf8')).toBe('written offline');
+      expect(existsSync(join(root, 'home', 'uas.sqlite'))).toBe(true);
+
+      // Read-only commands make no outbound call either (checked in afterEach).
+      await cli.execute('status', [], ctx);
+      await cli.execute('doctor', [], ctx);
+    } finally {
+      server.close();
+      if (saved.a !== undefined) process.env.ANTHROPIC_API_KEY = saved.a;
+      if (saved.o !== undefined) process.env.OPENAI_API_KEY = saved.o;
     }
   });
 

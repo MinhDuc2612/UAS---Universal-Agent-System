@@ -20,6 +20,7 @@ and [`docs/p0-implementation-plan.md`](./docs/p0-implementation-plan.md) for the
 npm install
 npm run build      # typecheck
 npm test           # vitest
+npm run test:offline   # offline suite with the network cut at OS level (macOS; Linux needs sudo)
 npm run lint       # eslint + prettier
 ```
 
