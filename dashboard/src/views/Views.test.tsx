@@ -168,7 +168,7 @@ describe('Status cards (design v3)', () => {
     render(<ApprovalsCard connection="connected" />);
     expect(await screen.findByText('package.json')).toBeInTheDocument();
     expect(screen.getByText('Changes package.json on disk')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Approve'));
+    fireEvent.click(screen.getByText('Approve once'));
     await vi.waitFor(() => {
       const calls = (fetch as unknown as { mock: { calls: Array<[string, RequestInit?]> } }).mock.calls;
       const post = calls.find(([url, init]) => url.endsWith('/api/v1/approvals/ap-1') && init?.method === 'POST');
@@ -178,7 +178,7 @@ describe('Status cards (design v3)', () => {
 
   it('locks Approve / Deny / Stop while disconnected', async () => {
     render(<ApprovalsCard connection="disconnected" />);
-    const approve = await screen.findByText('Approve');
+    const approve = await screen.findByText('Approve once');
     expect(approve).toBeDisabled();
     expect(approve).toHaveAttribute('title', 'Reconnect to act on live data');
   });

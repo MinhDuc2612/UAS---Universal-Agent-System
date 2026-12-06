@@ -319,7 +319,9 @@ export const BUILTIN_TOOLS: readonly Tool[] = [readTool, writeTool, editTool, ba
  * Optional approval callback for `approval-required` operations. May be async
  * (e.g. an editor permission round-trip over ACP).
  */
-export type Approver = (op: Operation, reason?: string) => boolean | Promise<boolean>;
+/** `true` = approved and remembered for this runtime; `'once'` = approved for this one call only. */
+export type ApprovalAnswer = boolean | 'once';
+export type Approver = (op: Operation, reason?: string) => ApprovalAnswer | Promise<ApprovalAnswer>;
 
 export interface ToolExecutorOptions {
   /** The project root. All file paths are resolved relative to this. */
@@ -391,11 +393,14 @@ export class ToolExecutor {
       return { ok: false, output: '', error: `Denied by policy: ${decision.reason}` };
     }
     if (decision.decision === 'approval-required') {
-      const approved = (await this.approver?.(op, decision.reason)) ?? false;
-      if (!approved) {
+      const answer = (await this.approver?.(op, decision.reason)) ?? false;
+      if (answer === false) {
         return { ok: false, output: '', error: `Approval required (not granted): ${decision.reason}` };
       }
+      // approve() records the grant (audit); 'once' then forgets it before the
+      // tool runs, so the next call asks again. execute() does not re-check.
       this.permissions.approve(op.kind, op.target, op.action);
+      if (answer === 'once') this.permissions.revoke(op.kind, op.target, op.action);
     }
     return tool.execute(input, this.ctx);
   }

@@ -137,6 +137,30 @@ describe('tool executor (RT-002)', () => {
     expect(denied.error).toContain('Approval required');
   });
 
+  it("'once' approves one call only; true is remembered", async () => {
+    const make = (answer: true | 'once') => {
+      let asked = 0;
+      const ex = new ToolExecutor({
+        root,
+        sandbox: new Sandbox({ root, backend: new NullSandbox() }),
+        permissions: new PermissionEngine([
+          { name: 'allow-writes-approval', effect: 'allow', kind: 'file', actions: ['write'], requiresApproval: true },
+        ]),
+        approver: () => {
+          asked += 1;
+          return answer;
+        },
+      });
+      return { ex, asked: () => asked };
+    };
+    for (const [answer, expected] of [['once', 2] as const, [true, 1] as const]) {
+      const { ex, asked } = make(answer);
+      expect((await ex.execute('write', { path: 'a.txt', content: '1' })).ok).toBe(true);
+      expect((await ex.execute('write', { path: 'a.txt', content: '2' })).ok).toBe(true);
+      expect(asked()).toBe(expected);
+    }
+  });
+
   it('returns an error for unknown tools', async () => {
     const r = await executor.execute('nonexistent', {});
     expect(r.ok).toBe(false);

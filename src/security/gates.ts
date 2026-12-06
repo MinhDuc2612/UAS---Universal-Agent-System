@@ -68,6 +68,11 @@ export class SecurityGates {
     return this.approvals.get(gate)?.has(target) ?? false;
   }
 
+  /** Forget an approval (an "approve once" grant after its one call). */
+  revoke(gate: string, target: string): void {
+    this.approvals.get(gate)?.delete(target);
+  }
+
   /** Approve a specific operation for a gate, capturing a governance record. */
   approve(gate: string, target: string, reason: string, actor?: string): GovernanceRecord {
     if (!this.approvals.has(gate)) this.approvals.set(gate, new Set());

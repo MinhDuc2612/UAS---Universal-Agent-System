@@ -34,7 +34,7 @@ test('approval gate: a task waits, shows why and impact, Approve lets it write',
   await expect(gate).toContainText('Changes package.json on disk');
   expect(existsSync(join(E2E_ROOT, 'package.json'))).toBe(false);
 
-  await gate.getByRole('button', { name: 'Approve' }).click();
+  await gate.getByRole('button', { name: 'Approve once' }).click();
   await expect(gate).toBeHidden();
   await expect.poll(() => existsSync(join(E2E_ROOT, 'package.json'))).toBe(true);
   expect(readFileSync(join(E2E_ROOT, 'package.json'), 'utf8')).toBe('{}');

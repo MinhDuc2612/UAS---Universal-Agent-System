@@ -408,6 +408,7 @@ export class PolicyEngine {
   /** Revoke a previously granted approval (all layers). */
   revoke(kind: Operation['kind'], target: string, action?: string): void {
     for (const { engine } of this.layers) engine.revoke(kind, target, action);
+    if (kind === 'file' && action === 'write') this.gates.revoke('config', target);
   }
 
   /** Check a prospective resource amount against the merged budget (no consume). */

@@ -22,7 +22,7 @@
  * `SandboxBackend.run` so the policy (scoping, escape detection, default-deny)
  * is fully testable without a Docker daemon or a macOS host.
  */
-import { realpathSync, existsSync } from 'node:fs';
+import { readdirSync, realpathSync, existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 /**
@@ -79,13 +79,45 @@ export class NullSandbox implements SandboxBackend {
 }
 
 /**
+ * Default container image, pinned by tag and digest: `latest` changes under
+ * us, a digest cannot. Bump both together.
+ */
+export const DEFAULT_SANDBOX_IMAGE =
+  'alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc';
+
+/**
+ * `.env` / `.env.*` hold secrets. The write tool asks before it changes one;
+ * a shell command cannot ask, so a sandboxed command may never write them.
+ */
+const SECRET_FILE = /^\.env(\.[^/]*)?$/;
+
+/** Existing secret files under `dir` (skips node_modules and .git). */
+function existingSecretFiles(dir: string, depth = 4): string[] {
+  // ponytail: depth 4 for Docker read-only mounts; seatbelt blocks any depth.
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((e) => {
+    const path = join(dir, e.name);
+    if (e.isFile() && SECRET_FILE.test(e.name)) return [path];
+    if (e.isDirectory() && depth > 0 && e.name !== 'node_modules' && e.name !== '.git') {
+      return existingSecretFiles(path, depth - 1);
+    }
+    return [];
+  });
+}
+
+/**
  * Docker backend: runs the command in a disposable container with only the
  * allowed root bind-mounted. The command construction is exposed via
  * `buildCommand` for testing.
  */
 export class DockerSandbox implements SandboxBackend {
   readonly name = 'docker';
-  constructor(private readonly image: string = 'alpine:latest') {}
+  constructor(private readonly image: string = DEFAULT_SANDBOX_IMAGE) {}
 
   isAvailable(): boolean {
     // Availability is checked lazily by the caller; here we report the intent.
@@ -115,9 +147,10 @@ export class DockerSandbox implements SandboxBackend {
       '1',
       '-v',
       `${root}:${root}:rw`,
-      '-w',
-      cwd,
     ];
+    // Secret files stay read-only inside the writable root (see SECRET_FILE).
+    for (const file of existingSecretFiles(root)) argv.push('-v', `${file}:${file}:ro`);
+    argv.push('-w', cwd);
     // Explicit env vars are passed into the container as `-e` flags (bug 10:
     // the env option was previously ignored). The host environment is never
     // forwarded, so no API keys leak into the container.
@@ -205,6 +238,9 @@ export class SeatbeltSandbox implements SandboxBackend {
     const writeAllows = [root, '/dev/null', '/dev/tty', '/dev/zero'].map(
       (p) => `(allow file-write* (subpath "${safe(p)}") (literal "${safe(p)}"))`
     );
+    // Later rules win: no writing `.env` / `.env.*` anywhere under the root.
+    const rootRe = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const secretDeny = `(deny file-write* (regex #"^${rootRe}/(.*/)?\\.env(\\.[^/]*)?$"))`;
     return [
       '(version 1)',
       '(deny default)',
@@ -221,6 +257,7 @@ export class SeatbeltSandbox implements SandboxBackend {
       '(allow file-ioctl (literal "/dev/null"))',
       ...readAllows,
       ...writeAllows,
+      secretDeny,
       '(deny network*)',
     ].join('\n');
   }

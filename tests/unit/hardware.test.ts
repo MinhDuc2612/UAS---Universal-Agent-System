@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   detectHardware,
+  parseMthreadsGmi,
   parseNvidiaSmi,
   parseRocmSmi,
   parseVmStat,
@@ -70,6 +71,78 @@ describe('hardware parsers', () => {
   });
 });
 
+/** Real `mthreads-gmi` output (tool 1.14.0, MTT S80 + its process list). */
+const MTHREADS_S80 = `Sat Nov 16 12:00:16 2024
+---------------------------------------------------------------
+    mthreads-gmi:1.14.0          Driver Version:2.7.0
+---------------------------------------------------------------
+ID   Name           |PCIe                |%GPU  Mem
+     Device Type    |Pcie Lane Width     |Temp  MPC Capable
+                                         |      ECC Mode
++-------------------------------------------------------------+
+0    MTT S80        |00000000:01:00.0    |98%   1339MiB(16384MiB)
+     Physical       |16x(16x)            |56C   YES
+                                         |      N/A
+---------------------------------------------------------------
+
+---------------------------------------------------------------
+Processes:
+ID   PID       Process name                         GPU Memory
+                                                         Usage
++-------------------------------------------------------------+
+0    120       ...ird_party/bin/llama-box/llama-box       2MiB
+0    2022      ...ird_party/bin/llama-box/llama-box    1333MiB
+---------------------------------------------------------------
+`;
+
+/** Real output of the newer tool (2.3.3, MTT S5000): wider table, extra Perf column. */
+const MTHREADS_S5000 = `---------------------------------------------------------------------
+    mthreads-gmi:2.3.3           Driver Version:3.3.8-server
+---------------------------------------------------------------------
+ID   Name                 |PCIe                |%GPU  Mem
+     Device Type   Perf   |Pcie Lane Width     |Temp  MPC Capable
+                                               |      ECC Mode
++-------------------------------------------------------------------+
+0    MTT S5000            |00000000:18:00.0    |0%    0MiB(81920MiB)
+     Physical      P0     |16x(16x)            |47C   YES
+                                               |      On-die, EDC
++-------------------------------------------------------------------+
+1    MTT S5000            |00000000:3b:00.0    |37%   4096MiB(81920MiB)
+     Physical      P0     |16x(16x)            |51C   YES
+                                               |      On-die, EDC
++-------------------------------------------------------------------+
+`;
+
+describe('parseMthreadsGmi (Moore Threads)', () => {
+  it('reads the GPU rows and skips the header and process lines', () => {
+    expect(parseMthreadsGmi(MTHREADS_S80)).toEqual([
+      {
+        vendor: 'moore-threads',
+        index: 0,
+        name: 'MTT S80',
+        totalBytes: 16384 * MIB,
+        usedBytes: 1339 * MIB,
+        utilizationPct: 98,
+        temperatureC: 56,
+      },
+    ]);
+  });
+
+  it('reads every GPU of the newer, wider table', () => {
+    const gpus = parseMthreadsGmi(MTHREADS_S5000);
+    expect(gpus.map((g) => [g.index, g.name, g.usedBytes, g.utilizationPct, g.temperatureC])).toEqual([
+      [0, 'MTT S5000', 0, 0, 47],
+      [1, 'MTT S5000', 4096 * MIB, 37, 51],
+    ]);
+    expect(gpus[0]?.totalBytes).toBe(81920 * MIB);
+  });
+
+  it('returns nothing for a missing tool, an error, or an unknown layout', () => {
+    for (const text of ['', 'mthreads-gmi: command not found', 'No devices were found', 'ID Name\n+---+\n'])
+      expect(parseMthreadsGmi(text)).toEqual([]);
+  });
+});
+
 describe('detectHardware', () => {
   it('Apple Silicon: unified memory, the GPU limit, no nvidia/rocm calls', async () => {
     const calls: string[] = [];
@@ -91,6 +164,26 @@ describe('detectHardware', () => {
     expect(hw.memory.freeBytes).toBe(30 * 16384);
     expect(hw.gpus).toEqual([{ vendor: 'apple', index: 0, name: 'Apple M4' }]);
     expect(calls).not.toContain('nvidia-smi');
+  });
+
+  it('Linux with Moore Threads: the GPU is detected', async () => {
+    const hw = await detectHardware({
+      run: fakeRun({ 'mthreads-gmi': MTHREADS_S80 }),
+      platform: 'linux',
+      hwmonDir: '/nonexistent',
+    });
+    expect(hw.memory.kind).toBe('discrete');
+    expect(hw.gpus).toEqual([
+      {
+        vendor: 'moore-threads',
+        index: 0,
+        name: 'MTT S80',
+        totalBytes: 16384 * MIB,
+        usedBytes: 1339 * MIB,
+        utilizationPct: 98,
+        temperatureC: 56,
+      },
+    ]);
   });
 
   it('Linux with NVIDIA: discrete memory and per-GPU data', async () => {
