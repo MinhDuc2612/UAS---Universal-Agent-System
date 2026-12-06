@@ -11,13 +11,39 @@ const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
 });
 
 describe('AnthropicAdapter (IN-002)', () => {
-  it('listModels returns known models with detected capabilities', async () => {
-    const adapter = new AnthropicAdapter({ apiKey: KEY });
+  it('discovers models from /v1/models with detected capabilities (IN-009)', async () => {
+    const { fetch, calls } = mockFetch([
+      jsonResponse({
+        data: [{ id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5' }, { id: 'mylab-model-x' }],
+      }),
+    ]);
+    const adapter = new AnthropicAdapter({ apiKey: KEY, fetch });
     const models = await adapter.listModels();
-    expect(models.length).toBeGreaterThan(0);
-    const sonnet = models.find((m) => m.id === 'claude-sonnet-4-5');
-    expect(sonnet?.capabilities.toolCalling).toBe(true);
-    expect(sonnet?.capabilities.streaming).toBe(true);
+
+    expect(calls[0]?.url).toBe('https://api.anthropic.com/v1/models');
+    expect(calls[0]?.init?.headers?.['x-api-key']).toBe(KEY);
+    expect(calls[0]?.init?.headers?.['anthropic-version']).toBe('2023-06-01');
+    expect(models.map((m) => m.id)).toEqual(['claude-sonnet-4-5', 'mylab-model-x']);
+    expect(models[0]?.name).toBe('Claude Sonnet 4.5');
+    expect(models[0]?.capabilities.toolCalling).toBe(true);
+    expect(models[0]?.capabilities.streaming).toBe(true);
+    // Unknown model: conservative profile, never assumed.
+    expect(models[1]?.capabilities.toolCalling).toBe(false);
+  });
+
+  it('falls back to the known-models table when the API is unreachable (IN-009)', async () => {
+    const { fetch } = mockFetch([], { throw: true });
+    const adapter = new AnthropicAdapter({ apiKey: KEY, fetch });
+    const models = await adapter.listModels();
+    expect(models.map((m) => m.id)).toEqual(['claude-opus-4-1', 'claude-sonnet-4-5', 'claude-3-5-haiku-20241022']);
+  });
+
+  it('caches discovered models for later offline use (IN-009)', async () => {
+    const { fetch } = mockFetch([jsonResponse({ data: [{ id: 'claude-future-1' }] })]);
+    const adapter = new AnthropicAdapter({ apiKey: KEY, fetch });
+    expect((await adapter.listModels()).map((m) => m.id)).toEqual(['claude-future-1']);
+    // Second call: queue exhausted → network down → cache is served.
+    expect((await adapter.listModels()).map((m) => m.id)).toEqual(['claude-future-1']);
   });
 
   it('chat posts to /v1/messages with x-api-key and maps the response', async () => {

@@ -10,14 +10,35 @@ const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
 });
 
 describe('OpenAIAdapter (IN-003)', () => {
-  it('listModels returns known models with detected capabilities', async () => {
-    const adapter = new OpenAIAdapter({ apiKey: 'k' });
+  it('discovers models from /v1/models with detected capabilities (IN-009)', async () => {
+    const { fetch, calls } = mockFetch([
+      jsonResponse({ data: [{ id: 'gpt-4o' }, { id: 'gpt-3.5-turbo' }, { id: 'some-new-model' }] }),
+    ]);
+    const adapter = new OpenAIAdapter({ apiKey: 'k', fetch });
     const models = await adapter.listModels();
-    expect(models.length).toBeGreaterThan(0);
-    const gpt4o = models.find((m) => m.id === 'gpt-4o');
-    expect(gpt4o?.capabilities.toolCalling).toBe(true);
-    const gpt35 = models.find((m) => m.id === 'gpt-3.5-turbo');
-    expect(gpt35?.capabilities.multimodal).toBe(false);
+
+    expect(calls[0]?.url).toBe('https://api.openai.com/v1/models');
+    expect(calls[0]?.init?.headers?.authorization).toBe('Bearer k');
+    expect(models.map((m) => m.id)).toEqual(['gpt-4o', 'gpt-3.5-turbo', 'some-new-model']);
+    expect(models.find((m) => m.id === 'gpt-4o')?.capabilities.toolCalling).toBe(true);
+    expect(models.find((m) => m.id === 'gpt-3.5-turbo')?.capabilities.multimodal).toBe(false);
+    // Unknown model: conservative profile, never assumed.
+    expect(models.find((m) => m.id === 'some-new-model')?.capabilities.toolCalling).toBe(false);
+  });
+
+  it('falls back to the known-models table when the API is unreachable (IN-009)', async () => {
+    const { fetch } = mockFetch([], { throw: true });
+    const adapter = new OpenAIAdapter({ apiKey: 'k', fetch });
+    const models = await adapter.listModels();
+    expect(models.map((m) => m.id)).toEqual(['gpt-4o', 'gpt-4o-mini', 'gpt-3.5-turbo']);
+  });
+
+  it('caches discovered models for later offline use (IN-009)', async () => {
+    const { fetch } = mockFetch([jsonResponse({ data: [{ id: 'gpt-5' }] })]);
+    const adapter = new OpenAIAdapter({ apiKey: 'k', fetch });
+    expect((await adapter.listModels()).map((m) => m.id)).toEqual(['gpt-5']);
+    // Second call: queue exhausted → network down → cache is served.
+    expect((await adapter.listModels()).map((m) => m.id)).toEqual(['gpt-5']);
   });
 
   it('chat posts to /v1/chat/completions with Bearer auth', async () => {

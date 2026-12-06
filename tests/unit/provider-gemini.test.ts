@@ -28,12 +28,47 @@ describe('GeminiAdapter', () => {
     expect(a.name).toBe('Google Gemini');
   });
 
-  it('listModels returns the known Gemini models with detected capabilities', async () => {
-    const a = new GeminiAdapter();
+  it('discovers models from /v1beta/models with detected capabilities (IN-009)', async () => {
+    const { fetch, calls } = mockFetch([
+      jsonResponse({ models: [{ name: 'models/gemini-2.0-flash' }, { name: 'models/mylab-model-x' }] }),
+    ]);
+    const a = new GeminiAdapter({ apiKey: 'k', fetch });
     const models = await a.listModels();
-    expect(models.map((m) => m.id)).toEqual(['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash']);
+
+    expect(calls[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(calls[0]?.init?.headers?.['x-goog-api-key']).toBe('k');
+    // `models/` prefix is stripped.
+    expect(models.map((m) => m.id)).toEqual(['gemini-2.0-flash', 'mylab-model-x']);
     expect(models[0]?.capabilities.toolCalling).toBe(true);
     expect(models[0]?.capabilities.streaming).toBe(true);
+    // Unknown model: conservative profile, never assumed.
+    expect(models[1]?.capabilities.toolCalling).toBe(false);
+  });
+
+  it('follows nextPageToken when the model list is paginated (IN-009)', async () => {
+    const { fetch, calls } = mockFetch([
+      jsonResponse({ models: [{ name: 'models/gemini-a' }], nextPageToken: 'tok2' }),
+      jsonResponse({ models: [{ name: 'models/gemini-b' }] }),
+    ]);
+    const a = new GeminiAdapter({ apiKey: 'k', fetch });
+    const models = await a.listModels();
+    expect(calls[1]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models?pageToken=tok2');
+    expect(models.map((m) => m.id)).toEqual(['gemini-a', 'gemini-b']);
+  });
+
+  it('falls back to the known-models table when the API is unreachable (IN-009)', async () => {
+    const { fetch } = mockFetch([], { throw: true });
+    const a = new GeminiAdapter({ apiKey: 'k', fetch });
+    const models = await a.listModels();
+    expect(models.map((m) => m.id)).toEqual(['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash']);
+  });
+
+  it('caches discovered models for later offline use (IN-009)', async () => {
+    const { fetch } = mockFetch([jsonResponse({ models: [{ name: 'models/gemini-future' }] })]);
+    const a = new GeminiAdapter({ apiKey: 'k', fetch });
+    expect((await a.listModels()).map((m) => m.id)).toEqual(['gemini-future']);
+    // Second call: queue exhausted → network down → cache is served.
+    expect((await a.listModels()).map((m) => m.id)).toEqual(['gemini-future']);
   });
 
   it('sends the API key in x-goog-api-key and posts to :generateContent', async () => {

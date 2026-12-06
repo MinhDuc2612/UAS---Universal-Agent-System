@@ -31,7 +31,7 @@ import {
   callSignal,
   DEFAULT_TIMEOUT_MS,
 } from './http.js';
-import { knownModels } from './capabilities.js';
+import { detectProfile, knownModels } from './capabilities.js';
 import { ApiKeyAuth, NoAuth, type ProviderAuth } from './auth.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -62,6 +62,10 @@ export const KNOWN_ANTHROPIC_MODELS: readonly UasId[] = [
   'claude-sonnet-4-5',
   'claude-3-5-haiku-20241022',
 ];
+
+interface AnthropicModelsResponse {
+  data: Array<{ id: string; display_name?: string }>;
+}
 
 interface AnthropicTool {
   name: string;
@@ -110,6 +114,8 @@ export class AnthropicAdapter implements ProviderAdapter {
   private readonly baseUrl: string;
   private readonly fetch: FetchFn;
   private readonly timeoutMs: number;
+  /** Offline cache of discovered models (lets listModels work without network). */
+  private modelCache: readonly ModelInfo[] = knownModels('anthropic', KNOWN_ANTHROPIC_MODELS);
 
   constructor(options: AnthropicOptions) {
     this.auth = options.auth ?? (options.apiKey ? new ApiKeyAuth(options.apiKey, 'x-api-key') : new NoAuth());
@@ -118,8 +124,37 @@ export class AnthropicAdapter implements ProviderAdapter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
+  /** Seed the offline model cache (e.g. from a prior discovery). */
+  setModelCache(models: readonly ModelInfo[]): void {
+    this.modelCache = models;
+  }
+
   async listModels(): Promise<readonly ModelInfo[]> {
-    return knownModels(this.id, KNOWN_ANTHROPIC_MODELS);
+    try {
+      const res = await this.fetch(`${this.baseUrl}/v1/models`, {
+        headers: { 'anthropic-version': ANTHROPIC_VERSION, ...this.auth.headers() },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await readJson<AnthropicModelsResponse>(res);
+      const models = (data.data ?? []).map((m) => this.toModelInfo(m.id, m.display_name));
+      this.modelCache = models;
+      return models;
+    } catch {
+      // Offline: fall back to the cache (local-first guarantee).
+      return this.modelCache;
+    }
+  }
+
+  private toModelInfo(id: string, displayName?: string): ModelInfo {
+    const profile = detectProfile(this.id, id);
+    return {
+      id,
+      name: displayName ?? id,
+      capabilities: profile.capabilities,
+      ...(profile.maxContextTokens !== undefined ? { maxContextTokens: profile.maxContextTokens } : {}),
+      ...(profile.maxOutputTokens !== undefined ? { maxOutputTokens: profile.maxOutputTokens } : {}),
+    };
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {

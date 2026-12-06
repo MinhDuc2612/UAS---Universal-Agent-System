@@ -32,7 +32,7 @@ import {
   callSignal,
   DEFAULT_TIMEOUT_MS,
 } from './http.js';
-import { knownModels } from './capabilities.js';
+import { detectProfile, knownModels } from './capabilities.js';
 import { ApiKeyAuth, NoAuth, type ProviderAuth } from './auth.js';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com';
@@ -100,6 +100,10 @@ interface OpenAIStreamChunk {
   }>;
 }
 
+interface OpenAIModelsResponse {
+  data: Array<{ id: string }>;
+}
+
 export class OpenAIAdapter implements ProviderAdapter {
   readonly id = 'openai';
   readonly name = 'OpenAI';
@@ -108,6 +112,8 @@ export class OpenAIAdapter implements ProviderAdapter {
   private readonly modelMap: Partial<Record<UasId, UasId>>;
   private readonly fetch: FetchFn;
   private readonly timeoutMs: number;
+  /** Offline cache of discovered models (lets listModels work without network). */
+  private modelCache: readonly ModelInfo[] = knownModels('openai', KNOWN_OPENAI_MODELS);
 
   constructor(options: OpenAIOptions = {}) {
     this.auth = options.auth ?? (options.apiKey ? new ApiKeyAuth(options.apiKey) : new NoAuth());
@@ -117,8 +123,37 @@ export class OpenAIAdapter implements ProviderAdapter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
+  /** Seed the offline model cache (e.g. from a prior discovery). */
+  setModelCache(models: readonly ModelInfo[]): void {
+    this.modelCache = models;
+  }
+
   async listModels(): Promise<readonly ModelInfo[]> {
-    return knownModels(this.id, KNOWN_OPENAI_MODELS);
+    try {
+      const res = await this.fetch(`${this.baseUrl}/v1/models`, {
+        headers: this.auth.headers(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await readJson<OpenAIModelsResponse>(res);
+      const models = (data.data ?? []).map((m) => this.toModelInfo(m.id));
+      this.modelCache = models;
+      return models;
+    } catch {
+      // Offline: fall back to the cache (local-first guarantee).
+      return this.modelCache;
+    }
+  }
+
+  private toModelInfo(id: string): ModelInfo {
+    const profile = detectProfile(this.id, id);
+    return {
+      id,
+      name: id,
+      capabilities: profile.capabilities,
+      ...(profile.maxContextTokens !== undefined ? { maxContextTokens: profile.maxContextTokens } : {}),
+      ...(profile.maxOutputTokens !== undefined ? { maxOutputTokens: profile.maxOutputTokens } : {}),
+    };
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {

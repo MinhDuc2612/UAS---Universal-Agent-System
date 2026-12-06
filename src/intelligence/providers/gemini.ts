@@ -31,7 +31,7 @@ import {
   callSignal,
   DEFAULT_TIMEOUT_MS,
 } from './http.js';
-import { knownModels } from './capabilities.js';
+import { detectProfile, knownModels } from './capabilities.js';
 import { ApiKeyAuth, NoAuth, type ProviderAuth } from './auth.js';
 
 export const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
@@ -57,6 +57,11 @@ export interface GeminiOptions {
 
 /** A known Gemini model id (offline capability table). */
 export const KNOWN_GEMINI_MODELS: readonly UasId[] = ['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'];
+
+interface GeminiModelsResponse {
+  models?: Array<{ name: string }>;
+  nextPageToken?: string;
+}
 
 interface GeminiPart {
   text?: string;
@@ -93,6 +98,8 @@ export class GeminiAdapter implements ProviderAdapter {
   private readonly baseUrl: string;
   private readonly fetch: FetchFn;
   private readonly timeoutMs: number;
+  /** Offline cache of discovered models (lets listModels work without network). */
+  private modelCache: readonly ModelInfo[] = knownModels('gemini', KNOWN_GEMINI_MODELS);
 
   constructor(options: GeminiOptions = {}) {
     this.auth = options.auth ?? (options.apiKey ? new ApiKeyAuth(options.apiKey, 'x-goog-api-key') : new NoAuth());
@@ -101,8 +108,46 @@ export class GeminiAdapter implements ProviderAdapter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
+  /** Seed the offline model cache (e.g. from a prior discovery). */
+  setModelCache(models: readonly ModelInfo[]): void {
+    this.modelCache = models;
+  }
+
   async listModels(): Promise<readonly ModelInfo[]> {
-    return knownModels(this.id, KNOWN_GEMINI_MODELS);
+    try {
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      // The Gemini model list is paginated; follow nextPageToken (capped).
+      for (let page = 0; page < 10; page += 1) {
+        const query = pageToken !== undefined ? `?pageToken=${encodeURIComponent(pageToken)}` : '';
+        const res = await this.fetch(`${this.baseUrl}/v1beta/models${query}`, {
+          headers: { ...this.auth.headers() },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await readJson<GeminiModelsResponse>(res);
+        for (const m of data.models ?? []) ids.push(m.name.replace(/^models\//, ''));
+        pageToken = data.nextPageToken;
+        if (pageToken === undefined) break;
+      }
+      const models = ids.map((id) => this.toModelInfo(id));
+      this.modelCache = models;
+      return models;
+    } catch {
+      // Offline: fall back to the cache (local-first guarantee).
+      return this.modelCache;
+    }
+  }
+
+  private toModelInfo(id: string): ModelInfo {
+    const profile = detectProfile(this.id, id);
+    return {
+      id,
+      name: id,
+      capabilities: profile.capabilities,
+      ...(profile.maxContextTokens !== undefined ? { maxContextTokens: profile.maxContextTokens } : {}),
+      ...(profile.maxOutputTokens !== undefined ? { maxOutputTokens: profile.maxOutputTokens } : {}),
+    };
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {

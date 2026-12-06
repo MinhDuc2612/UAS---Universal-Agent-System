@@ -176,6 +176,7 @@
 | Browser automation | IN-013 | `src/intelligence/browser/` | ⬜ | — |
 | Google Gemini provider | IN-004 | `src/intelligence/providers/gemini.ts` | ✅ | `tests/unit/provider-gemini.test.ts` |
 | Custom endpoint provider (OpenAI-compatible) | IN-006 | `src/intelligence/providers/custom.ts` | ✅ | `tests/unit/provider-custom.test.ts` |
+| Model auto-discovery (live + offline cache) | IN-009 | `src/intelligence/providers/{openai,anthropic,gemini,ollama,custom}.ts` | ✅ | `tests/unit/provider-{openai,anthropic,gemini,ollama,custom}.test.ts` |
 | Universal provider auth interface (API-key P0) | IN-014 | `src/intelligence/providers/auth.ts` | ✅ | `tests/unit/provider-auth.test.ts` |
 | Data residency enforcement (no data leaves machine without a user-chosen endpoint) | IN-017 | `src/security/residency.ts` | ✅ | `tests/unit/security/residency.test.ts` + `tests/integration/residency.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Cost optimization engine (spending limits, cost attribution, savings reports) | IN-016 | `src/infrastructure/resource-cost/cost-engine.ts` | ✅ | `tests/unit/cost-engine.test.ts` |
@@ -195,7 +196,7 @@
 | Control Center | 11 | 2 | 0 | 9 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
-| Intelligence (beyond ECC) | 8 | 4 | 0 | 1 | 0 |
-| **Total** | **94** | **47** | **0** | **47** | **0** |
+| Intelligence (beyond ECC) | 10 | 6 | 0 | 4 | 0 |
+| **Total** | **95** | **48** | **0** | **47** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
