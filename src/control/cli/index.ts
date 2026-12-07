@@ -23,6 +23,7 @@ import { memoryCommand } from './commands/memory.js';
 import { statusCommand } from './commands/status.js';
 import { modelsCommand } from './commands/models.js';
 import { knowledgeCommand } from './commands/knowledge.js';
+import { promptsCommand } from './commands/prompts.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
@@ -178,6 +179,7 @@ export function createCli(): UasCli {
     .register(statusCommand)
     .register(modelsCommand)
     .register(knowledgeCommand)
+    .register(promptsCommand)
     .register(doctorCommand)
     .register(acpCommand)
     .register(serveCommand)

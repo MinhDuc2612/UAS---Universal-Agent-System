@@ -461,6 +461,35 @@ export class UasApiServer {
       return sendJson(res, 200, { answer: result.answer, citations: result.citations });
     }
 
+    if (path === '/api/v1/prompts' && method === 'GET') {
+      const prompts = this.runtime.prompts.list().map((t) => ({
+        id: t.id,
+        name: t.name,
+        version: t.version,
+        variables: t.variables,
+        ...(t.description !== undefined ? { description: t.description } : {}),
+        createdAt: t.createdAt,
+      }));
+      return sendJson(res, 200, { prompts });
+    }
+
+    const promptMatch = path.match(/^\/api\/v1\/prompts\/([^/]+)$/);
+    if (promptMatch && method === 'GET') {
+      const name = decodeURIComponent(promptMatch[1]!);
+      const version = url.searchParams.get('version') ?? undefined;
+      const template = this.runtime.prompts.get(name, version);
+      if (template === undefined) return sendJson(res, 404, { error: `Prompt '${name}' not found` });
+      return sendJson(res, 200, { prompt: template });
+    }
+
+    if (path === '/api/v1/prompts/scan' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const text = typeof body['text'] === 'string' ? (body['text'] as string) : '';
+      if (text === '') return sendJson(res, 400, { error: '`text` is required' });
+      const report = this.runtime.prompts.scan(text);
+      return sendJson(res, 200, { blocked: report.blocked, findings: report.findings });
+    }
+
     // Static files (the built dashboard, M10). Only GET, only when a static
     // directory is configured, and only for non-API paths (an unknown API
     // path is a JSON 404, never the SPA page).
