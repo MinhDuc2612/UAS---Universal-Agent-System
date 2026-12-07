@@ -46,6 +46,7 @@ import {
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
+import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -98,6 +99,10 @@ export interface UasRuntime {
   usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
   /** The Local Model Hub (IN-010): manage local models across engines. */
   readonly modelHub: ModelHub;
+  /** The knowledge base (IN-011): ingest + hybrid search + RAG over local docs. */
+  readonly knowledge: KnowledgeBase;
+  /** The inference engine (budgeted) — used for RAG `ask` and other model calls. */
+  readonly engine: InferenceEngine;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -384,6 +389,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     engine: new OllamaEngine({ baseUrl: ollamaUrl }),
   });
 
+  // IN-011: the knowledge base. Local-first — the default embedder is offline and
+  // search is in-memory over the shared storage. No source is registered by
+  // default; callers (CLI/API) add a source (e.g. a FileSource over the project)
+  // and ingest before searching.
+  const knowledge = new KnowledgeBase({ storage });
+
   return {
     config,
     cwd,
@@ -394,6 +405,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     executor,
     memory,
     modelHub,
+    knowledge,
+    engine: provider,
     async runTask(runOptions) {
       const model = runOptions.model ?? DEFAULT_MODEL;
       // Continuing a session: seed the model context with its prior turns so

@@ -23,6 +23,8 @@
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
  *   GET  /api/v1/tasks/:id/stream — SSE stream of a running task's events
  *   GET  /api/v1/memory?query= — search the memory vault
+ *   GET  /api/v1/knowledge?query=&topK=&alpha= — hybrid search the knowledge base
+ *   POST /api/v1/knowledge/ask — RAG: {query, model?} → grounded answer + citations
  *
  * The SSE stream is the "WS" surface: a long-lived, server-pushed channel that
  * works with plain `fetch`/EventSource and needs no extra dependency.
@@ -162,6 +164,20 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
     });
     req.on('error', rejectPromise);
   });
+}
+
+function intParam(value: unknown): number | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) return undefined;
+  return n;
+}
+
+function floatParam(value: unknown): number | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const n = Number(value);
+  if (Number.isNaN(n) || n < 0 || n > 1) return undefined;
+  return n;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -419,6 +435,30 @@ export class UasApiServer {
       const query = url.searchParams.get('query') ?? '';
       const results = this.runtime.memory.search(query, { limit: 20 });
       return sendJson(res, 200, { results });
+    }
+
+    if (path === '/api/v1/knowledge' && method === 'GET') {
+      const query = url.searchParams.get('query') ?? '';
+      const topK = intParam(url.searchParams.get('topK'));
+      const alpha = floatParam(url.searchParams.get('alpha'));
+      const results = this.runtime.knowledge.search(query, {
+        ...(topK !== undefined ? { topK } : {}),
+        ...(alpha !== undefined ? { alpha } : {}),
+      });
+      return sendJson(res, 200, { results });
+    }
+
+    if (path === '/api/v1/knowledge/ask' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const query = typeof body['query'] === 'string' ? (body['query'] as string) : '';
+      if (query === '') return sendJson(res, 400, { error: '`query` is required' });
+      const model = typeof body['model'] === 'string' ? (body['model'] as string) : undefined;
+      if (model === undefined) return sendJson(res, 400, { error: '`model` is required' });
+      const topK = intParam(body['topK']);
+      const result = await this.runtime.knowledge.ask(query, this.runtime.engine, model, {
+        ...(topK !== undefined ? { topK } : {}),
+      });
+      return sendJson(res, 200, { answer: result.answer, citations: result.citations });
     }
 
     // Static files (the built dashboard, M10). Only GET, only when a static

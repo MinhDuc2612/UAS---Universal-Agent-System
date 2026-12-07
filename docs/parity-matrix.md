@@ -171,7 +171,7 @@
 | Feature | UAS Req ID | UAS Location | Status | Test |
 | ----------------------------------------- | --------------- | ----------------------------- | ------ | ---- |
 | Model Hub (discovery, download, storage) | LMH-001–LMH-006, LMH-009, LMH-010 | `src/intelligence/model-hub/` | ✅ | `tests/unit/model-hub/{catalog,downloader,store,hardware,ollama-engine,model-hub}.test.ts` (44) |
-| Knowledge (ingestion, vector, RAG) | IN-011 | `src/intelligence/knowledge/` | ⬜ | — |
+| Knowledge (ingestion, vector, RAG) | IN-011 | `src/intelligence/knowledge/` | ✅ | `tests/unit/knowledge/{embedder,chunker,lexical,vector-store,hybrid,rag,knowledge-base}.test.ts` (46) |
 | Prompts (registry, templates, versioning) | IN-012 | `src/intelligence/prompts/` | ⬜ | — |
 | Browser automation | IN-013 | `src/intelligence/browser/` | ⬜ | — |
 | Google Gemini provider | IN-004 | `src/intelligence/providers/gemini.ts` | ✅ | `tests/unit/provider-gemini.test.ts` |
@@ -196,7 +196,7 @@
 | Control Center | 11 | 2 | 0 | 9 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
-| Intelligence (beyond ECC) | 10 | 7 | 0 | 3 | 0 |
-| **Total** | **95** | **49** | **0** | **46** | **0** |
+| Intelligence (beyond ECC) | 10 | 8 | 0 | 2 | 0 |
+| **Total** | **95** | **50** | **0** | **45** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
