@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client';
+import type { ProjectInfo, SessionSummary } from '../api/types';
+import { lockedProps } from '../components/gate';
+import type { ConnectionState } from '../hooks/useConnection';
+import { errText } from '../hooks/usePoll';
+
+/**
+ * Project view (CC-006). The project `uas serve` runs in: its git branch and
+ * worktrees, and its sessions, which can be deleted (two clicks: Delete, then
+ * Confirm). One server serves one project; run `uas serve` in another folder
+ * for another project.
+ */
+export function ProjectView({ connection }: { connection: ConnectionState }) {
+  const [project, setProject] = useState<ProjectInfo | null>(null);
+  const [sessions, setSessions] = useState<readonly SessionSummary[] | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const locked = lockedProps(connection);
+
+  const load = (): void => {
+    api
+      .project()
+      .then(setProject)
+      .catch((e: unknown) => setError(errText(e)));
+    api
+      .sessions()
+      .then((s) => setSessions(s.sessions))
+      .catch((e: unknown) => setError(errText(e)));
+  };
+  useEffect(load, []);
+
+  async function remove(id: string): Promise<void> {
+    setConfirming(null);
+    try {
+      await api.deleteSession(id);
+    } catch (e) {
+      setError(errText(e));
+    }
+    load();
+  }
+
+  return (
+    <div>
+      {error !== null && <p className="state error">{error}</p>}
+      <div className="card">
+        <h2>Project</h2>
+        {project === null ? (
+          <p className="state">Loading…</p>
+        ) : (
+          <div className="grid">
+            <div className="stat">
+              <div className="label">Name</div>
+              <div className="value">{project.name}</div>
+            </div>
+            <div className="stat">
+              <div className="label">Branch</div>
+              <div className="value mono">{project.git?.branch ?? 'not a git repo'}</div>
+            </div>
+            <div className="stat">
+              <div className="label">Sessions</div>
+              <div className="value">{project.sessions}</div>
+            </div>
+            <div className="stat">
+              <div className="label">Tasks</div>
+              <div className="value">{project.tasks}</div>
+            </div>
+          </div>
+        )}
+        {project !== null && <div className="mono dim">{project.cwd}</div>}
+      </div>
+
+      <div className="card">
+        <h2>Worktrees</h2>
+        {project === null || project.git === null ? (
+          <p className="state">No git worktrees (not a git repo).</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Path</th>
+                <th>Branch</th>
+                <th>HEAD</th>
+              </tr>
+            </thead>
+            <tbody>
+              {project.git.worktrees.map((w) => (
+                <tr key={w.path}>
+                  <td className="mono">{w.path}</td>
+                  <td>{w.detached === true ? 'detached' : (w.branch ?? '—')}</td>
+                  <td className="mono">{w.head?.slice(0, 8) ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="cli-hint">
+          <span className="prompt">$</span> git worktree list
+        </div>
+      </div>
+
+      <div className="card">
+        <h2>Sessions</h2>
+        {sessions === null ? (
+          <p className="state">Loading…</p>
+        ) : sessions.length === 0 ? (
+          <p className="state">No sessions.</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Model</th>
+                <th>Messages</th>
+                <th>Updated</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => (
+                <tr key={s.id}>
+                  <td className="mono">{s.id.slice(0, 8)}</td>
+                  <td>{s.model ?? '—'}</td>
+                  <td>{s.messageCount}</td>
+                  <td className="mono">{new Date(s.updatedAt).toLocaleString()}</td>
+                  <td>
+                    {confirming === s.id ? (
+                      <span className="row">
+                        <button className="btn danger" {...locked} onClick={() => void remove(s.id)}>
+                          Confirm delete
+                        </button>
+                        <button className="btn" onClick={() => setConfirming(null)}>
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button className="btn" {...locked} onClick={() => setConfirming(s.id)}>
+                        Delete
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -8,16 +8,30 @@ import { StatusView } from './views/StatusView';
 import { AgentsView } from './views/AgentsView';
 import { ModelsView } from './views/ModelsView';
 import { SessionsView } from './views/SessionsView';
+import { ProjectView } from './views/ProjectView';
+import { WorkflowsView } from './views/WorkflowsView';
+import { MemoryView } from './views/MemoryView';
+import { MonitorView } from './views/MonitorView';
+import { PermissionsView } from './views/PermissionsView';
 import { footerMode } from './footerMode';
 
-type ViewKey = 'status' | 'agents' | 'models' | 'sessions';
+type ViewKey =
+  'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions';
 
 const NAV: Array<{ key: ViewKey; label: string }> = [
   { key: 'status', label: 'Status' },
   { key: 'agents', label: 'Agents' },
   { key: 'models', label: 'Models' },
   { key: 'sessions', label: 'Sessions' },
+  { key: 'project', label: 'Project' },
+  { key: 'workflows', label: 'Workflows' },
+  { key: 'memory', label: 'Memory' },
+  { key: 'monitor', label: 'Monitor' },
+  { key: 'permissions', label: 'Permissions' },
 ];
+
+/** Views that use the list + side panel layout. */
+const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memory', 'monitor']);
 
 /**
  * UAS Dashboard shell (CC-002, M10). Header (brand + nav + theme + connection
@@ -89,11 +103,16 @@ export function App() {
       )}
 
       <main className="main">
-        <div className={view === 'sessions' ? 'view' : 'view single'}>
+        <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
           {view === 'status' && <StatusView connection={state} />}
           {view === 'agents' && <AgentsView connection={state} />}
           {view === 'models' && <ModelsView />}
           {view === 'sessions' && <SessionsView />}
+          {view === 'project' && <ProjectView connection={state} />}
+          {view === 'workflows' && <WorkflowsView connection={state} />}
+          {view === 'memory' && <MemoryView connection={state} />}
+          {view === 'monitor' && <MonitorView />}
+          {view === 'permissions' && <PermissionsView />}
         </div>
       </main>
 

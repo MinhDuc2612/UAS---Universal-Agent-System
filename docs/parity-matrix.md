@@ -127,7 +127,7 @@
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
-| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ views + keyed `uas serve` + hardware detect (NVIDIA / AMD / Apple / Moore Threads), Resources/Doctor/Cost cards, approval-once gate, provider state, stale banner | `tests/integration/control/dashboard.test.ts` + `tests/integration/interop/approvals.test.ts` + `dashboard/src/**/*.test.ts(x)` + `dashboard/e2e/` (Playwright) |
+| Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ views + keyed `uas serve` + hardware detect (NVIDIA / AMD / Apple / Moore Threads), Resources/Doctor/Cost cards, approval-once gate, provider state, stale banner; advanced views (UASplan CC-004–CC-009: saved agents, routing edit, project/worktrees, workflows with gates, memory vault, run monitor, permissions) | `tests/integration/control/dashboard.test.ts` + `tests/integration/control/dashboard-advanced.test.ts` + `tests/integration/interop/approvals.test.ts` + `dashboard/src/**/*.test.ts(x)` + `dashboard/e2e/` (Playwright) |
 | Status line | `docs/STATUSLINE.md` | CC-003 | `src/control/cli/commands/status.ts` | ⬜ | — |
 | Control pane | `scripts/control-pane.js` | CC-004 | `src/control/cli/commands/control.ts` | ⬜ | — |
 | Work items | `scripts/work-items.js` | CC-005 | `src/control/cli/commands/work-items.ts` | ⬜ | — |

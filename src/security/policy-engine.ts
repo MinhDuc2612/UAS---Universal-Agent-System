@@ -329,6 +329,7 @@ export interface PolicyEngineOptions {
  * and delegation constraints, and records denials to the SG-012 audit log.
  */
 export class PolicyEngine {
+  private readonly policy: EffectivePolicy;
   private readonly layers: readonly { readonly name: string; readonly engine: PermissionEngine }[];
   private readonly budget: ResourceBudget;
   private readonly gates: SecurityGates;
@@ -339,12 +340,18 @@ export class PolicyEngine {
   private readonly delegations = new Map<string, { depth: number; subAgents: number }>();
 
   constructor(options: PolicyEngineOptions) {
+    this.policy = options.policy;
     this.layers = options.policy.layers.map((l) => ({ name: l.name, engine: new PermissionEngine(l.rules) }));
     this.budget = new ResourceBudget(options.policy.resourceLimits);
     this.gates = new SecurityGates({}, options.policy.protectedConfigs, options.policy.gatedOps);
     this.delegation = options.policy.delegation;
     this.audit = options.audit;
     this.actor = options.actor;
+  }
+
+  /** The merged policy this engine enforces (read-only view for the dashboard). */
+  get effective(): EffectivePolicy {
+    return this.policy;
   }
 
   /** The merged resource limits in effect. */

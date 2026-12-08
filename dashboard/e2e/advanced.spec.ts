@@ -1,0 +1,111 @@
+/**
+ * Dashboard E2E for the advanced views (CC-004 … CC-009, Phase 3 P1): a real
+ * browser against the real UAS API server (e2e/server.ts).
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { E2E_KEY, E2E_ROOT } from './server';
+
+async function open(page: Page, view: string): Promise<void> {
+  await page.goto(`/#token=${E2E_KEY}`);
+  await expect(page.getByRole('status').first()).toHaveText(/Connected/);
+  await page.getByRole('navigation').getByRole('button', { name: view, exact: true }).click();
+}
+
+test('workflow: tasks run, the gate waits with their output, Approve completes it', async ({ page }) => {
+  await open(page, 'Workflows');
+  await page.getByLabel('Name', { exact: true }).fill('e2e-flow');
+  await page.getByLabel(/^Stage 1/).fill('task A\ntask B');
+  await page.getByRole('button', { name: '+ Approval gate' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+
+  const panel = page.getByRole('complementary', { name: 'Workflow detail' });
+  const gate = panel.getByRole('group', { name: 'Gate decision' });
+  await expect(gate).toContainText('done: task A');
+  await expect(gate).toContainText('done: task B');
+  await gate.getByRole('button', { name: 'Approve' }).click();
+  await expect(gate).toBeHidden();
+  await expect(panel.getByText('completed', { exact: true })).toBeVisible();
+});
+
+test('memory: add, read, replace with a new version, search', async ({ page }) => {
+  await open(page, 'Memory');
+  await page.getByLabel('Title').fill('E2E uses pnpm');
+  await page.getByLabel('Body (Markdown)').fill('We use pnpm for installs.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  const panel = page.getByRole('complementary', { name: 'Memory detail' });
+  await expect(panel.locator('pre')).toContainText('We use pnpm for installs.');
+  await panel.getByRole('button', { name: 'Replace with new version' }).click();
+  await page.getByLabel('Body (Markdown)').fill('We use npm now.');
+  await page.getByRole('button', { name: 'Save new version' }).click();
+  await expect(panel.locator('pre')).toContainText('We use npm now.');
+  // The vault is create-only: the old version stays, marked superseded.
+  await expect(page.getByRole('row', { name: /E2E uses pnpm.*superseded/ })).toBeVisible();
+
+  // Search covers active memories only: the old version's words no longer match.
+  await page.getByLabel('Search memory').fill('installs');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByText('No matches.')).toBeVisible();
+  await page.getByLabel('Search memory').fill('npm');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Match' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /E2E uses pnpm/ }).first()).toBeVisible();
+});
+
+test('monitor: a run shows in the list and its trace opens', async ({ page, request }) => {
+  const started = await request.post('/api/v1/tasks', {
+    headers: { authorization: `Bearer ${E2E_KEY}` },
+    data: { task: 'e2e monitor run', model: 'mock' },
+  });
+  expect(started.status()).toBe(202);
+  await open(page, 'Monitor');
+  await page.getByRole('row', { name: /e2e monitor run/ }).click();
+  const trace = page.getByRole('complementary', { name: 'Run trace' });
+  await expect(trace.getByText('run.start', { exact: true })).toBeVisible();
+  await expect(trace.getByText('run.end', { exact: true })).toBeVisible({ timeout: 10_000 });
+});
+
+test('agents: save an agent, then start a task as it', async ({ page }) => {
+  await open(page, 'Agents');
+  await page.getByRole('button', { name: '+ New agent' }).click();
+  await page.getByLabel(/^Id/).fill('e2e-reviewer');
+  await page.getByLabel('Name', { exact: true }).fill('E2E Reviewer');
+  await page.getByLabel(/^System prompt/).fill('Review only.');
+  await page.getByRole('button', { name: 'Save agent' }).click();
+  await expect(page.getByRole('row', { name: /E2E Reviewer/ })).toBeVisible();
+
+  await page.getByLabel('Task', { exact: true }).fill('e2e agent task');
+  await page.getByLabel('Agent (optional)').selectOption('e2e-reviewer');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByText(/^Started/)).toBeVisible();
+});
+
+test('routing: save writes the config file and says to restart', async ({ page }) => {
+  await open(page, 'Models');
+  await page.getByLabel('Default model').fill('mock:e2e');
+  await page.getByRole('button', { name: 'Save routing' }).click();
+  await expect(page.getByText(/Restart `uas serve` to apply/)).toBeVisible();
+  const saved = JSON.parse(readFileSync(join(E2E_ROOT, 'global', 'config.json'), 'utf8')) as { defaultModel?: string };
+  expect(saved.defaultModel).toBe('mock:e2e');
+});
+
+test('project: worktrees state and two-step session delete; permissions load', async ({ page }) => {
+  await open(page, 'Project');
+  await expect(page.getByText('uas-dashboard-e2e').first()).toBeVisible();
+  await expect(page.getByText('No git worktrees (not a git repo).')).toBeVisible();
+
+  // Not a git repo, so the only table is the sessions table.
+  const rows = page.locator('tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const before = await rows.count();
+  await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+  await expect(rows).toHaveCount(before); // first click only asks to confirm
+  await page.getByRole('button', { name: 'Confirm delete' }).click();
+  await expect(rows).toHaveCount(before - 1);
+
+  await page.getByRole('navigation').getByRole('button', { name: 'Permissions', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Permission rules (by layer)' })).toBeVisible();
+  await expect(page.getByText('package.json').first()).toBeVisible();
+});

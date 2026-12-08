@@ -7,19 +7,32 @@
  * supplied via `VITE_UAS_API_BASE`.
  */
 import type {
+  AgentDefinition,
+  AgentInput,
   ApprovalDecision,
   CostInfo,
   DoctorCheck,
   HardwareInfo,
   HealthInfo,
+  MemoryEntry,
   MemoryHit,
+  MemoryInput,
+  MemoryRead,
   ModelInfo,
   PendingApproval,
+  PermissionsInfo,
+  ProjectInfo,
   ProviderDetail,
+  RoutingInfo,
+  Route,
+  RunSummary,
   SessionDetail,
   SessionSummary,
   StatusInfo,
+  TraceEvent,
   UasId,
+  Workflow,
+  WorkflowSpec,
 } from './types';
 
 const BASE: string = (import.meta.env.VITE_UAS_API_BASE as string | undefined) ?? '';
@@ -43,23 +56,40 @@ function headers(): Record<string, string> {
   return { 'content-type': 'application/json', ...(API_KEY !== null ? { authorization: `Bearer ${API_KEY}` } : {}) };
 }
 
-function check(res: Response, path: string): void {
+/** Throw on a failed call, with the server's `error` text when it sent one (e.g. a 400 says what is wrong). */
+async function check(res: Response, path: string): Promise<void> {
   if (res.status === 401)
     throw new Error('UAS API 401: open the dashboard link that `uas serve` printed (it holds the key).');
-  if (!res.ok) throw new Error(`UAS API ${res.status} on ${path}`);
+  if (res.ok) return;
+  let detail = '';
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body.error === 'string') detail = `: ${body.error}`;
+  } catch {
+    // No JSON body: the status is all we have.
+  }
+  throw new Error(`UAS API ${res.status} on ${path}${detail}`);
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { headers: headers() });
-  check(res, path);
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: headers(),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  await check(res, path);
   return (await res.json()) as T;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-  check(res, path);
-  return (await res.json()) as T;
+function get<T>(path: string): Promise<T> {
+  return send('GET', path);
 }
+
+function post<T>(path: string, body: unknown): Promise<T> {
+  return send('POST', path, body);
+}
+
+const enc = encodeURIComponent;
 
 export const api = {
   health(): Promise<HealthInfo> {
@@ -98,7 +128,68 @@ export const api = {
   memory(query: string): Promise<{ results: readonly MemoryHit[] }> {
     return get(`/api/v1/memory?query=${encodeURIComponent(query)}`);
   },
-  runTask(body: { task: string; model?: UasId; sessionId?: UasId }): Promise<{ taskId: UasId; stream: string }> {
+  runTask(body: {
+    task: string;
+    model?: UasId;
+    sessionId?: UasId;
+    agent?: string;
+  }): Promise<{ taskId: UasId; stream: string }> {
     return post('/api/v1/tasks', body);
+  },
+
+  // ── Advanced views (CC-004 … CC-009) ──
+  agents(): Promise<{ agents: readonly AgentDefinition[] }> {
+    return get('/api/v1/agents');
+  },
+  saveAgent(agent: AgentInput): Promise<{ agent: AgentDefinition }> {
+    return post('/api/v1/agents', agent);
+  },
+  deleteAgent(id: string): Promise<{ ok: boolean }> {
+    return send('DELETE', `/api/v1/agents/${enc(id)}`);
+  },
+  routing(): Promise<RoutingInfo> {
+    return get('/api/v1/routing');
+  },
+  saveRouting(body: { defaultModel?: string | null; routes?: Route[] }): Promise<{ ok: boolean }> {
+    return post('/api/v1/routing', body);
+  },
+  project(): Promise<ProjectInfo> {
+    return get('/api/v1/project');
+  },
+  deleteSession(id: UasId): Promise<{ ok: boolean }> {
+    return send('DELETE', `/api/v1/sessions/${enc(id)}`);
+  },
+  workflows(): Promise<{ workflows: readonly Workflow[] }> {
+    return get('/api/v1/workflows');
+  },
+  startWorkflow(spec: WorkflowSpec): Promise<{ workflow: Workflow }> {
+    return post('/api/v1/workflows', spec);
+  },
+  decideGate(id: string, decision: 'approve' | 'reject'): Promise<{ ok: boolean }> {
+    return post(`/api/v1/workflows/${enc(id)}/gate`, { decision });
+  },
+  stopWorkflow(id: string): Promise<{ ok: boolean }> {
+    return post(`/api/v1/workflows/${enc(id)}/stop`, {});
+  },
+  memoryEntries(): Promise<{ entries: readonly MemoryEntry[] }> {
+    return get('/api/v1/memory');
+  },
+  memoryRead(id: string): Promise<MemoryRead> {
+    return get(`/api/v1/memory/${enc(id)}`);
+  },
+  saveMemory(input: MemoryInput): Promise<{ id: string }> {
+    return post('/api/v1/memory', input);
+  },
+  supersedeMemory(id: string, input: MemoryInput): Promise<{ id: string }> {
+    return post(`/api/v1/memory/${enc(id)}/supersede`, input);
+  },
+  runs(): Promise<{ runs: readonly RunSummary[] }> {
+    return get('/api/v1/runs');
+  },
+  run(id: string): Promise<{ run: RunSummary; events: readonly TraceEvent[] }> {
+    return get(`/api/v1/runs/${enc(id)}`);
+  },
+  permissions(): Promise<PermissionsInfo> {
+    return get('/api/v1/permissions');
   },
 };
