@@ -6,7 +6,9 @@
 
 ## Status
 
-🟡 **M0 — Foundation & Repository** (scaffolding)
+🟡 **Phase 4 (P1) in progress.** Phases 0–3 are done: foundation, core runtime, Zed ACP adapter, and the web
+dashboard — basic views (P0) plus advanced views (P1: saved agents, model routing, project + worktrees,
+workflows with approval gates, memory vault, live run monitor, permissions). See [`UASplan.md`](./UASplan.md) §5.
 
 ## Architecture
 
@@ -21,8 +23,12 @@ npm install
 npm run build      # typecheck
 npm test           # vitest
 npm run test:offline   # offline suite with the network cut at OS level (macOS; Linux needs sudo)
-npm run lint       # eslint + prettier
+npm run e2e -w dashboard   # dashboard browser tests (Playwright) against the real API server
+npm run lint       # eslint
+npm run format:check   # prettier
 ```
+
+Run `uas serve` to start the API and open the dashboard link it prints.
 
 ## Workspaces
 
