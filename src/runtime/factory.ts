@@ -22,6 +22,7 @@ import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
 import { MemoryVault } from './memory/vault.js';
+import { AgentStore } from './agents.js';
 import type { PermissionRule } from '../security/permissions.js';
 import { AuditLog, defaultAuditDir } from '../security/audit-log.js';
 import { createPolicyEngine, PolicyFileSchema, type PolicyEngine } from '../security/policy-engine.js';
@@ -78,6 +79,8 @@ export interface RunTaskOptions {
   readonly executor?: Executor | undefined;
   /** Cancellation signal; an aborted run stops with `stopReason: 'cancelled'`. */
   readonly signal?: AbortSignal | undefined;
+  /** Saved agent id (CC-004): its model, profile, prompt and iteration cap apply. Explicit options win. */
+  readonly agent?: string | undefined;
 }
 
 /** The composed runtime surface shared by the API, CLI, and MCP server. */
@@ -90,6 +93,10 @@ export interface UasRuntime {
   readonly lifecycle: TaskLifecycle;
   readonly executor: ToolExecutor;
   readonly memory: MemoryVault;
+  /** Saved agents (CC-004). */
+  readonly agents: AgentStore;
+  /** The permission/policy engine every tool call goes through (SG-004). */
+  readonly policy: PolicyEngine;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -381,6 +388,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const lifecycle = new TaskLifecycle(tasks);
   const memoryRoot = options.memoryRoot ?? join(resolveHomeDir(config), 'memory');
   const memory = new MemoryVault({ rootDir: memoryRoot, storage });
+  const agents = new AgentStore(storage);
 
   // IN-010: the Local Model Hub. It manages local models over the Ollama engine
   // (the local-first default) and the shared storage. The engine is best-effort:
@@ -413,15 +421,24 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     lifecycle,
     executor,
     memory,
+    agents,
+    policy,
     modelHub,
     knowledge,
     prompts,
     engine: provider,
     async runTask(runOptions) {
-      const model = runOptions.model ?? DEFAULT_MODEL;
+      const agent = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
+      if (runOptions.agent !== undefined && agent === undefined) throw new Error(`Unknown agent "${runOptions.agent}"`);
+      const model = runOptions.model ?? agent?.model ?? DEFAULT_MODEL;
+      const maxIterations = runOptions.maxIterations ?? agent?.maxIterations;
       // Continuing a session: seed the model context with its prior turns so
       // the conversation carries over (CLI chat, API, editor sessions).
-      const context = new ContextManager(options.context);
+      const context = new ContextManager({
+        ...options.context,
+        ...(agent !== undefined ? { profile: agent.profile } : {}),
+        ...(agent?.systemPrompt !== undefined ? { systemPrompt: agent.systemPrompt } : {}),
+      });
       if (runOptions.sessionId !== undefined) {
         const prior = sessions.getSession(runOptions.sessionId);
         if (prior !== undefined && prior.messages.length > 0) context.setMessages([...prior.messages]);
@@ -441,7 +458,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         session: sessions,
         task: lifecycle,
         ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
-        ...(runOptions.maxIterations !== undefined ? { maxIterations: runOptions.maxIterations } : {}),
+        ...(maxIterations !== undefined ? { maxIterations } : {}),
         ...(runOptions.signal !== undefined ? { signal: runOptions.signal } : {}),
         onIteration: (info: IterationInfo) => {
           observer.iteration({
@@ -458,7 +475,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
           });
         },
       });
-      observer.start();
+      // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
+      observer.start(runOptions.task.slice(0, 200));
       let result: AgentResult;
       try {
         result = await loop.run(runOptions.task);

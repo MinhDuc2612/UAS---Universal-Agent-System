@@ -312,6 +312,16 @@ export class MemoryVault {
     return results.slice(0, limit);
   }
 
+  /** Every indexed memory (any status) without body or path, newest first — for browsing (CC-008). */
+  entries(): Omit<VaultIndexRecord, 'body' | 'path'>[] {
+    return this.storage
+      .keys(INDEX_PREFIX)
+      .map((key) => this.storage.get<VaultIndexRecord>(key))
+      .filter((r): r is VaultIndexRecord => r !== undefined)
+      .map(({ body: _body, path: _path, ...rest }) => rest)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
   /** All indexed memory ids (any status). */
   list(): string[] {
     return this.storage.keys(INDEX_PREFIX).map((key) => key.slice(INDEX_PREFIX.length));

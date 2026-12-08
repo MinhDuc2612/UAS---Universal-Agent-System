@@ -13,7 +13,7 @@
  *
  * Security: `redactConfig` masks sensitive values so config is safe to log.
  */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -168,6 +168,32 @@ export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
     throw new ConfigError(`Invalid UAS config: ${issues}`);
   }
   return result.data;
+}
+
+/**
+ * Set top-level keys in the global config file (`<globalDir>/config.json`),
+ * keeping every other key (API keys included). An `undefined` value removes
+ * the key. The result must pass the schema; the write is atomic and 0600.
+ * Used by the dashboard's routing editor (CC-005); the running server keeps
+ * its loaded config until restart.
+ */
+export function updateGlobalConfig(globalDir: string, patch: Record<string, unknown>): void {
+  const path = join(globalDir, 'config.json');
+  const next: Record<string, unknown> = { ...(readJsonFile(path) ?? {}) };
+  for (const [key, value] of Object.entries(patch)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  const result = UasConfigSchema.safeParse(next);
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new ConfigError(`Invalid UAS config: ${issues}`);
+  }
+  mkdirSync(globalDir, { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, path);
 }
 
 const SENSITIVE_KEY = /(key|token|secret|password|credential)/i;

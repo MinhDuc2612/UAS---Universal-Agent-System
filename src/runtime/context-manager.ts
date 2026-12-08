@@ -92,6 +92,8 @@ export interface ContextManagerOptions {
   readonly keepRecent?: number;
   /** Profile to apply (sets budget + system prompt). Default `dev`. */
   readonly profile?: ContextProfile['name'];
+  /** System prompt to use instead of the profile's (e.g. a saved agent's, CC-004). */
+  readonly systemPrompt?: string;
   /** Custom summarizer for compaction. */
   readonly summarizer?: Summarizer;
 }
@@ -109,7 +111,7 @@ export class ContextManager {
 
   constructor(options: ContextManagerOptions = {}) {
     const profile = CONTEXT_PROFILES[options.profile ?? 'dev'];
-    this.systemPrompt = profile.systemPrompt;
+    this.systemPrompt = options.systemPrompt ?? profile.systemPrompt;
     this.maxTokens = options.maxTokens ?? profile.maxTokens;
     this.compactionThreshold = options.compactionThreshold ?? 0.8;
     this.keepRecent = options.keepRecent ?? 4;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ModelCapabilities, ModelInfo, ProviderDetail } from '../api/types';
+import { RoutingCard } from './RoutingCard';
 
 const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: string }> = [
   { key: 'toolCalling', label: 'tools' },
@@ -87,6 +88,7 @@ export function ModelsView() {
         <p className="state">
           No models found. Start Ollama, or set a provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY).
         </p>
+        <RoutingCard models={[]} />
       </div>
     );
   }
@@ -131,6 +133,7 @@ export function ModelsView() {
           <span className="prompt">$</span> uas status
         </div>
       </div>
+      <RoutingCard models={models ?? []} />
     </div>
   );
 }

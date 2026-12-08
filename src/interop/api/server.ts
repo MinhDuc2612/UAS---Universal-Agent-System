@@ -30,8 +30,8 @@
  * works with plain `fetch`/EventSource and needs no extra dependency.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
@@ -40,6 +40,15 @@ import { isLocalDestination } from '../../security/residency.js';
 import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
 import { runDoctorChecks } from '../../runtime/doctor.js';
 import type { ApprovalDecision, ApprovalEvent, ApprovalQueue } from './approvals.js';
+import { WorkflowManager, WorkflowSpecSchema } from './workflows.js';
+import { updateGlobalConfig, UasConfigSchema } from '../../infrastructure/config/index.js';
+import { listTraces, readTrace } from '../../infrastructure/observability/tracer.js';
+import { AgentInputSchema } from '../../runtime/agents.js';
+import type { SaveMemoryInput } from '../../runtime/memory/vault.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { homedir } from 'node:os';
+import { ZodError } from 'zod';
 
 export interface ApiServerOptions {
   /** The composed runtime to serve. */
@@ -60,6 +69,84 @@ export interface ApiServerOptions {
   readonly staticDir?: string;
   /** Approval queue whose `approver` the runtime uses; enables the dashboard approval gate. */
   readonly approvals?: ApprovalQueue;
+  /** Dir of the global `config.json` the routing editor writes (CC-005). Default `~/.uas`. */
+  readonly configDir?: string;
+}
+
+const execFileAsync = promisify(execFile);
+
+/** A trace file name: what `RunObserver` writes (a UUID); also blocks path tricks. */
+const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** Runs the Monitor lists (newest first). */
+const MAX_RUNS = 50;
+
+/** Branch + worktrees of the git repo at `cwd`; null when it is not a repo or git is missing. */
+async function gitInfo(cwd: string): Promise<{
+  branch: string;
+  worktrees: { path: string; head?: string; branch?: string; detached?: boolean }[];
+} | null> {
+  try {
+    const opts = { cwd, timeout: 3000 };
+    const branch = (await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], opts)).stdout.trim();
+    const raw = (await execFileAsync('git', ['worktree', 'list', '--porcelain'], opts)).stdout;
+    const worktrees = raw
+      .split('\n\n')
+      .filter((block) => block.trim() !== '')
+      .map((block) => {
+        const wt: { path: string; head?: string; branch?: string; detached?: boolean } = { path: '' };
+        for (const line of block.split('\n')) {
+          if (line.startsWith('worktree ')) wt.path = line.slice(9);
+          else if (line.startsWith('HEAD ')) wt.head = line.slice(5);
+          else if (line.startsWith('branch ')) wt.branch = line.slice(7).replace(/^refs\/heads\//, '');
+          else if (line === 'detached') wt.detached = true;
+        }
+        return wt;
+      });
+    return { branch, worktrees };
+  } catch {
+    return null;
+  }
+}
+
+/** One Monitor row from a trace: what ran, its state, and how many tool calls and risk events. */
+function runSummary(dir: string, id: string): Record<string, unknown> {
+  const events = readTrace(join(dir, `${id}.jsonl`));
+  const first = events[0];
+  const last = events[events.length - 1];
+  const end = events.find((e) => e.kind === 'run.end');
+  const status = [...events].reverse().find((e) => e.kind === 'status');
+  return {
+    id,
+    note: typeof first?.data['note'] === 'string' ? first.data['note'] : '',
+    state:
+      end !== undefined ? (end.data['ok'] === true ? 'completed' : 'failed') : (status?.data['state'] ?? 'running'),
+    startedAt: first?.ts,
+    updatedAt: last?.ts,
+    events: events.length,
+    toolCalls: events.filter((e) => e.kind === 'tool.call').length,
+    risks: events.filter((e) => e.kind === 'risk').length,
+  };
+}
+
+/** A zod error as one readable line. */
+function zodMessage(err: ZodError): string {
+  return err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');
+}
+
+/** The memory fields a dashboard may send (the vault validates kind/scope and rejects secrets). */
+function memoryInput(body: Record<string, unknown>): SaveMemoryInput {
+  const title = typeof body['title'] === 'string' ? body['title'].trim() : '';
+  const text = typeof body['body'] === 'string' ? body['body'] : '';
+  if (title === '' || text.trim() === '') throw new HttpError(400, '`title` and `body` are required');
+  const tags = Array.isArray(body['tags']) ? body['tags'].filter((t): t is string => typeof t === 'string') : [];
+  return {
+    title,
+    body: text,
+    ...(typeof body['kind'] === 'string' ? { kind: body['kind'] as NonNullable<SaveMemoryInput['kind']> } : {}),
+    ...(typeof body['scope'] === 'string' ? { scope: body['scope'] as NonNullable<SaveMemoryInput['scope']> } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    sourceHarness: 'dashboard',
+  };
 }
 
 /** Any HTTP answer means the endpoint is up (no key is sent); undefined = no known endpoint. */
@@ -201,10 +288,19 @@ export class UasApiServer {
   private readonly staticDir: string | undefined;
   private readonly tasks = new Map<string, ActiveTask>();
   private readonly approvals: ApprovalQueue | undefined;
+  private readonly configDir: string;
+  private readonly workflows: WorkflowManager;
 
   constructor(options: ApiServerOptions) {
     this.runtime = options.runtime;
     this.approvals = options.approvals;
+    this.configDir = options.configDir ?? join(homedir(), '.uas');
+    // Approvals asked by a workflow's tasks name the workflow, so "stop" on one stops it.
+    this.workflows = new WorkflowManager((o, workflowId) =>
+      this.approvals !== undefined
+        ? this.approvals.runFor(workflowId, () => this.runtime.runTask(o))
+        : this.runtime.runTask(o)
+    );
     if (this.approvals !== undefined) {
       // A waiting approval shows in its task's stream; "stop" cancels the task.
       this.approvals.onChange = (event: ApprovalEvent) => {
@@ -215,7 +311,11 @@ export class UasApiServer {
         active.events.push(record);
         for (const listener of active.listeners) listener(record);
       };
-      this.approvals.onStop = (taskId) => this.tasks.get(taskId)?.abort.abort();
+      this.approvals.onStop = (taskId) => {
+        const task = this.tasks.get(taskId);
+        if (task !== undefined) task.abort.abort();
+        else this.workflows.stop(taskId);
+      };
     }
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 0;
@@ -246,6 +346,7 @@ export class UasApiServer {
 
   /** Stop the server and close the runtime. */
   async close(): Promise<void> {
+    this.workflows.close();
     this.approvals?.close();
     for (const task of this.tasks.values()) {
       for (const listener of task.listeners) listener({ type: 'done' });
@@ -422,7 +523,11 @@ export class UasApiServer {
       if (task === '') return sendJson(res, 400, { error: '`task` is required' });
       const model = typeof body['model'] === 'string' ? (body['model'] as string) : undefined;
       const sessionId = typeof body['sessionId'] === 'string' ? (body['sessionId'] as string) : undefined;
-      const active = this.startTask(task, model, sessionId);
+      const agent = typeof body['agent'] === 'string' && body['agent'] !== '' ? (body['agent'] as string) : undefined;
+      if (agent !== undefined && this.runtime.agents.get(agent) === undefined) {
+        return sendJson(res, 400, { error: `Unknown agent "${agent}"` });
+      }
+      const active = this.startTask(task, model, sessionId, agent);
       return sendJson(res, 202, { taskId: active.id, stream: `/api/v1/tasks/${active.id}/stream` });
     }
 
@@ -434,7 +539,176 @@ export class UasApiServer {
     if (path === '/api/v1/memory' && method === 'GET') {
       const query = url.searchParams.get('query') ?? '';
       const results = this.runtime.memory.search(query, { limit: 20 });
+      // No query: the whole vault for browsing (CC-008).
+      if (query.trim() === '') return sendJson(res, 200, { results, entries: this.runtime.memory.entries() });
       return sendJson(res, 200, { results });
+    }
+
+    if (path === '/api/v1/memory' && method === 'POST') {
+      const input = memoryInput(await readJsonBody(req));
+      try {
+        const saved = this.runtime.memory.save(input);
+        return sendJson(res, 201, { id: saved.memory.id });
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    const memoryMatch = path.match(/^\/api\/v1\/memory\/([^/]+)(\/supersede)?$/);
+    if (memoryMatch && method === 'GET' && memoryMatch[2] === undefined) {
+      try {
+        return sendJson(res, 200, this.runtime.memory.read(decodeURIComponent(memoryMatch[1]!)));
+      } catch {
+        return sendJson(res, 404, { error: 'Memory not found' });
+      }
+    }
+    if (memoryMatch && method === 'POST' && memoryMatch[2] !== undefined) {
+      const input = memoryInput(await readJsonBody(req));
+      try {
+        const saved = this.runtime.memory.supersede(decodeURIComponent(memoryMatch[1]!), input);
+        return sendJson(res, 201, { id: saved.memory.id });
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // ── CC-004: saved agents ──────────────────────────────────────────────
+    if (path === '/api/v1/agents' && method === 'GET') {
+      return sendJson(res, 200, { agents: this.runtime.agents.list() });
+    }
+    if (path === '/api/v1/agents' && method === 'POST') {
+      const parsed = AgentInputSchema.safeParse(await readJsonBody(req));
+      if (!parsed.success) return sendJson(res, 400, { error: zodMessage(parsed.error) });
+      return sendJson(res, 200, { agent: this.runtime.agents.save(parsed.data) });
+    }
+    const agentMatch = path.match(/^\/api\/v1\/agents\/([^/]+)$/);
+    if (agentMatch && method === 'DELETE') {
+      return this.runtime.agents.delete(decodeURIComponent(agentMatch[1]!))
+        ? sendJson(res, 200, { ok: true })
+        : sendJson(res, 404, { error: 'Agent not found' });
+    }
+
+    // ── CC-005: routing (default model + routes) ──────────────────────────
+    if (path === '/api/v1/routing' && method === 'GET') {
+      const saved = UasConfigSchema.safeParse(
+        (() => {
+          try {
+            return JSON.parse(readFileSync(join(this.configDir, 'config.json'), 'utf8')) as unknown;
+          } catch {
+            return {};
+          }
+        })()
+      );
+      const pick = (c: { defaultModel?: string | undefined; routes: unknown }) => ({
+        ...(c.defaultModel !== undefined ? { defaultModel: c.defaultModel } : {}),
+        routes: c.routes,
+      });
+      return sendJson(res, 200, {
+        active: pick(this.runtime.config),
+        saved: saved.success ? pick(saved.data) : pick(this.runtime.config),
+      });
+    }
+    if (path === '/api/v1/routing' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const patch: Record<string, unknown> = {};
+      if ('defaultModel' in body) {
+        const dm = body['defaultModel'];
+        if (dm !== null && (typeof dm !== 'string' || dm.trim() === '')) {
+          return sendJson(res, 400, { error: '`defaultModel` must be a model id or null' });
+        }
+        patch['defaultModel'] = dm === null ? undefined : (dm as string).trim();
+      }
+      if ('routes' in body) {
+        const routes = UasConfigSchema.shape.routes.safeParse(body['routes']);
+        if (!routes.success) return sendJson(res, 400, { error: zodMessage(routes.error) });
+        patch['routes'] = routes.data;
+      }
+      if (Object.keys(patch).length === 0) return sendJson(res, 400, { error: 'Send `defaultModel` and/or `routes`' });
+      try {
+        updateGlobalConfig(this.configDir, patch);
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err));
+      }
+      return sendJson(res, 200, { ok: true, restartRequired: true });
+    }
+
+    // ── CC-006: project, worktrees, sessions ──────────────────────────────
+    if (path === '/api/v1/project' && method === 'GET') {
+      return sendJson(res, 200, {
+        cwd: this.runtime.cwd,
+        name: basename(this.runtime.cwd),
+        git: await gitInfo(this.runtime.cwd),
+        sessions: this.runtime.sessions.listSessions().length,
+        tasks: this.runtime.tasks.listTasks().length,
+      });
+    }
+    const sessionDelete = path.match(/^\/api\/v1\/sessions\/([^/]+)$/);
+    if (sessionDelete && method === 'DELETE') {
+      return this.runtime.sessions.deleteSession(decodeURIComponent(sessionDelete[1]!))
+        ? sendJson(res, 200, { ok: true })
+        : sendJson(res, 404, { error: 'Session not found' });
+    }
+
+    // ── CC-007: workflows ─────────────────────────────────────────────────
+    if (path === '/api/v1/workflows' && method === 'GET') {
+      return sendJson(res, 200, { workflows: this.workflows.list() });
+    }
+    if (path === '/api/v1/workflows' && method === 'POST') {
+      const parsed = WorkflowSpecSchema.safeParse(await readJsonBody(req));
+      if (!parsed.success) return sendJson(res, 400, { error: zodMessage(parsed.error) });
+      if (parsed.data.agent !== undefined && this.runtime.agents.get(parsed.data.agent) === undefined) {
+        return sendJson(res, 400, { error: `Unknown agent "${parsed.data.agent}"` });
+      }
+      return sendJson(res, 202, { workflow: this.workflows.start(parsed.data) });
+    }
+    const workflowMatch = path.match(/^\/api\/v1\/workflows\/([^/]+)(?:\/(gate|stop))?$/);
+    if (workflowMatch && method === 'GET' && workflowMatch[2] === undefined) {
+      const workflow = this.workflows.get(decodeURIComponent(workflowMatch[1]!));
+      return workflow !== undefined
+        ? sendJson(res, 200, { workflow })
+        : sendJson(res, 404, { error: 'Workflow not found' });
+    }
+    if (workflowMatch && method === 'POST' && workflowMatch[2] === 'gate') {
+      const decision = (await readJsonBody(req))['decision'];
+      if (decision !== 'approve' && decision !== 'reject') {
+        return sendJson(res, 400, { error: '`decision` must be approve or reject' });
+      }
+      return this.workflows.decide(decodeURIComponent(workflowMatch[1]!), decision)
+        ? sendJson(res, 200, { ok: true })
+        : sendJson(res, 404, { error: 'No gate is waiting on this workflow' });
+    }
+    if (workflowMatch && method === 'POST' && workflowMatch[2] === 'stop') {
+      return this.workflows.stop(decodeURIComponent(workflowMatch[1]!))
+        ? sendJson(res, 200, { ok: true })
+        : sendJson(res, 404, { error: 'No running workflow with that id' });
+    }
+
+    // ── CC-009: run traces (live monitoring) + permissions ────────────────
+    const traceDir = join(this.runtime.cwd, '.uas', 'traces');
+    if (path === '/api/v1/runs' && method === 'GET') {
+      const ids = listTraces(traceDir)
+        .map((id) => ({ id, mtime: statSync(join(traceDir, `${id}.jsonl`)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)
+        .slice(0, MAX_RUNS);
+      return sendJson(res, 200, { runs: ids.map(({ id }) => runSummary(traceDir, id)) });
+    }
+    const runMatch = path.match(/^\/api\/v1\/runs\/([^/]+)$/);
+    if (runMatch && method === 'GET') {
+      const id = decodeURIComponent(runMatch[1]!);
+      if (!RUN_ID.test(id) || !existsSync(join(traceDir, `${id}.jsonl`))) {
+        return sendJson(res, 404, { error: 'Run not found' });
+      }
+      return sendJson(res, 200, { run: runSummary(traceDir, id), events: readTrace(join(traceDir, `${id}.jsonl`)) });
+    }
+    if (path === '/api/v1/permissions' && method === 'GET') {
+      const p = this.runtime.policy.effective;
+      return sendJson(res, 200, {
+        layers: p.layers,
+        resourceLimits: p.resourceLimits,
+        protectedConfigs: p.protectedConfigs,
+        gatedOps: p.gatedOps,
+        delegation: p.delegation,
+      });
     }
 
     if (path === '/api/v1/knowledge' && method === 'GET') {
@@ -531,7 +805,12 @@ export class UasApiServer {
     return true;
   }
 
-  private startTask(task: string, model: string | undefined, sessionId: string | undefined): ActiveTask {
+  private startTask(
+    task: string,
+    model: string | undefined,
+    sessionId: string | undefined,
+    agent?: string
+  ): ActiveTask {
     const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const abort = new AbortController();
     const run = (): Promise<AgentResult> =>
@@ -540,6 +819,7 @@ export class UasApiServer {
         signal: abort.signal,
         ...(model !== undefined ? { model } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(agent !== undefined ? { agent } : {}),
         onEvent: (event) => {
           const record =
             event.type === 'iteration'

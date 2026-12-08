@@ -66,21 +66,23 @@ function mockFetch(): void {
                       used: { costUsd: 0.04, calls: 3, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
                       limits: { maxCostUsd: 5 },
                     }
-                  : url.includes('/api/v1/providers')
-                    ? {
-                        providers: ['ollama'],
-                        remote: [],
-                        details: [
-                          {
-                            id: 'ollama',
-                            remote: false,
-                            auth: 'no key needed',
-                            endpoint: 'http://127.0.0.1:11434',
-                            reachable: false,
-                          },
-                        ],
-                      }
-                    : {};
+                  : url.includes('/api/v1/routing')
+                    ? { active: { routes: [] }, saved: { routes: [] } }
+                    : url.includes('/api/v1/providers')
+                      ? {
+                          providers: ['ollama'],
+                          remote: [],
+                          details: [
+                            {
+                              id: 'ollama',
+                              remote: false,
+                              auth: 'no key needed',
+                              endpoint: 'http://127.0.0.1:11434',
+                              reachable: false,
+                            },
+                          ],
+                        }
+                      : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     })
   );

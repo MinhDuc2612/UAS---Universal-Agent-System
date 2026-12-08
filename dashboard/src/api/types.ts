@@ -125,3 +125,148 @@ export interface HealthInfo {
   status: string;
   uptime: number;
 }
+
+// ── Advanced views (CC-004 … CC-009) ─────────────────────────────────────
+
+/** A saved agent (`/api/v1/agents`, CC-004). */
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  description?: string;
+  model?: string;
+  profile: 'dev' | 'research' | 'review';
+  systemPrompt?: string;
+  maxIterations?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AgentInput = Omit<AgentDefinition, 'createdAt' | 'updatedAt'>;
+
+/** A config route (`/api/v1/routing`, CC-005). */
+export interface Route {
+  match: string;
+  provider: string;
+  fallback?: { provider: string; model: string }[];
+}
+
+export interface RoutingConfig {
+  defaultModel?: string;
+  routes: Route[];
+}
+
+/** `active` = what this server runs with; `saved` = `~/.uas/config.json` (applies after restart). */
+export interface RoutingInfo {
+  active: RoutingConfig;
+  saved: RoutingConfig;
+}
+
+/** `/api/v1/project` (CC-006). `git` is null outside a git repo. */
+export interface ProjectInfo {
+  cwd: string;
+  name: string;
+  git: {
+    branch: string;
+    worktrees: { path: string; head?: string; branch?: string; detached?: boolean }[];
+  } | null;
+  sessions: number;
+  tasks: number;
+}
+
+/** Workflows (CC-007). */
+export type WorkflowStageInput =
+  { kind: 'fanOut'; tasks: string[]; maxConcurrency?: number } | { kind: 'gate'; name: string; proposal?: string };
+
+export interface WorkflowSpec {
+  name: string;
+  stages: WorkflowStageInput[];
+  agent?: string;
+  model?: string;
+}
+
+export type WorkflowStatus = 'running' | 'waiting' | 'completed' | 'failed' | 'rejected' | 'stopped';
+
+export interface WorkflowStage {
+  id: string;
+  kind: 'fanOut' | 'gate';
+  label: string;
+  state: 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'approved' | 'rejected';
+  results?: { task: string; ok: boolean; output: string; error?: string }[];
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  status: WorkflowStatus;
+  createdAt: number;
+  updatedAt: number;
+  stages: WorkflowStage[];
+  gate?: { stageId: string; name: string; proposal: string };
+  error?: string;
+}
+
+/** A memory in the vault list (no body; CC-008). */
+export interface MemoryEntry {
+  id: string;
+  title: string;
+  kind: string;
+  scope: string;
+  status: 'active' | 'superseded' | 'rejected';
+  supersededBy?: string;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryRead {
+  memory: MemoryEntry & { body: string };
+  status: MemoryEntry['status'];
+  supersededBy?: string;
+}
+
+export interface MemoryInput {
+  title: string;
+  body: string;
+  kind?: string;
+  scope?: string;
+  tags?: string[];
+}
+
+/** A traced run (`/api/v1/runs`, CC-009). */
+export interface RunSummary {
+  id: string;
+  note: string;
+  state: string;
+  startedAt?: string;
+  updatedAt?: string;
+  events: number;
+  toolCalls: number;
+  risks: number;
+}
+
+export interface TraceEvent {
+  seq: number;
+  ts: string;
+  runId: string;
+  kind: string;
+  actor?: string;
+  data: Record<string, unknown>;
+}
+
+export interface PermissionRule {
+  name: string;
+  effect: 'allow' | 'deny';
+  kind: string;
+  match?: string;
+  actions?: string[];
+  requiresApproval?: boolean;
+}
+
+/** `/api/v1/permissions`: the policy every tool call goes through. */
+export interface PermissionsInfo {
+  layers: { name: string; rules: PermissionRule[] }[];
+  resourceLimits: { maxCostUsd?: number; maxCalls?: number; maxTotalTokens?: number };
+  protectedConfigs: string[];
+  gatedOps: string[];
+  delegation: Record<string, unknown>;
+}
