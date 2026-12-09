@@ -62,6 +62,16 @@ import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
 import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
 import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
 import { PluginHost } from '../interop/plugins/index.js';
+import { KeychainTokenStore, type TokenStore } from '../security/token-store.js';
+import {
+  BUILTIN_SUBSCRIPTIONS,
+  PlanQuota,
+  SubscriptionAuth,
+  SubscriptionProvider,
+  disabledReason,
+  type QuotaLimit,
+  type SubscriptionAdapter,
+} from '../intelligence/providers/subscription.js';
 
 /** The UAS version reported by the runtime (used by the compatibility engine). */
 export const UAS_VERSION = '0.1.0';
@@ -318,7 +328,62 @@ function toMatcher(match: string): RegExp | string {
  * every other model to local Ollama. Tagged ids (`name:tag`) and `gpt-oss`
  * are Ollama models and never leave the machine.
  */
-export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelRouter {
+/** A subscription plan (IN-015): a built-in (no endpoint, gate closed) or one from config `subscriptions`. */
+export interface PlanEntry {
+  readonly adapter: SubscriptionAdapter;
+  readonly endpoint?: { readonly api: 'openai' | 'anthropic'; readonly baseUrl: string; readonly quota: QuotaLimit };
+}
+
+/** Built-in plans + the user's configured ones. A configured id may not reuse a plan or provider id. */
+export function subscriptionPlans(config: UasConfig): PlanEntry[] {
+  const reserved = new Set([
+    ...BUILTIN_PROVIDERS,
+    ...Object.keys(config.providers),
+    ...BUILTIN_SUBSCRIPTIONS.map((a) => a.id),
+  ]);
+  const configured = Object.entries(config.subscriptions).map(([id, c]): PlanEntry => {
+    const taken = reserved.has(id);
+    return {
+      adapter: {
+        id,
+        name: c.name ?? id,
+        method: c.method,
+        terms: taken ? 'forbidden' : c.terms,
+        termsNote: taken
+          ? `"${id}" is already a provider or plan id; use another id`
+          : 'The provider\'s terms are not confirmed for this app. Set "terms": "allowed" in ~/.uas/config.json only after you confirm them.',
+        oauth: {
+          clientId: c.clientId,
+          tokenUrl: c.tokenUrl,
+          ...(c.authorizeUrl !== undefined ? { authorizeUrl: c.authorizeUrl } : {}),
+          ...(c.deviceUrl !== undefined ? { deviceUrl: c.deviceUrl } : {}),
+          ...(c.revokeUrl !== undefined ? { revokeUrl: c.revokeUrl } : {}),
+          scopes: c.scopes,
+        },
+      },
+      endpoint: {
+        api: c.api,
+        baseUrl: c.baseUrl,
+        quota: {
+          ...(c.quota.requests !== undefined ? { requests: c.quota.requests } : {}),
+          ...(c.quota.tokens !== undefined ? { tokens: c.quota.tokens } : {}),
+          windowMs: c.quota.windowHours * 3_600_000,
+        },
+      },
+    };
+  });
+  return [...BUILTIN_SUBSCRIPTIONS.map((adapter) => ({ adapter })), ...configured];
+}
+
+/** Test seams for subscription plans (IN-015). */
+export interface PlanOptions {
+  /** Where sign-in tokens live. Default: the OS keychain. */
+  readonly tokenStore?: TokenStore;
+  /** Fetch for token refresh (OAuth endpoints). Default: global fetch. */
+  readonly oauthFetch?: FetchFn;
+}
+
+export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOptions: PlanOptions = {}): ModelRouter {
   const router = new ModelRouter({
     rules: [
       ...config.routes.map((route) => ({
@@ -347,6 +412,10 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
   const geminiUrl = providerEndpoint(config, 'gemini') ?? GEMINI_URL;
   // Any other provider id in config is a user custom endpoint (IN-006).
   const customEndpoints = Object.entries(providers).filter(([id]) => !BUILTIN_PROVIDERS.has(id));
+  // IN-015: plans whose terms gate is open and that have an endpoint.
+  const plans = subscriptionPlans(config).filter(
+    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined
+  );
 
   // Model calls may go only to the endpoints of the providers set up here (the
   // user's own config + keys), and leave the machine only after DLP.
@@ -362,6 +431,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
         ...customEndpoints
           .map(([id]) => providerEndpoint(config, id))
           .filter((u): u is string => typeof u === 'string'),
+        ...plans.map((p) => p.endpoint?.baseUrl ?? ''),
         ollamaUrl,
       ],
       ...(audit !== undefined ? { audit } : {}),
@@ -395,6 +465,24 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
         fetch,
       })
     );
+  }
+  // Plans: flat cost + quota; the user routes models to them with config
+  // `routes` (and a `fallback` for when the plan limit is reached). Token
+  // refresh goes to the user-configured token URL, not through DLP (the
+  // refresh token is a secret by design).
+  const tokenStore = planOptions.tokenStore ?? new KeychainTokenStore();
+  for (const { adapter, endpoint } of plans) {
+    if (endpoint === undefined) continue;
+    const auth = new SubscriptionAuth(
+      adapter,
+      tokenStore,
+      planOptions.oauthFetch !== undefined ? { fetch: planOptions.oauthFetch } : {}
+    );
+    const inner =
+      endpoint.api === 'anthropic'
+        ? new AnthropicAdapter({ auth, baseUrl: endpoint.baseUrl, fetch })
+        : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
+    router.register(new SubscriptionProvider(inner, auth, new PlanQuota(endpoint.quota)));
   }
   // Ollama is local-first and needs no key; register it by default so local
   // models are always available.

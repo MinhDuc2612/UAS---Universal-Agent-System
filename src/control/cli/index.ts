@@ -27,6 +27,8 @@ import { promptsCommand } from './commands/prompts.js';
 import { compatCommand } from './commands/compat.js';
 import { eccCommand } from './commands/ecc.js';
 import { pluginsCommand } from './commands/plugins.js';
+import { authCommand } from './commands/auth.js';
+import type { TokenStore } from '../../security/token-store.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
@@ -92,6 +94,8 @@ export interface CliContext {
   readonly runtime?: UasRuntime;
   /** Byte streams for protocol commands (`uas acp`). Defaults to process stdio. */
   readonly stdio?: { readonly input: Readable; readonly output: Writable };
+  /** Where `uas auth` keeps sign-in tokens. Defaults to the OS keychain. */
+  readonly tokenStore?: TokenStore;
 }
 
 /** Build a runtime from layered config (provider router + executor + stores). */
@@ -186,6 +190,7 @@ export function createCli(): UasCli {
     .register(compatCommand)
     .register(eccCommand)
     .register(pluginsCommand)
+    .register(authCommand)
     .register(doctorCommand)
     .register(acpCommand)
     .register(serveCommand)

@@ -1,0 +1,476 @@
+/**
+ * UAS — Universal LLM subscription sign-in (IN-015).
+ *
+ * Plugs into the IN-014 `ProviderAuth` seam with no core changes:
+ *
+ * - `SubscriptionAdapter`: one per plan/provider. Declares the official
+ *   sign-in method (OAuth 2.0 authorization code + PKCE with a loopback
+ *   redirect, RFC 7636/8252, or the device authorization grant, RFC 8628)
+ *   and a **terms gate**: an adapter whose provider terms are not confirmed
+ *   to allow third-party apps ships disabled and says why. No web-session
+ *   scraping, no browser cookies.
+ * - `SubscriptionAuth`: the `ProviderAuth` (kind `subscription`). Tokens come
+ *   from the OS keychain (`TokenStore`), refresh before expiry, never appear in
+ *   `JSON.stringify`/`inspect`, logs, traces or errors.
+ * - `SubscriptionProvider`: wraps an OpenAI- or Anthropic-format adapter.
+ *   Flat cost (`billing: 'flat'`: the router charges $0), usage counted
+ *   against the plan's limits (`PlanQuota`). At the limit (or on HTTP 429)
+ *   it fails fast with `rateLimit`, so the router falls back along the
+ *   rule's `fallback` list (a local model, an API key, another plan).
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { inspect } from 'node:util';
+import type { AuthKind, ProviderAuth } from './auth.js';
+import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, ProviderError, StreamEvent } from './interface.js';
+import { defaultFetch, type FetchFn } from './http.js';
+import type { TokenSet, TokenStore } from '../../security/token-store.js';
+
+export type TermsStatus = 'allowed' | 'unconfirmed' | 'forbidden';
+export type SignInMethod = 'device-code' | 'oauth-pkce';
+
+/** A registered OAuth client of the provider (public client: no secret). */
+export interface OAuthClient {
+  readonly clientId: string;
+  readonly tokenUrl: string;
+  /** Needed for `oauth-pkce`. */
+  readonly authorizeUrl?: string;
+  /** Needed for `device-code`. */
+  readonly deviceUrl?: string;
+  /** RFC 7009 revocation endpoint (optional). */
+  readonly revokeUrl?: string;
+  readonly scopes?: readonly string[];
+}
+
+/** One plan/provider sign-in. Add a provider by adding one of these. */
+export interface SubscriptionAdapter {
+  readonly id: string;
+  readonly name: string;
+  readonly method: SignInMethod;
+  /** Do the provider's terms allow a third-party app to use this sign-in? */
+  readonly terms: TermsStatus;
+  /** Why the terms gate is closed (shown to the user). */
+  readonly termsNote: string;
+  readonly oauth?: OAuthClient;
+}
+
+const NO_CONFIRMATION = (provider: string, plan: string, instead: string): string =>
+  `UAS has no confirmation that ${provider}'s terms allow third-party apps to use ${plan} sign-in, ` +
+  `and no official OAuth client for it. Use ${instead} instead.`;
+
+/** Known plans. All ship disabled until their provider confirms third-party use. */
+export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
+  {
+    id: 'claude',
+    name: 'Claude plan (Pro/Max)',
+    method: 'oauth-pkce',
+    terms: 'unconfirmed',
+    termsNote: NO_CONFIRMATION('Anthropic', 'Claude plan', 'an Anthropic API key'),
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT plan (Plus/Pro)',
+    method: 'oauth-pkce',
+    terms: 'unconfirmed',
+    termsNote: NO_CONFIRMATION('OpenAI', 'ChatGPT plan', 'an OpenAI API key'),
+  },
+  {
+    id: 'gemini-plan',
+    name: 'Gemini plan (Google AI)',
+    method: 'oauth-pkce',
+    terms: 'unconfirmed',
+    termsNote: NO_CONFIRMATION('Google', 'Gemini plan', 'a Gemini API key'),
+  },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot',
+    method: 'device-code',
+    terms: 'unconfirmed',
+    termsNote: NO_CONFIRMATION('GitHub', 'Copilot plan', 'another provider'),
+  },
+];
+
+/** Why the adapter cannot be used, or undefined when it can. */
+export function disabledReason(adapter: SubscriptionAdapter): string | undefined {
+  if (adapter.terms !== 'allowed') return `disabled (terms ${adapter.terms}): ${adapter.termsNote}`;
+  if (adapter.oauth === undefined) return 'disabled: no OAuth client is set up';
+  if (adapter.method === 'device-code' && adapter.oauth.deviceUrl === undefined) return 'disabled: needs "deviceUrl"';
+  if (adapter.method === 'oauth-pkce' && adapter.oauth.authorizeUrl === undefined) {
+    return 'disabled: needs "authorizeUrl"';
+  }
+  return undefined;
+}
+
+// ── OAuth endpoints ──────────────────────────────────────────────────────
+
+/** An OAuth error response (`error`, `error_description`). Never carries a token. */
+export class OAuthError extends Error {
+  constructor(
+    readonly code: string,
+    description?: string
+  ) {
+    super(description !== undefined ? `${code}: ${description}` : code);
+    this.name = 'OAuthError';
+  }
+}
+
+async function postForm(fetch: FetchFn, url: string, form: Record<string, string>): Promise<Record<string, unknown>> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    body: new URLSearchParams(form).toString(),
+  });
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok || typeof body['error'] === 'string') {
+    const description = body['error_description'];
+    throw new OAuthError(
+      typeof body['error'] === 'string' ? body['error'] : `HTTP ${res.status}`,
+      typeof description === 'string' ? description : undefined
+    );
+  }
+  return body;
+}
+
+async function tokenRequest(
+  fetch: FetchFn,
+  url: string,
+  form: Record<string, string>,
+  now: number,
+  previous?: TokenSet
+): Promise<TokenSet> {
+  const body = await postForm(fetch, url, form);
+  const access = body['access_token'];
+  if (typeof access !== 'string') throw new OAuthError('invalid_response', 'no access_token');
+  const refresh = typeof body['refresh_token'] === 'string' ? body['refresh_token'] : previous?.refreshToken;
+  const expiresIn = typeof body['expires_in'] === 'number' ? body['expires_in'] : undefined;
+  return {
+    accessToken: access,
+    ...(refresh !== undefined ? { refreshToken: refresh } : {}),
+    ...(expiresIn !== undefined ? { expiresAt: now + expiresIn * 1000 } : {}),
+  };
+}
+
+export interface SignInDeps {
+  readonly fetch?: FetchFn;
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Device code: show the code and where to enter it. */
+  readonly showCode?: (prompt: { userCode: string; verificationUri: string; verificationUriComplete?: string }) => void;
+  /** PKCE: open (or print) the provider's sign-in page. */
+  readonly openUrl?: (url: string) => void | Promise<void>;
+  /** PKCE: how long to wait for the browser redirect. Default 5 minutes. */
+  readonly timeoutMs?: number;
+}
+
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const base64url = (buf: Buffer): string => buf.toString('base64url');
+const sleepFor = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** RFC 8628 device authorization grant. */
+export async function signInDeviceCode(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
+  const fetch = deps.fetch ?? defaultFetch;
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? sleepFor;
+  if (oauth.deviceUrl === undefined) throw new Error('device-code sign-in needs "deviceUrl"');
+  const d = await postForm(fetch, oauth.deviceUrl, {
+    client_id: oauth.clientId,
+    ...(oauth.scopes !== undefined && oauth.scopes.length > 0 ? { scope: oauth.scopes.join(' ') } : {}),
+  });
+  const deviceCode = d['device_code'];
+  const userCode = d['user_code'];
+  const verificationUri = d['verification_uri'];
+  if (typeof deviceCode !== 'string' || typeof userCode !== 'string' || typeof verificationUri !== 'string') {
+    throw new OAuthError('invalid_response', 'no device_code / user_code / verification_uri');
+  }
+  const complete = d['verification_uri_complete'];
+  deps.showCode?.({
+    userCode,
+    verificationUri,
+    ...(typeof complete === 'string' ? { verificationUriComplete: complete } : {}),
+  });
+  let interval = (typeof d['interval'] === 'number' ? d['interval'] : 5) * 1000;
+  const deadline = now() + (typeof d['expires_in'] === 'number' ? d['expires_in'] : 900) * 1000;
+  while (now() < deadline) {
+    await sleep(interval);
+    try {
+      const form = { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: oauth.clientId };
+      return await tokenRequest(fetch, oauth.tokenUrl, form, now());
+    } catch (err) {
+      if (err instanceof OAuthError && err.code === 'authorization_pending') continue;
+      if (err instanceof OAuthError && err.code === 'slow_down') {
+        interval += 5000;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new OAuthError('expired_token', 'the device code expired before sign-in finished');
+}
+
+/** RFC 7636 authorization code + PKCE, redirect to a one-shot loopback server (RFC 8252). */
+export async function signInPkce(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
+  const fetch = deps.fetch ?? defaultFetch;
+  const now = deps.now ?? Date.now;
+  const authorizeUrl = oauth.authorizeUrl;
+  if (authorizeUrl === undefined) throw new Error('PKCE sign-in needs "authorizeUrl"');
+  const verifier = base64url(randomBytes(32));
+  const challenge = base64url(createHash('sha256').update(verifier).digest());
+  const state = base64url(randomBytes(16));
+
+  const { code, redirectUri } = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
+    let redirectUri = '';
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname !== '/callback') {
+        res.writeHead(404).end();
+        return;
+      }
+      const code = url.searchParams.get('code');
+      const ok = code !== null && url.searchParams.get('state') === state;
+      res
+        .writeHead(ok ? 200 : 400, { 'content-type': 'text/plain' })
+        .end(ok ? 'Signed in to UAS. You can close this tab.' : 'Sign-in failed. You can close this tab.');
+      clearTimeout(timer);
+      server.close();
+      if (ok) resolve({ code, redirectUri });
+      else reject(new OAuthError(url.searchParams.get('error') ?? 'state_mismatch'));
+    });
+    const timer = setTimeout(
+      () => {
+        server.close();
+        reject(new OAuthError('timeout', 'no sign-in redirect came back'));
+      },
+      deps.timeoutMs ?? 5 * 60_000
+    );
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
+      const url = new URL(authorizeUrl);
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('client_id', oauth.clientId);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('code_challenge', challenge);
+      url.searchParams.set('code_challenge_method', 'S256');
+      url.searchParams.set('state', state);
+      if (oauth.scopes !== undefined && oauth.scopes.length > 0) url.searchParams.set('scope', oauth.scopes.join(' '));
+      Promise.resolve(deps.openUrl?.(url.toString())).catch(reject);
+    });
+  });
+
+  const form = {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+    client_id: oauth.clientId,
+    code_verifier: verifier,
+  };
+  return tokenRequest(fetch, oauth.tokenUrl, form, now());
+}
+
+/** Sign in with the adapter's method. Refuses a disabled adapter. */
+export function signIn(adapter: SubscriptionAdapter, deps: SignInDeps = {}): Promise<TokenSet> {
+  const reason = disabledReason(adapter);
+  if (reason !== undefined || adapter.oauth === undefined) {
+    return Promise.reject(new Error(`${adapter.name}: ${reason ?? 'disabled'}`));
+  }
+  return adapter.method === 'device-code' ? signInDeviceCode(adapter.oauth, deps) : signInPkce(adapter.oauth, deps);
+}
+
+/** RFC 6749 §6 refresh. Keeps the old refresh token when the server does not rotate it. */
+export function refreshTokens(oauth: OAuthClient, tokens: TokenSet, fetch: FetchFn, now: number): Promise<TokenSet> {
+  if (tokens.refreshToken === undefined) return Promise.reject(new OAuthError('invalid_grant', 'no refresh token'));
+  const form = { grant_type: 'refresh_token', refresh_token: tokens.refreshToken, client_id: oauth.clientId };
+  return tokenRequest(fetch, oauth.tokenUrl, form, now, tokens);
+}
+
+/** RFC 7009 revocation (refresh token first: revoking it ends the whole grant). No endpoint → no-op. */
+export async function revokeTokens(oauth: OAuthClient | undefined, tokens: TokenSet, fetch: FetchFn): Promise<void> {
+  if (oauth?.revokeUrl === undefined) return;
+  const [token, hint] =
+    tokens.refreshToken !== undefined ? [tokens.refreshToken, 'refresh_token'] : [tokens.accessToken, 'access_token'];
+  await postForm(fetch, oauth.revokeUrl, { token, token_type_hint: hint, client_id: oauth.clientId });
+}
+
+// ── Auth (IN-014 seam) ───────────────────────────────────────────────────
+
+/** Refresh this long before the access token expires. */
+const REFRESH_MARGIN_MS = 60_000;
+
+/** `ProviderAuth` for a signed-in plan. Call `ensureFresh()` before each request. */
+export class SubscriptionAuth implements ProviderAuth {
+  readonly kind: AuthKind = 'subscription';
+  private tokens: TokenSet | undefined;
+
+  constructor(
+    readonly adapter: SubscriptionAdapter,
+    private readonly store: TokenStore,
+    private readonly deps: { readonly fetch?: FetchFn; readonly now?: () => number } = {}
+  ) {}
+
+  headers(): Record<string, string> {
+    if (this.tokens === undefined) throw new Error(this.notSignedIn());
+    return { authorization: `Bearer ${this.tokens.accessToken}` };
+  }
+
+  /** Load the tokens from the keychain and refresh them when they are (about to be) expired. */
+  async ensureFresh(): Promise<void> {
+    this.tokens ??= await this.store.get(this.adapter.id);
+    if (this.tokens === undefined) throw new Error(this.notSignedIn());
+    const now = (this.deps.now ?? Date.now)();
+    const expiresAt = this.tokens.expiresAt;
+    if (expiresAt === undefined || expiresAt - REFRESH_MARGIN_MS > now) return;
+    const oauth = this.adapter.oauth;
+    try {
+      if (oauth === undefined) throw new OAuthError('invalid_grant', 'no OAuth client');
+      const fresh = await refreshTokens(oauth, this.tokens, this.deps.fetch ?? defaultFetch, now);
+      await this.store.set(this.adapter.id, fresh);
+      this.tokens = fresh;
+    } catch (err) {
+      this.tokens = undefined;
+      const why = err instanceof OAuthError ? err.message : 'refresh failed';
+      throw new Error(`${this.adapter.name}: sign-in expired (${why}). Run: uas auth login ${this.adapter.id}`);
+    }
+  }
+
+  /** Never serialize or print the tokens. */
+  toJSON(): Record<string, string> {
+    return { kind: this.kind, subscription: this.adapter.id };
+  }
+  [inspect.custom](): string {
+    return `SubscriptionAuth(${this.adapter.id})`;
+  }
+
+  private notSignedIn(): string {
+    return `Not signed in to ${this.adapter.name}. Run: uas auth login ${this.adapter.id}`;
+  }
+}
+
+// ── Quota + provider wrapper ─────────────────────────────────────────────
+
+export interface QuotaLimit {
+  readonly requests?: number;
+  readonly tokens?: number;
+  readonly windowMs: number;
+}
+
+export interface QuotaStatus {
+  readonly exhausted: boolean;
+  readonly requestsLeft?: number;
+  readonly tokensLeft?: number;
+  /** Epoch ms when the window resets (after first use). */
+  readonly resetsAt?: number;
+}
+
+/**
+ * Usage against a plan's limit in a fixed window that starts at first use.
+ * ponytail: per-process counts; the provider's 429 is the real backstop.
+ * Persist to storage if short CLI runs must share one window.
+ */
+export class PlanQuota {
+  private start: number | undefined;
+  private requests = 0;
+  private tokens = 0;
+  private blockedUntil = 0;
+
+  constructor(
+    readonly limit: QuotaLimit,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  record(usage: { inputTokens: number; outputTokens: number }): void {
+    this.roll();
+    this.requests += 1;
+    this.tokens += usage.inputTokens + usage.outputTokens;
+  }
+
+  /** The provider said the limit is reached: stop until the window resets. */
+  markExhausted(): void {
+    this.roll();
+    this.blockedUntil = (this.start ?? this.now()) + this.limit.windowMs;
+  }
+
+  status(): QuotaStatus {
+    this.roll();
+    const { requests, tokens } = this.limit;
+    const requestsLeft = requests !== undefined ? Math.max(0, requests - this.requests) : undefined;
+    const tokensLeft = tokens !== undefined ? Math.max(0, tokens - this.tokens) : undefined;
+    return {
+      exhausted: this.now() < this.blockedUntil || requestsLeft === 0 || tokensLeft === 0,
+      ...(requestsLeft !== undefined ? { requestsLeft } : {}),
+      ...(tokensLeft !== undefined ? { tokensLeft } : {}),
+      ...(this.start !== undefined ? { resetsAt: this.start + this.limit.windowMs } : {}),
+    };
+  }
+
+  private roll(): void {
+    const t = this.now();
+    if (this.start === undefined || t >= this.start + this.limit.windowMs) {
+      this.start = t;
+      this.requests = 0;
+      this.tokens = 0;
+    }
+  }
+}
+
+const providerError = (code: ProviderError['code'], message: string, retryable: boolean): ProviderError => ({
+  code,
+  message,
+  retryable,
+});
+const isRateLimit = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'rateLimit';
+
+/** A plan as a router provider: flat cost, quota-aware, fresh tokens per call. */
+export class SubscriptionProvider implements ProviderAdapter {
+  readonly billing = 'flat' as const;
+  readonly id: string;
+  readonly name: string;
+
+  constructor(
+    private readonly inner: ProviderAdapter,
+    private readonly auth: SubscriptionAuth,
+    readonly quota: PlanQuota
+  ) {
+    this.id = auth.adapter.id;
+    this.name = auth.adapter.name;
+  }
+
+  listModels(): Promise<readonly ModelInfo[]> {
+    return this.inner.listModels();
+  }
+
+  async chat(request: ChatRequest): Promise<ChatResponse> {
+    await this.before();
+    try {
+      const response = await this.inner.chat(request);
+      this.quota.record(response.usage);
+      return response;
+    } catch (err) {
+      if (isRateLimit(err)) this.quota.markExhausted();
+      throw err;
+    }
+  }
+
+  async *chatStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+    await this.before();
+    for await (const event of this.inner.chatStream(request)) {
+      if (event.type === 'done') this.quota.record(event.response.usage);
+      if (event.type === 'error' && isRateLimit(event.error)) this.quota.markExhausted();
+      yield event;
+    }
+  }
+
+  private async before(): Promise<void> {
+    const quota = this.quota.status();
+    if (quota.exhausted) {
+      const when = quota.resetsAt !== undefined ? ` until ${new Date(quota.resetsAt).toISOString()}` : '';
+      throw providerError('rateLimit', `${this.name}: plan limit reached${when}`, true);
+    }
+    try {
+      await this.auth.ensureFresh();
+    } catch (err) {
+      throw providerError('auth', err instanceof Error ? err.message : String(err), false);
+    }
+  }
+}
