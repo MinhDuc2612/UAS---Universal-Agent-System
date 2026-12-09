@@ -117,6 +117,8 @@ export interface RunTaskOptions {
   readonly skills?: readonly string[] | undefined;
   /** Imported rule packs to apply to the system prompt (SE-004), e.g. `ecc:common`. */
   readonly rules?: readonly string[] | undefined;
+  /** Who started the run (server mode: the signed-in user id); recorded on audit entries. */
+  readonly actor?: string | undefined;
 }
 
 /** Options for running an imported workflow (SE-006). */
@@ -143,6 +145,8 @@ export interface UasRuntime {
   readonly agents: AgentStore;
   /** The permission/policy engine every tool call goes through (SG-004). */
   readonly policy: PolicyEngine;
+  /** The append-only audit log (SG-012) every governed action is recorded in. */
+  readonly audit: AuditLog;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -635,6 +639,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     memory,
     agents,
     policy,
+    audit,
     modelHub,
     knowledge,
     prompts,
@@ -720,6 +725,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
           tracer: observer.tracer,
           risk: observer.risk,
           audit,
+          ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
         }),
         context,
         model,

@@ -1,0 +1,221 @@
+/**
+ * UAS — Server-mode admin + identity API (SG-006, SG-018, CC-012).
+ *
+ *   GET  /api/v1/me                          — who am I: user, role, workspaces
+ *   GET  /api/v1/admin/orgs | POST           — orgs
+ *   GET  /api/v1/admin/users | POST          — users ({name, email?, role, orgId?, kind?})
+ *   POST /api/v1/admin/users/:id             — {role?, disabled?}
+ *   GET  /api/v1/admin/teams | POST          — teams ({name, orgId?})
+ *   POST /api/v1/admin/teams/:id/members     — {userId, member: boolean}
+ *   GET  /api/v1/admin/workspaces | POST     — shared projects ({name, projectDir?, orgId?})
+ *   POST /api/v1/admin/workspaces/:id/members — {kind: user|team, id, role|null}
+ *   GET  /api/v1/admin/apikeys?userId= | POST {userId, expiresAt?} — key shown once
+ *   DELETE /api/v1/admin/apikeys/:id         — revoke
+ *   GET  /api/v1/admin/audit?since&until&actor&action&limit — audit log viewer
+ *
+ * Every route here needs the `admin` permission (checked by the server before
+ * dispatch, see `requiredPermission`), except `/api/v1/me`.
+ */
+import type { UasRuntime } from '../../runtime/factory.js';
+import { IdentityError, isRole, type IdentityStore, type Principal } from '../../security/identity.js';
+
+export interface Reply {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+/** Extra admin handlers registered by other subsystems (kill switch, org policy, ...). */
+export type AdminHandler = (
+  method: string,
+  path: string,
+  url: URL,
+  ctx: AdminContext
+) => Promise<Reply | undefined> | Reply | undefined;
+
+export interface AdminContext {
+  readonly runtime: UasRuntime;
+  readonly principal: Principal;
+  /** Server mode only. */
+  readonly identity?: IdentityStore;
+  readonly body: () => Promise<Record<string, unknown>>;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+
+function needIdentity(ctx: AdminContext): IdentityStore {
+  if (ctx.identity === undefined)
+    throw new IdentityError('Users and teams exist in server mode only (uas serve --server)', 404);
+  return ctx.identity;
+}
+
+/** The org a new object goes in: the given one, else the caller's, else the only org. */
+function orgFor(ctx: AdminContext, identity: IdentityStore, given: unknown): string {
+  const orgId = str(given) ?? (ctx.principal.user.orgId !== '' ? ctx.principal.user.orgId : identity.orgs()[0]?.id);
+  if (orgId === undefined) throw new IdentityError('Create an org first (POST /api/v1/admin/orgs)');
+  return orgId;
+}
+
+/** Handle `/api/v1/me` and the identity/audit admin routes. Undefined = not an admin route. */
+export async function adminRoute(
+  method: string,
+  path: string,
+  url: URL,
+  ctx: AdminContext
+): Promise<Reply | undefined> {
+  const actor = ctx.principal.user.id;
+
+  if (path === '/api/v1/me' && method === 'GET') {
+    const { user, via } = ctx.principal;
+    const workspaces =
+      ctx.identity
+        ?.workspaces()
+        .map((w) => ({ id: w.id, name: w.name, role: ctx.identity!.workspaceRole(user, w.id) }))
+        .filter((w) => w.role !== undefined) ?? [];
+    return { status: 200, body: { user, via, workspaces } };
+  }
+
+  if (path === '/api/v1/admin/audit' && method === 'GET') {
+    const p = url.searchParams;
+    const limit = Math.min(Number(p.get('limit') ?? 200) || 200, 5000);
+    const entries = ctx.runtime.audit.query({
+      ...(p.get('since') !== null ? { since: p.get('since')! } : {}),
+      ...(p.get('until') !== null ? { until: p.get('until')! } : {}),
+      ...(p.get('actor') !== null ? { actor: p.get('actor')! } : {}),
+      ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
+    });
+    return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
+  }
+
+  if (path === '/api/v1/admin/orgs') {
+    const identity = needIdentity(ctx);
+    if (method === 'GET') return { status: 200, body: { orgs: identity.orgs() } };
+    if (method === 'POST') {
+      const body = await ctx.body();
+      return { status: 201, body: { org: identity.createOrg(str(body['name']) ?? '', actor) } };
+    }
+  }
+
+  if (path === '/api/v1/admin/users') {
+    const identity = needIdentity(ctx);
+    if (method === 'GET') return { status: 200, body: { users: identity.users() } };
+    if (method === 'POST') {
+      const body = await ctx.body();
+      const role = body['role'] ?? 'developer';
+      if (!isRole(role)) throw new IdentityError(`Bad role "${String(role)}"`);
+      const orgId = orgFor(ctx, identity, body['orgId']);
+      const user =
+        body['kind'] === 'service'
+          ? identity.createServiceAccount(str(body['name']) ?? '', orgId, actor)
+          : identity.createUser(
+              {
+                name: str(body['name']) ?? '',
+                ...(str(body['email']) ? { email: str(body['email'])! } : {}),
+                role,
+                orgId,
+              },
+              actor
+            );
+      return { status: 201, body: { user } };
+    }
+  }
+
+  const userMatch = path.match(/^\/api\/v1\/admin\/users\/([^/]+)$/);
+  if (userMatch && method === 'POST') {
+    const identity = needIdentity(ctx);
+    const id = decodeURIComponent(userMatch[1]!);
+    const body = await ctx.body();
+    let user = identity.user(id);
+    if (user === undefined) throw new IdentityError(`No user "${id}"`, 404);
+    if (body['role'] !== undefined) {
+      if (!isRole(body['role'])) throw new IdentityError(`Bad role "${String(body['role'])}"`);
+      if (id === actor && body['role'] !== 'admin')
+        throw new IdentityError('You cannot remove your own admin role', 409);
+      user = identity.setRole(id, body['role'], actor);
+    }
+    if (typeof body['disabled'] === 'boolean') {
+      if (id === actor && body['disabled']) throw new IdentityError('You cannot disable yourself', 409);
+      user = identity.setDisabled(id, body['disabled'], actor);
+    }
+    return { status: 200, body: { user } };
+  }
+
+  if (path === '/api/v1/admin/teams') {
+    const identity = needIdentity(ctx);
+    if (method === 'GET') return { status: 200, body: { teams: identity.teams() } };
+    if (method === 'POST') {
+      const body = await ctx.body();
+      return {
+        status: 201,
+        body: { team: identity.createTeam(orgFor(ctx, identity, body['orgId']), str(body['name']) ?? '', actor) },
+      };
+    }
+  }
+
+  const teamMatch = path.match(/^\/api\/v1\/admin\/teams\/([^/]+)\/members$/);
+  if (teamMatch && method === 'POST') {
+    const identity = needIdentity(ctx);
+    const body = await ctx.body();
+    const userId = str(body['userId']);
+    if (userId === undefined) throw new IdentityError('`userId` is required');
+    const team = identity.setTeamMember(decodeURIComponent(teamMatch[1]!), userId, body['member'] !== false, actor);
+    return { status: 200, body: { team } };
+  }
+
+  if (path === '/api/v1/admin/workspaces') {
+    const identity = needIdentity(ctx);
+    if (method === 'GET') return { status: 200, body: { workspaces: identity.workspaces() } };
+    if (method === 'POST') {
+      const body = await ctx.body();
+      const projectDir = str(body['projectDir']);
+      const workspace = identity.createWorkspace(
+        {
+          orgId: orgFor(ctx, identity, body['orgId']),
+          name: str(body['name']) ?? '',
+          ...(projectDir ? { projectDir } : {}),
+        },
+        actor
+      );
+      return { status: 201, body: { workspace } };
+    }
+  }
+
+  const wsMatch = path.match(/^\/api\/v1\/admin\/workspaces\/([^/]+)\/members$/);
+  if (wsMatch && method === 'POST') {
+    const identity = needIdentity(ctx);
+    const body = await ctx.body();
+    const kind = body['kind'] === 'team' ? 'team' : 'user';
+    const id = str(body['id']);
+    if (id === undefined) throw new IdentityError('`id` is required');
+    const role = body['role'];
+    if (role !== null && role !== undefined && !isRole(role)) throw new IdentityError(`Bad role "${String(role)}"`);
+    const workspace = identity.share(
+      decodeURIComponent(wsMatch[1]!),
+      { kind, id, ...(isRole(role) ? { role } : {}) },
+      actor
+    );
+    return { status: 200, body: { workspace } };
+  }
+
+  if (path === '/api/v1/admin/apikeys') {
+    const identity = needIdentity(ctx);
+    if (method === 'GET') {
+      return { status: 200, body: { keys: identity.apiKeys(url.searchParams.get('userId') ?? undefined) } };
+    }
+    if (method === 'POST') {
+      const body = await ctx.body();
+      const userId = str(body['userId']);
+      if (userId === undefined) throw new IdentityError('`userId` is required');
+      const expiresAt = str(body['expiresAt']);
+      const created = identity.createApiKey(userId, expiresAt !== undefined ? { expiresAt } : {}, actor);
+      return { status: 201, body: { ...created, note: 'Store this key now: it is not shown again.' } };
+    }
+  }
+
+  const keyMatch = path.match(/^\/api\/v1\/admin\/apikeys\/([^/]+)$/);
+  if (keyMatch && method === 'DELETE') {
+    const done = needIdentity(ctx).revokeApiKey(decodeURIComponent(keyMatch[1]!), actor);
+    return done ? { status: 200, body: { ok: true } } : { status: 404, body: { error: 'No such key' } };
+  }
+
+  return undefined;
+}

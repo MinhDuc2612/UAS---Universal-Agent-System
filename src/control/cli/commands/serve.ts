@@ -22,8 +22,60 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { ApprovalQueue } from '../../../interop/api/approvals.js';
 import { UasApiServer } from '../../../interop/api/server.js';
-import { flagString, runtimeFor } from '../index.js';
+import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
+import type { ApiServerOptions } from '../../../interop/api/server.js';
+import { buildProviderRouter, createRuntime, type UasRuntime } from '../../../runtime/factory.js';
+import { IdentityStore, type Workspace } from '../../../security/identity.js';
+import { OidcClient } from '../../../security/oidc.js';
+
+/**
+ * IF-011 server mode: multi-user identity (SG-006) + RBAC (SG-018) + SSO, and
+ * one runtime per shared workspace project (same storage, audit, and approvals
+ * as the main runtime, so sessions and the audit trail stay in one place).
+ */
+export function serverModeOptions(
+  runtime: UasRuntime,
+  ctx: CliContext,
+  approvals: ApprovalQueue
+): Pick<ApiServerOptions, 'identity' | 'oidc' | 'workspaceRuntime'> {
+  const identity = new IdentityStore({ storage: runtime.storage, audit: runtime.audit });
+  if (identity.orgs().length === 0) {
+    ctx.err('Server mode: no users yet. Create the first admin: uas admin init --org <name> --admin <your name>');
+  }
+  const oidcConfig = ctx.config.server.oidc;
+  const orgId = ctx.config.server.orgId ?? identity.orgs()[0]?.id;
+  let oidc: ApiServerOptions['oidc'];
+  if (oidcConfig !== undefined) {
+    if (orgId === undefined) {
+      ctx.err('SSO is configured but no org exists yet: SSO stays off until `uas admin init` runs.');
+    } else {
+      const secret = process.env.UAS_OIDC_CLIENT_SECRET;
+      oidc = {
+        orgId,
+        client: new OidcClient({ ...oidcConfig, ...(secret ? { clientSecret: secret } : {}) }),
+      };
+    }
+  }
+  const perWorkspace = new Map<string, UasRuntime>();
+  const workspaceRuntime = (ws: Workspace): UasRuntime => {
+    const dir = ws.projectDir!;
+    let rt = perWorkspace.get(dir);
+    if (rt === undefined) {
+      rt = createRuntime({
+        provider: buildProviderRouter(ctx.config, runtime.audit),
+        cwd: dir,
+        config: ctx.config,
+        storage: runtime.storage,
+        audit: runtime.audit,
+        approver: approvals.approver,
+      });
+      perWorkspace.set(dir, rt);
+    }
+    return rt;
+  };
+  return { identity, workspaceRuntime, ...(oidc !== undefined ? { oidc } : {}) };
+}
 
 /** Default dashboard static dir: `<repo>/dashboard/dist` (resolved from this compiled file). */
 function defaultStaticDir(): string {
@@ -36,7 +88,8 @@ function defaultStaticDir(): string {
 export const serveCommand: Command = {
   name: 'serve',
   description: 'serve the UAS API + dashboard (localhost)',
-  usage: 'uas serve [--port 8787] [--host 127.0.0.1] [--static <dir>]   (key: $UAS_API_KEY or a new random one)',
+  usage:
+    'uas serve [--port 8787] [--host 127.0.0.1] [--static <dir>] [--server]   (key: $UAS_API_KEY or a new random one; --server = multi-user mode: users, roles, SSO)',
   async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
     const host = flagString(args, 'host') ?? '127.0.0.1';
     const portFlag = flagString(args, 'port') ?? '8787';
@@ -58,12 +111,14 @@ export const serveCommand: Command = {
       ctx.err(`dashboard build not found at ${staticDir} — serving API only (run: npm run build in dashboard/)`);
     }
 
+    const serverMode = flagBool(args, 'server') ? serverModeOptions(runtime, ctx, approvals) : {};
     const server = new UasApiServer({
       runtime,
       host,
       port,
       apiKey,
       approvals,
+      ...serverMode,
       ...(effectiveStaticDir !== undefined ? { staticDir: effectiveStaticDir } : {}),
     });
     try {

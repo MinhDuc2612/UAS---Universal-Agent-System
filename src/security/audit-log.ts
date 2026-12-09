@@ -100,6 +100,7 @@ export class AuditLog {
   private readonly filePath: string;
   private readonly actor: string | undefined;
   private readonly entries: AuditEntry[];
+  private readonly listeners = new Set<(entry: AuditEntry) => void>();
   private seq: number;
 
   constructor(options: AuditLogOptions = {}) {
@@ -143,7 +144,22 @@ export class AuditLog {
     this.entries.push(recorded);
     ensureLocalDir(dirname(this.filePath));
     appendFileSync(this.filePath, `${JSON.stringify(recorded)}\n`, 'utf8');
+    // Listeners (SG-015 alerts, IF-013 SIEM) see the entry after it is on disk.
+    // A failing listener must never stop the audit trail.
+    for (const listener of this.listeners) {
+      try {
+        listener(recorded);
+      } catch {
+        // ignored: the entry is already recorded
+      }
+    }
     return recorded;
+  }
+
+  /** Follow new entries as they are recorded. Returns an unsubscribe function. */
+  subscribe(listener: (entry: AuditEntry) => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
   }
 
   /**
