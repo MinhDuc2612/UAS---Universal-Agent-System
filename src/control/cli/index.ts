@@ -44,6 +44,9 @@ import {
 } from './commands/governance.js';
 import {
   artifactsCommand,
+  codeReviewCommand,
+  replayCommand,
+  tddCommand,
   provenanceCommand,
   reviewCommand,
   rollbackCommand,
@@ -225,7 +228,10 @@ export function createCli(): UasCli {
     .register(provenanceCommand)
     .register(artifactsCommand)
     .register(reviewCommand)
-    .register(rollbackCommand);
+    .register(rollbackCommand)
+    .register(codeReviewCommand)
+    .register(tddCommand)
+    .register(replayCommand);
 }
 
 /** The default working directory for a CLI invocation. */

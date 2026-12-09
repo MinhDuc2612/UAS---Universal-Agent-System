@@ -865,6 +865,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
           toolCalls: info.toolCalls,
           inputTokens: info.usage.inputTokens,
           outputTokens: info.usage.outputTokens,
+          text: info.text,
         });
         runOptions.onEvent?.({
           type: 'iteration',

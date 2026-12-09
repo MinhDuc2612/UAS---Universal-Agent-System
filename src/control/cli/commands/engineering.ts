@@ -8,14 +8,147 @@
  *   uas artifacts [<name> [--version n | --versions]]   list / print versioned artifacts (SE-008)
  *   uas review [<base>]                       second-model review of the diff vs base (SG-023)
  *   uas rollback <commit>                     revert a commit (SE-008)
+ *   uas code-review [<base>]                  reviewers → dedup → adversarial verify (SE-010, RT-010)
+ *   uas tdd "<feature>" --test "<cmd>"        failing test → implement → verify (SE-009)
+ *   uas replay <runId> [--run]                rebuild a run from its trace, no side effects (RT-014)
  *
  * The local CLI user owns the machine, so `--override` counts as an admin
  * override; it needs a reason and is audited.
  */
+import { join } from 'node:path';
+import { readTrace } from '../../../infrastructure/observability/tracer.js';
+import { DEFAULT_MODEL } from '../../../intelligence/providers/router.js';
+import type { UasRuntime } from '../../../runtime/factory.js';
+import { reviewPipeline } from '../../../runtime/orchestration/code-review.js';
+import { agentLoopRunner } from '../../../runtime/orchestration/orchestrator.js';
+import { reconstruct, replay } from '../../../runtime/orchestration/replay.js';
+import { tddLoop } from '../../../runtime/orchestration/tdd.js';
+import type { SubAgentRunner } from '../../../runtime/orchestration/types.js';
+import type { Executor } from '../../../runtime/tool-executor.js';
 import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { CliContext, Command, ParsedArgs } from '../index.js';
 
 const actorName = (): string => process.env.USER ?? process.env.USERNAME ?? 'cli';
+
+/** A runner with no tools: reviewers and verifiers only read the prompt. */
+function readOnlyRunner(runtime: UasRuntime, model: string): SubAgentRunner {
+  const executor: Executor = {
+    definitions: () => [],
+    execute: async () => ({ ok: false, output: '', error: 'no tools in review' }),
+  };
+  return agentLoopRunner({ provider: runtime.engine, executor, model, maxIterations: 2 });
+}
+
+export const codeReviewCommand: Command = {
+  name: 'code-review',
+  description: 'parallel reviewers → dedup → adversarial verification of the diff',
+  usage: 'uas code-review [<base>] [--model <id>] [--verifier-model <id>] [--dimensions a,b]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const diff = await runtime.git.diff(args.positionals[0] ?? 'HEAD');
+      if (diff.trim() === '') {
+        ctx.out('No changes to review.');
+        return 0;
+      }
+      const model = flagString(args, 'model') ?? DEFAULT_MODEL;
+      const vModel = flagString(args, 'verifier-model') ?? model;
+      const dims = flagString(args, 'dimensions')
+        ?.split(',')
+        .map((d) => d.trim());
+      const r = await reviewPipeline({
+        diff,
+        reviewer: readOnlyRunner(runtime, model),
+        verifiers: [readOnlyRunner(runtime, vModel), readOnlyRunner(runtime, vModel)],
+        ...(dims ? { dimensions: dims } : {}),
+      });
+      for (const f of r.findings) {
+        const where = `${f.file ?? ''}${f.line ? `:${f.line}` : ''}`;
+        ctx.out(`${f.severity.toUpperCase().padEnd(8)} ${f.status.padEnd(10)} ${where}  ${f.title}`);
+      }
+      ctx.out(`${r.findings.length} findings kept, ${r.refuted.length} refuted, ${r.raw} raw.`);
+      if (r.failedReviewers.length > 0) ctx.err(`Reviewers failed: ${r.failedReviewers.join(', ')}`);
+      return r.findings.some((f) => f.status === 'confirmed') ? 1 : 0;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
+
+export const tddCommand: Command = {
+  name: 'tdd',
+  description: 'test-driven loop: failing test → implement → verify',
+  usage: 'uas tdd "<feature>" --test "<command>" [--rounds <n>] [--model <id>]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const feature = args.positionals.join(' ');
+    const test = flagString(args, 'test');
+    if (feature === '' || test === undefined) {
+      ctx.err(`usage: ${this.usage}`);
+      return 2;
+    }
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const model = flagString(args, 'model');
+      const runner: SubAgentRunner = {
+        async run(task) {
+          const r = await runtime.runTask({ task, ...(model !== undefined ? { model } : {}) });
+          return { ok: r.ok, output: r.finalText, ...(r.error !== undefined ? { error: r.error } : {}) };
+        },
+      };
+      const rounds = flagString(args, 'rounds');
+      const result = await tddLoop({
+        feature,
+        runner,
+        // Through the normal tool path: policy + sandbox apply to the test command.
+        runTests: async () => {
+          const r = await runtime.executor.execute('bash', { command: test });
+          return { ok: r.ok, output: r.output || (r.error ?? '') };
+        },
+        ...(rounds !== undefined ? { maxFixRounds: Number(rounds) } : {}),
+        onPhase: (p) => ctx.out(`${p.phase} #${p.attempt}: tests ${p.testsPassed ? 'pass' : 'fail'}`),
+      });
+      ctx.out(result.ok ? 'TDD done: tests pass.' : `TDD stopped: ${result.error}`);
+      return result.ok ? 0 : 1;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
+
+export const replayCommand: Command = {
+  name: 'replay',
+  description: 'rebuild a past run from its trace; re-run it with no side effects',
+  usage: 'uas replay <runId|trace.jsonl> [--run]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const [id] = args.positionals;
+    if (id === undefined) {
+      ctx.err(`usage: ${this.usage}`);
+      return 2;
+    }
+    const path = id.endsWith('.jsonl') ? id : join(ctx.cwd, '.uas', 'traces', `${id}.jsonl`);
+    const rec = reconstruct(readTrace(path));
+    if (rec.steps.length === 0) {
+      ctx.err(`No trace steps in ${path}.`);
+      return 1;
+    }
+    ctx.out(`run ${rec.runId}  ${rec.startedAt ?? ''} → ${rec.endedAt ?? '?'}  ok=${String(rec.ok)}`);
+    if (rec.task) ctx.out(`task: ${rec.task}`);
+    for (const s of rec.steps) {
+      if (s.text) ctx.out(`#${s.iteration} model: ${s.text.slice(0, 300)}`);
+      for (const c of s.toolCalls) {
+        const res = c.ok ? 'ok' : `error ${c.error ?? ''}`;
+        ctx.out(`#${s.iteration}   ${c.tool}(${JSON.stringify(c.input).slice(0, 120)}) → ${res}`);
+      }
+    }
+    if (flagBool(args, 'run')) {
+      const r = await replay(rec);
+      ctx.out(`replayed: ${r.iterations} iterations, ${r.divergences.length} divergences`);
+      for (const d of r.divergences) ctx.out(`  diverged: ${d}`);
+      return r.divergences.length === 0 ? 0 : 1;
+    }
+    return 0;
+  },
+};
 
 export const worktreeCommand: Command = {
   name: 'worktree',

@@ -65,6 +65,7 @@ export class TracingExecutor {
     this.tracer.record('tool.result', {
       tool: name,
       ok: result.ok,
+      output: result.output.slice(0, 4000), // RT-014: replay reuses it instead of re-running the tool
       ...(result.error !== undefined ? { error: result.error } : {}),
     });
     this.audit?.recordAction('tool.call', {
