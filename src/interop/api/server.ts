@@ -560,6 +560,11 @@ export class UasApiServer {
         body: () => readJsonBody(req),
       };
       const reply = (await adminRoute(method, path, url, ctx)) ?? (await this.extraAdmin(method, path, url, ctx));
+      if (reply?.raw !== undefined) {
+        res.writeHead(reply.status, { 'content-type': reply.raw.type, 'content-length': reply.raw.data.length });
+        res.end(reply.raw.data);
+        return;
+      }
       if (reply !== undefined) return sendJson(res, reply.status, reply.body);
       return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }

@@ -27,6 +27,7 @@ import type { Command, ParsedArgs, CliContext } from '../index.js';
 import type { ApiServerOptions } from '../../../interop/api/server.js';
 import { buildProviderRouter, createRuntime, resolveHomeDir, type UasRuntime } from '../../../runtime/factory.js';
 import { pullOrgPolicy } from '../../../security/org-policy.js';
+import { applyRetention } from '../../../security/compliance.js';
 import { IdentityStore, type Workspace } from '../../../security/identity.js';
 import { OidcClient } from '../../../security/oidc.js';
 
@@ -158,6 +159,10 @@ export const serveCommand: Command = {
       if (!process.env.UAS_API_KEY) ctx.out('Key is new each start; set UAS_API_KEY to keep one.');
       ctx.out('Press Ctrl+C to stop.');
       const stopPull = keepOrgPolicyFresh(runtime, ctx);
+      // SG-007: enforce retention at start and once a day.
+      const purge = (): void => void applyRetention(ctx.config.retention, runtime);
+      purge();
+      const retention = setInterval(purge, 86_400_000).unref();
 
       // Run until SIGINT/SIGTERM.
       await new Promise<void>((r) => {
@@ -166,6 +171,7 @@ export const serveCommand: Command = {
         process.once('SIGTERM', stop);
       });
       stopPull();
+      clearInterval(retention);
       return 0;
     } finally {
       await server.close();

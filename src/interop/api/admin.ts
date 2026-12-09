@@ -21,10 +21,14 @@
 import { resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { IdentityError, isRole, type IdentityStore, type Principal } from '../../security/identity.js';
 import { OrgPolicyError, installOrgPolicy, storedOrgPolicy } from '../../security/org-policy.js';
+import { applyRetention, buildAuditReport, renderReportPdf } from '../../security/compliance.js';
+import { listLicenseScans, scanLicenses, type FindingKind } from '../../security/license-scan.js';
 
 export interface Reply {
   readonly status: number;
   readonly body: unknown;
+  /** Non-JSON reply (e.g. a PDF report). */
+  readonly raw?: { readonly type: string; readonly data: Buffer };
 }
 
 /** Extra admin handlers registered by other subsystems (kill switch, org policy, ...). */
@@ -87,6 +91,41 @@ export async function adminRoute(
       ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
     });
     return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
+  }
+
+  // SG-019: audit report for a time range (JSON, or PDF with ?format=pdf). Read-only on the log.
+  if (path === '/api/v1/admin/report' && method === 'GET') {
+    const p = url.searchParams;
+    const report = buildAuditReport(ctx.runtime.audit.all, {
+      ...(p.get('since') !== null ? { since: p.get('since')! } : {}),
+      ...(p.get('until') !== null ? { until: p.get('until')! } : {}),
+      ...(p.get('actor') !== null ? { actor: p.get('actor')! } : {}),
+    });
+    if (p.get('format') === 'pdf') {
+      return { status: 200, body: undefined, raw: { type: 'application/pdf', data: renderReportPdf(report) } };
+    }
+    return { status: 200, body: report };
+  }
+
+  // SG-007: enforce retention now (also runs daily under `uas serve`).
+  if (path === '/api/v1/admin/retention' && method === 'POST') {
+    const result = applyRetention(ctx.runtime.config.retention, ctx.runtime, Date.now(), actor);
+    return { status: 200, body: result };
+  }
+
+  // SG-021: run a license scan / list past scans.
+  if (path === '/api/v1/admin/license-scans') {
+    if (method === 'POST')
+      return { status: 201, body: scanLicenses(ctx.runtime.cwd, { audit: ctx.runtime.audit, actor }) };
+    if (method === 'GET') {
+      const kind = url.searchParams.get('kind');
+      const since = url.searchParams.get('since');
+      const scans = listLicenseScans(ctx.runtime.cwd, {
+        ...(since !== null ? { since } : {}),
+        ...(kind !== null ? { kind: kind as FindingKind } : {}),
+      });
+      return { status: 200, body: { scans } };
+    }
   }
 
   // SG-017: members pull the signed org policy; admins publish a new signed version.

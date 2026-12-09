@@ -24,10 +24,83 @@ import {
   storedOrgPolicy,
 } from '../../../security/org-policy.js';
 import { generateSigningKeys } from '../../../security/signature.js';
+import { applyRetention, writeEvidencePackage } from '../../../security/compliance.js';
+import { listLicenseScans, scanLicenses, type FindingKind } from '../../../security/license-scan.js';
 import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { CliContext, Command, ParsedArgs } from '../index.js';
 
 const actorName = (): string => process.env.USER ?? process.env.USERNAME ?? 'cli';
+
+export const reportCommand: Command = {
+  name: 'report',
+  description: 'compliance evidence package: audit report (JSON + PDF) + raw entries',
+  usage: 'uas report [--since <ISO>] [--until <ISO>] [--actor <id>] [--out <dir>]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const since = flagString(args, 'since');
+      const until = flagString(args, 'until');
+      const actor = flagString(args, 'actor');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const out = flagString(args, 'out') ?? join(ctx.cwd, '.uas', 'reports', stamp);
+      const filter = {
+        ...(since !== undefined ? { since } : {}),
+        ...(until !== undefined ? { until } : {}),
+        ...(actor !== undefined ? { actor } : {}),
+      };
+      const t = writeEvidencePackage(runtime.audit.path, filter, out).totals;
+      ctx.out(`${t.entries} entries, ${t.actors} actors, ${t.violations} violations, ${t.approvals} approvals`);
+      ctx.out(`Evidence package: ${out} (report.json, report.pdf, audit-entries.jsonl, manifest.json)`);
+      return 0;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
+
+export const retentionCommand: Command = {
+  name: 'retention',
+  description: 'delete traces, sessions, artifacts, audit entries past config "retention"',
+  usage: 'uas retention',
+  async run(_args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const r = applyRetention(ctx.config.retention, runtime, Date.now(), actorName());
+      ctx.out(
+        `Removed: ${r.traces} traces, ${r.sessions} sessions, ${r.artifacts} artifacts, ${r.audit} audit entries.`
+      );
+      if (Object.keys(ctx.config.retention).length === 0) ctx.out('No "retention" in config: everything is kept.');
+      return 0;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
+
+export const licenseScanCommand: Command = {
+  name: 'license-scan',
+  description: 'scan code + dependencies for license problems (GPL, attribution)',
+  usage: 'uas license-scan [<file>...] | --list [--kind incompatible-license|missing-attribution|unknown-license]',
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    if (flagBool(args, 'list')) {
+      const kind = flagString(args, 'kind') as FindingKind | undefined;
+      for (const s of listLicenseScans(ctx.cwd, kind !== undefined ? { kind } : {})) {
+        ctx.out(`${s.ts}  ${s.scope}  ${s.files} files  ${s.findings.length} findings`);
+      }
+      return 0;
+    }
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const files = args.positionals.length > 0 ? args.positionals : undefined;
+      const scan = scanLicenses(ctx.cwd, { audit: runtime.audit, actor: actorName(), ...(files ? { files } : {}) });
+      ctx.out(`Project license: ${scan.projectLicense}. ${scan.files} files, ${scan.dependencies} dependencies.`);
+      for (const f of scan.findings) ctx.out(`${f.severity.padEnd(6)} ${f.kind.padEnd(21)} ${f.path}  ${f.detail}`);
+      return scan.findings.some((f) => f.severity === 'high') ? 1 : 0;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
 
 const POLICY_USAGE =
   'uas policy <show | keygen --out <dir> | sign <policy.json> --version <n> --key <private.pem> [--out <file>] | install <bundle.json> | pull [--url <url>]>';

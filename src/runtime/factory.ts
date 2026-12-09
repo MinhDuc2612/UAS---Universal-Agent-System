@@ -11,7 +11,7 @@
  * `buildProviderRouter` constructs a real `ModelRouter` from layered config for
  * production use.
  */
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { BudgetLimits, BudgetUsage } from '../infrastructure/resource-cost/budget.js';
 import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
@@ -41,6 +41,7 @@ import { FileClassifier, classifiedLeaks, registerClassifier } from '../security
 import { KillSwitch } from '../security/kill-switch.js';
 import { AlertCenter, alertChannels } from '../security/alerts.js';
 import { orgPolicyLayer } from '../security/org-policy.js';
+import { scanLicenses } from '../security/license-scan.js';
 import { SiemExporter } from '../infrastructure/siem.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import {
@@ -797,7 +798,20 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     }
     // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
     const base = runOptions.executor ?? executor;
-    const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
+    const subset = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
+    // SG-021/SG-020: note the files this run writes (license scan + provenance after the run).
+    const written = new Set<string>();
+    const scoped: Executor = {
+      definitions: () => subset.definitions(),
+      async execute(name, input, sig) {
+        const r = await subset.execute(name, input, sig);
+        const path = input['path'];
+        if (r.ok && (name === 'write' || name === 'edit') && typeof path === 'string') {
+          written.add(relative(cwd, resolve(cwd, path)));
+        }
+        return r;
+      },
+    };
     // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
     const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
     const loop = new AgentLoop({
@@ -843,6 +857,15 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       throw err;
     }
     observer.end(result.ok, result.error);
+    if (written.size > 0) {
+      // SG-021: generated code is license-scanned; findings go to the audit log + .uas/license-scans.jsonl.
+      scanLicenses(cwd, {
+        files: [...written],
+        audit,
+        dependencies: false,
+        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
+      });
+    }
     if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
     runOptions.onEvent?.({ type: 'result', result });
     return result;
