@@ -16,8 +16,8 @@ import type { BudgetLimits, BudgetUsage } from '../infrastructure/resource-cost/
 import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
-import { ContextManager, type ContextManagerOptions } from './context-manager.js';
-import { ToolExecutor, type Approver, type Executor } from './tool-executor.js';
+import { CONTEXT_PROFILES, ContextManager, type ContextManagerOptions } from './context-manager.js';
+import { ToolExecutor, ToolSubsetExecutor, type Approver, type Executor } from './tool-executor.js';
 import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
@@ -47,8 +47,34 @@ import {
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
+import { formatBytes, DEFAULT_FIT_OVERHEAD } from '../intelligence/model-hub/hardware.js';
+import { lowEndProfile, pickModel, type LowEndProfile } from '../intelligence/model-hub/low-end.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
+import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
+import { existsSync } from 'node:fs';
+import { HooksEngine } from '../infrastructure/hooks/index.js';
+import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
+import { CapabilityRegistry } from '../ecosystem/registry.js';
+import { createEccAdapter } from '../ecosystem/adapters/ecc.js';
+import { importCapabilities } from '../ecosystem/importer.js';
+import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
+import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
+import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
+import { PluginHost } from '../interop/plugins/index.js';
+import { KeychainTokenStore, type TokenStore } from '../security/token-store.js';
+import {
+  BUILTIN_SUBSCRIPTIONS,
+  PlanQuota,
+  SubscriptionAuth,
+  SubscriptionProvider,
+  disabledReason,
+  type QuotaLimit,
+  type SubscriptionAdapter,
+} from '../intelligence/providers/subscription.js';
+
+/** The UAS version reported by the runtime (used by the compatibility engine). */
+export const UAS_VERSION = '0.1.0';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -79,8 +105,28 @@ export interface RunTaskOptions {
   readonly executor?: Executor | undefined;
   /** Cancellation signal; an aborted run stops with `stopReason: 'cancelled'`. */
   readonly signal?: AbortSignal | undefined;
-  /** Saved agent id (CC-004): its model, profile, prompt and iteration cap apply. Explicit options win. */
+  /**
+   * Saved agent id (CC-004): its model, profile, prompt and iteration cap apply.
+   * Or an imported agent (SE-001, e.g. `ecc:code-reviewer`): its prompt and tool list apply.
+   * Explicit options win.
+   */
   readonly agent?: string | undefined;
+  /** Context profile (SE-007). An imported ECC context of the same name supplies its prompt. */
+  readonly profile?: ProfileName | undefined;
+  /** Imported skills to load into the system prompt (SE-003), e.g. `ecc:tdd-workflow`. */
+  readonly skills?: readonly string[] | undefined;
+  /** Imported rule packs to apply to the system prompt (SE-004), e.g. `ecc:common`. */
+  readonly rules?: readonly string[] | undefined;
+}
+
+/** Options for running an imported workflow (SE-006). */
+export interface WorkflowRunOptions {
+  /** Model for the workflow's agents. */
+  readonly model?: UasId;
+  /** Progress lines from the script's `log()`. */
+  readonly log?: (message: string) => void;
+  /** Max agents at once. Default 4. */
+  readonly concurrency?: number;
 }
 
 /** The composed runtime surface shared by the API, CLI, and MCP server. */
@@ -111,8 +157,20 @@ export interface UasRuntime {
   readonly knowledge: KnowledgeBase;
   /** The prompt manager (IN-012): versioned templates + rendering + testing + injection detection. */
   readonly prompts: PromptManager;
+  /** The capability compatibility engine (IP-010): models × editors × runtime × versions, gaps surfaced. */
+  readonly compat: CompatibilityEngine;
   /** The inference engine (budgeted) — used for RAG `ask` and other model calls. */
   readonly engine: InferenceEngine;
+  /** Lifecycle hooks (IF-003), fired around runs and tool calls. Plugins and ECC hooks register here. */
+  readonly hooks: HooksEngine;
+  /** Imported ECC content (SE-001–SE-007), loaded on first use from `ecc.root`. Undefined when not set. */
+  inherited(): Promise<InheritedContent | undefined>;
+  /** Run an imported workflow (SE-006) with `args`. Resolves to what the workflow returns. */
+  runWorkflow(ref: string, args: unknown, options?: WorkflowRunOptions): Promise<unknown>;
+  /** Plugins (IP-011): only ids in `plugins.enabled` load, on first use or `plugins.load()`. */
+  readonly plugins: PluginHost;
+  /** Low-end mode (IN-019), decided once from the hardware and config `lowEnd`. */
+  readonly lowEnd: LowEndProfile;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -270,7 +328,62 @@ function toMatcher(match: string): RegExp | string {
  * every other model to local Ollama. Tagged ids (`name:tag`) and `gpt-oss`
  * are Ollama models and never leave the machine.
  */
-export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelRouter {
+/** A subscription plan (IN-015): a built-in (no endpoint, gate closed) or one from config `subscriptions`. */
+export interface PlanEntry {
+  readonly adapter: SubscriptionAdapter;
+  readonly endpoint?: { readonly api: 'openai' | 'anthropic'; readonly baseUrl: string; readonly quota: QuotaLimit };
+}
+
+/** Built-in plans + the user's configured ones. A configured id may not reuse a plan or provider id. */
+export function subscriptionPlans(config: UasConfig): PlanEntry[] {
+  const reserved = new Set([
+    ...BUILTIN_PROVIDERS,
+    ...Object.keys(config.providers),
+    ...BUILTIN_SUBSCRIPTIONS.map((a) => a.id),
+  ]);
+  const configured = Object.entries(config.subscriptions).map(([id, c]): PlanEntry => {
+    const taken = reserved.has(id);
+    return {
+      adapter: {
+        id,
+        name: c.name ?? id,
+        method: c.method,
+        terms: taken ? 'forbidden' : c.terms,
+        termsNote: taken
+          ? `"${id}" is already a provider or plan id; use another id`
+          : 'The provider\'s terms are not confirmed for this app. Set "terms": "allowed" in ~/.uas/config.json only after you confirm them.',
+        oauth: {
+          clientId: c.clientId,
+          tokenUrl: c.tokenUrl,
+          ...(c.authorizeUrl !== undefined ? { authorizeUrl: c.authorizeUrl } : {}),
+          ...(c.deviceUrl !== undefined ? { deviceUrl: c.deviceUrl } : {}),
+          ...(c.revokeUrl !== undefined ? { revokeUrl: c.revokeUrl } : {}),
+          scopes: c.scopes,
+        },
+      },
+      endpoint: {
+        api: c.api,
+        baseUrl: c.baseUrl,
+        quota: {
+          ...(c.quota.requests !== undefined ? { requests: c.quota.requests } : {}),
+          ...(c.quota.tokens !== undefined ? { tokens: c.quota.tokens } : {}),
+          windowMs: c.quota.windowHours * 3_600_000,
+        },
+      },
+    };
+  });
+  return [...BUILTIN_SUBSCRIPTIONS.map((adapter) => ({ adapter })), ...configured];
+}
+
+/** Test seams for subscription plans (IN-015). */
+export interface PlanOptions {
+  /** Where sign-in tokens live. Default: the OS keychain. */
+  readonly tokenStore?: TokenStore;
+  /** Fetch for token refresh (OAuth endpoints). Default: global fetch. */
+  readonly oauthFetch?: FetchFn;
+}
+
+export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOptions: PlanOptions = {}): ModelRouter {
   const router = new ModelRouter({
     rules: [
       ...config.routes.map((route) => ({
@@ -299,6 +412,10 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
   const geminiUrl = providerEndpoint(config, 'gemini') ?? GEMINI_URL;
   // Any other provider id in config is a user custom endpoint (IN-006).
   const customEndpoints = Object.entries(providers).filter(([id]) => !BUILTIN_PROVIDERS.has(id));
+  // IN-015: plans whose terms gate is open and that have an endpoint.
+  const plans = subscriptionPlans(config).filter(
+    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined
+  );
 
   // Model calls may go only to the endpoints of the providers set up here (the
   // user's own config + keys), and leave the machine only after DLP.
@@ -314,6 +431,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
         ...customEndpoints
           .map(([id]) => providerEndpoint(config, id))
           .filter((u): u is string => typeof u === 'string'),
+        ...plans.map((p) => p.endpoint?.baseUrl ?? ''),
         ollamaUrl,
       ],
       ...(audit !== undefined ? { audit } : {}),
@@ -347,6 +465,24 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog): ModelR
         fetch,
       })
     );
+  }
+  // Plans: flat cost + quota; the user routes models to them with config
+  // `routes` (and a `fallback` for when the plan limit is reached). Token
+  // refresh goes to the user-configured token URL, not through DLP (the
+  // refresh token is a secret by design).
+  const tokenStore = planOptions.tokenStore ?? new KeychainTokenStore();
+  for (const { adapter, endpoint } of plans) {
+    if (endpoint === undefined) continue;
+    const auth = new SubscriptionAuth(
+      adapter,
+      tokenStore,
+      planOptions.oauthFetch !== undefined ? { fetch: planOptions.oauthFetch } : {}
+    );
+    const inner =
+      endpoint.api === 'anthropic'
+        ? new AnthropicAdapter({ auth, baseUrl: endpoint.baseUrl, fetch })
+        : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
+    router.register(new SubscriptionProvider(inner, auth, new PlanQuota(endpoint.quota)));
   }
   // Ollama is local-first and needs no key; register it by default so local
   // models are always available.
@@ -400,6 +536,24 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     engine: new OllamaEngine({ baseUrl: ollamaUrl }),
   });
 
+  // IN-019: on a low-end machine keep local models within the memory budget:
+  // swap a too-big model for the largest one that fits, or refuse before an OOM.
+  const lowEnd = lowEndProfile(modelHub.hardware(), config.lowEnd);
+  const fitModel = async (model: string): Promise<string> => {
+    const local = [...modelHub.listInstalled(), ...(await modelHub.engineModels().catch(() => []))];
+    const id = model === DEFAULT_MODEL ? config.defaultModel : model;
+    if (id === undefined) return pickModel(local, lowEnd)?.id ?? model; // no default set: best local fit
+    const size = local.find((m) => m.id === id)?.sizeBytes;
+    if (size === undefined || size <= lowEnd.maxModelBytes) return model; // cloud, unknown size, or fits
+    const smaller = pickModel(local, lowEnd);
+    const need = `${id} needs about ${formatBytes(size * DEFAULT_FIT_OVERHEAD)}; low-end mode allows ${formatBytes(lowEnd.maxModelBytes * DEFAULT_FIT_OVERHEAD)}`;
+    if (smaller === undefined) {
+      throw new Error(`${need}. Install a smaller 4-bit model, or set "lowEnd": "off" in ~/.uas/config.json.`);
+    }
+    process.stderr.write(`low-end mode: ${need}, using ${smaller.id}\n`);
+    return smaller.id;
+  };
+
   // IN-011: the knowledge base. Local-first — the default embedder is offline and
   // search is in-memory over the shared storage. No source is registered by
   // default; callers (CLI/API) add a source (e.g. a FileSource over the project)
@@ -412,7 +566,65 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   // before a prompt is built).
   const prompts = new PromptManager({ storage });
 
-  return {
+  // IP-010: the capability compatibility engine. Pure + offline — it checks the
+  // built-in editor/adapter profiles and a representative model set against the
+  // runtime's offered capabilities and protocol versions, and surfaces gaps.
+  const compat = createCompatibilityEngine({ version: UAS_VERSION });
+
+  // IF-003: lifecycle hooks, fired around every run and tool call.
+  const hooks = new HooksEngine();
+  let currentSession: string | undefined;
+
+  const expandHome = (dir: string): string => (dir.startsWith('~') ? join(homedir(), dir.slice(1)) : resolve(cwd, dir));
+
+  // One registry for imported content: ECC (SE-001–SE-007) and plugin content (IP-011).
+  const contentRegistry = new CapabilityRegistry();
+  const router = options.provider instanceof ModelRouter ? options.provider : undefined;
+  const plugins = new PluginHost({
+    dirs: [join(resolveHomeDir(config), 'plugins'), ...config.plugins.dirs.map(expandHome)],
+    enabled: config.plugins.enabled,
+    uasVersion: UAS_VERSION,
+    hooks,
+    registry: contentRegistry,
+    cwd,
+    ...(router !== undefined ? { registerProvider: (adapter: ProviderAdapter) => void router.register(adapter) } : {}),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  const usesContent = config.ecc.root !== undefined || config.plugins.enabled.length > 0;
+
+  // Loaded once on first use (the ECC import reads ~500 files).
+  let inheritedLoad: Promise<InheritedContent | undefined> | undefined;
+  const loadInherited = (): Promise<InheritedContent | undefined> => {
+    inheritedLoad ??= (async () => {
+      if (!usesContent) return undefined;
+      await plugins.load();
+      const content = new InheritedContent(contentRegistry, {
+        licenseApproved: config.ecc.licenseApproved,
+        reviewed: config.ecc.reviewed,
+      });
+      const root = config.ecc.root;
+      if (root !== undefined) {
+        const eccRoot = expandHome(root);
+        if (!existsSync(eccRoot)) throw new Error(`ECC root not found: ${eccRoot} (config "ecc.root")`);
+        await importCapabilities(createEccAdapter(), contentRegistry, eccRoot);
+        if (config.ecc.hooks) {
+          const eccHooks = content.list('hook').filter((c) => c.source === 'ecc'); // plugin hooks bind on plugin load
+          bindEccHooks(hooks, eccHooks, { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
+        }
+      }
+      return content;
+    })();
+    return inheritedLoad;
+  };
+  const needInherited = async (): Promise<InheritedContent> => {
+    const content = await loadInherited();
+    if (content === undefined) {
+      throw new Error('No ECC content: set "ecc": { "root": "<path to an ECC checkout>" } in ~/.uas/config.json');
+    }
+    return content;
+  };
+
+  const runtime: UasRuntime = {
     config,
     cwd,
     storage,
@@ -426,29 +638,85 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     modelHub,
     knowledge,
     prompts,
+    compat,
     engine: provider,
+    hooks,
+    inherited: loadInherited,
+    plugins,
+    lowEnd,
     async runTask(runOptions) {
-      const agent = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
-      if (runOptions.agent !== undefined && agent === undefined) throw new Error(`Unknown agent "${runOptions.agent}"`);
-      const model = runOptions.model ?? agent?.model ?? DEFAULT_MODEL;
-      const maxIterations = runOptions.maxIterations ?? agent?.maxIterations;
-      // Continuing a session: seed the model context with its prior turns so
-      // the conversation carries over (CLI chat, API, editor sessions).
+      // Only touch the (async) import when ECC is configured: no extra await on the plain path.
+      const inherited = usesContent ? await loadInherited() : undefined;
+      const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
+      const imported =
+        runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
+          ? inherited.agent(runOptions.agent)
+          : undefined;
+      if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
+        throw new Error(`Unknown agent "${runOptions.agent}"`);
+      }
+      const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+      const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
+      const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
+      const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
+
+      // System prompt: the agent's own, else the configured one, else the
+      // profile's (an imported ECC context replaces the built-in, SE-007); then
+      // imported rule packs (SE-004) and skills (SE-003).
+      const extras: string[] = [];
+      if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
+        const content = await needInherited();
+        if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
+        for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
+      }
+      const basePrompt =
+        saved?.systemPrompt ??
+        imported?.systemPrompt ??
+        options.context?.systemPrompt ??
+        inherited?.context(profile) ??
+        CONTEXT_PROFILES[profile].systemPrompt;
+      const contextCap = lowEnd.maxContextTokens;
+      const maxTokens =
+        options.context?.maxTokens ??
+        (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
       const context = new ContextManager({
         ...options.context,
-        ...(agent !== undefined ? { profile: agent.profile } : {}),
-        ...(agent?.systemPrompt !== undefined ? { systemPrompt: agent.systemPrompt } : {}),
+        profile,
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+        systemPrompt: [basePrompt, ...extras].join('\n\n'),
+        beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
       });
+      // Continuing a session: seed the model context with its prior turns so
+      // the conversation carries over (CLI chat, API, editor sessions).
+      let resumed = false;
       if (runOptions.sessionId !== undefined) {
         const prior = sessions.getSession(runOptions.sessionId);
-        if (prior !== undefined && prior.messages.length > 0) context.setMessages([...prior.messages]);
+        if (prior !== undefined && prior.messages.length > 0) {
+          context.setMessages([...prior.messages]);
+          resumed = true;
+        }
       }
+      currentSession = runOptions.sessionId;
+      if (!resumed && hooks.countFor('SessionStart') > 0) {
+        await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
+      }
+      const submit =
+        hooks.countFor('UserPromptSubmit') > 0
+          ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
+          : undefined;
+      if (submit?.aborted === true) {
+        const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
+        throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
+      }
+      // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
+      const base = runOptions.executor ?? executor;
+      const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
       // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
       const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
       const loop = new AgentLoop({
         provider,
         executor: new TracingExecutor({
-          executor: runOptions.executor ?? executor,
+          executor: new HookedExecutor(scoped, hooks),
           tracer: observer.tracer,
           risk: observer.risk,
           audit,
@@ -485,8 +753,30 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         throw err;
       }
       observer.end(result.ok, result.error);
+      if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
       runOptions.onEvent?.({ type: 'result', result });
       return result;
+    },
+    async runWorkflow(ref, args, workflow = {}) {
+      const content = await needInherited();
+      const source = (content.find('workflow', ref).payload as { source: string }).source;
+      return runWorkflowScript(source, args, {
+        concurrency: workflow.concurrency ?? lowEnd.concurrency,
+        ...(workflow.log !== undefined ? { log: workflow.log } : {}),
+        agent: async (prompt, agentOptions) => {
+          const task =
+            agentOptions.schema === undefined
+              ? prompt
+              : `${prompt}\n\nReply with only a JSON object that follows this JSON Schema:\n${JSON.stringify(agentOptions.schema)}`;
+          const result = await runtime.runTask({
+            task,
+            ...(agentOptions.agentType !== undefined ? { agent: agentOptions.agentType } : {}),
+            ...(workflow.model !== undefined ? { model: workflow.model } : {}),
+          });
+          if (!result.ok) return null;
+          return agentOptions.schema === undefined ? result.finalText : (parseJsonReply(result.finalText) ?? null);
+        },
+      });
     },
     listProviders() {
       const p = options.provider;
@@ -503,7 +793,9 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       return { used: policy.resourceUsage, limits: policy.resourceLimits };
     },
     close() {
+      void hooks.emit('SessionEnd', {});
       storage.close();
     },
   };
+  return runtime;
 }

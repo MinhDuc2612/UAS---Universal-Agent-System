@@ -18,6 +18,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
+/** HTTPS, or HTTP only to this machine (tokens must not cross the network in clear text). */
+const secureUrl = z
+  .string()
+  .refine((u) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(u), {
+    message: 'must be https:// (or http:// to localhost)',
+  });
+
 export const UasConfigSchema = z.object({
   homeDir: z.string().default('~/.uas'),
   storage: z
@@ -61,6 +68,63 @@ export const UasConfigSchema = z.object({
     .partialRecord(
       z.enum(['secret', 'email', 'phone', 'ssn', 'address', 'health', 'name']),
       z.enum(['redact', 'block', 'allow'])
+    )
+    .default({}),
+  /**
+   * Inherited ECC content (SE-001–SE-007): a local ECC checkout to import
+   * agents, commands, skills, rules, hooks, workflows and contexts from.
+   */
+  ecc: z
+    .object({
+      root: z.string().optional(),
+      /** Run ECC hook commands on runtime events (SE-005). Off by default: they are shell commands. */
+      hooks: z.boolean().default(false),
+      /** Use content whose license needs approval (EC-005). */
+      licenseApproved: z.boolean().default(false),
+      /** Capability ids you read and allow although the EC-006 scan flagged them (e.g. `ecc/skill/tdd-workflow`). */
+      reviewed: z.array(z.string()).default([]),
+    })
+    .default({ hooks: false, licenseApproved: false, reviewed: [] }),
+  /** Plugins (IP-011). Nothing loads unless its id is listed: a plugin is code that runs inside UAS. */
+  plugins: z
+    .object({
+      enabled: z.array(z.string()).default([]),
+      /** Extra plugin directories, after `<homeDir>/plugins`. */
+      dirs: z.array(z.string()).default([]),
+    })
+    .default({ enabled: [], dirs: [] }),
+  /** Low-end hardware mode (IN-019): detect it, force it on, or turn it off. */
+  lowEnd: z.enum(['auto', 'on', 'off']).default('auto'),
+  /**
+   * IN-015: subscription plans signed in with OAuth (custom adapters). Built-in
+   * plans (claude, chatgpt, gemini-plan, copilot) need no entry and stay
+   * disabled until their terms gate opens. User config only.
+   */
+  subscriptions: z
+    .record(
+      z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+      z.object({
+        name: z.string().optional(),
+        /** Wire format of `baseUrl`. */
+        api: z.enum(['openai', 'anthropic']).default('openai'),
+        baseUrl: secureUrl,
+        method: z.enum(['device-code', 'oauth-pkce']),
+        clientId: z.string().min(1),
+        tokenUrl: secureUrl,
+        authorizeUrl: secureUrl.optional(),
+        deviceUrl: secureUrl.optional(),
+        revokeUrl: secureUrl.optional(),
+        scopes: z.array(z.string()).default([]),
+        /** Set "allowed" only after confirming the provider's terms allow this app. */
+        terms: z.enum(['allowed', 'unconfirmed', 'forbidden']).default('unconfirmed'),
+        quota: z
+          .object({
+            requests: z.number().int().positive().optional(),
+            tokens: z.number().int().positive().optional(),
+            windowHours: z.number().positive().default(5),
+          })
+          .default({ windowHours: 5 }),
+      })
     )
     .default({}),
 });

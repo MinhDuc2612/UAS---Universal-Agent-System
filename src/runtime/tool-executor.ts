@@ -405,3 +405,24 @@ export class ToolExecutor {
     return tool.execute(input, this.ctx);
   }
 }
+
+/**
+ * Expose only some tools (an inherited agent's `tools`, SE-001). The model
+ * never sees the others, and a call to one is refused without running.
+ */
+export class ToolSubsetExecutor implements Executor {
+  constructor(
+    private readonly inner: Executor,
+    private readonly allowed: readonly string[]
+  ) {}
+
+  definitions(): ToolDefinition[] {
+    return this.inner.definitions().filter((d) => this.allowed.includes(d.name));
+  }
+
+  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+    if (!this.allowed.includes(name))
+      return { ok: false, output: '', error: `Tool "${name}" is not available to this agent` };
+    return this.inner.execute(name, input);
+  }
+}

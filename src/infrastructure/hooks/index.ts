@@ -58,8 +58,22 @@ export interface HookResult {
   ran: number;
   /** Per-hook results, in execution order. */
   results: Array<{ id: string; ok: boolean; error?: string }>;
-  /** True when a strict-profile hook threw and aborted the event. */
+  /** True when a strict-profile hook threw, or a hook blocked, and the event stopped. */
   aborted: boolean;
+  /** Set when a hook vetoed the action this event announces (`HookBlockedError`): its reason. */
+  blocked?: string;
+}
+
+/**
+ * Thrown by a hook to veto the action its event announces (e.g. a
+ * `PreToolUse` hook refusing a tool call). Always stops the event, in either
+ * profile; the caller decides what "blocked" means for its action.
+ */
+export class HookBlockedError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'HookBlockedError';
+  }
 }
 
 let registrationCounter = 0;
@@ -111,6 +125,7 @@ export class HooksEngine {
     const hooks = this.registry.get(event) ?? [];
     const results: HookResult['results'] = [];
     let aborted = false;
+    let blocked: string | undefined;
     const seq = ++this.seq;
 
     for (const hook of hooks) {
@@ -120,6 +135,11 @@ export class HooksEngine {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         results.push({ id: hook.id, ok: false, error: message });
+        if (error instanceof HookBlockedError) {
+          blocked = message;
+          aborted = true;
+          break; // A veto stops the event in any profile.
+        }
         if (this.profile === 'strict') {
           aborted = true;
           break; // Fail-fast: stop the event.
@@ -128,6 +148,12 @@ export class HooksEngine {
       }
     }
 
-    return { event, ran: results.filter((r) => r.ok).length, results, aborted };
+    return {
+      event,
+      ran: results.filter((r) => r.ok).length,
+      results,
+      aborted,
+      ...(blocked !== undefined ? { blocked } : {}),
+    };
   }
 }

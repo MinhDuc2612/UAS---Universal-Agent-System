@@ -82,6 +82,32 @@ describe('IP-004 integration: UasApiServer + typed SDK', () => {
     await server.close();
   });
 
+  it('serves /api/v1/compat with a matrix, gaps, and summary (IP-010)', async () => {
+    const server = new UasApiServer({ runtime });
+    const port = await server.listen();
+    const res = await fetch(`${server.baseUrl(port)}/api/v1/compat`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      runtime: { id: string; version: string };
+      models: unknown[];
+      editors: unknown[];
+      matrix: unknown[][];
+      gaps: unknown[];
+      summary: { compatible: number; degraded: number; incompatible: number; total: number };
+    };
+    expect(body.runtime.id).toBe('uas');
+    expect(body.models.length).toBeGreaterThan(0);
+    expect(body.editors.length).toBeGreaterThan(0);
+    // The matrix is a grid: rows = models, columns = editors.
+    expect(body.matrix.length).toBe(body.models.length);
+    for (const row of body.matrix) expect(row.length).toBe(body.editors.length);
+    // The summary is consistent with the matrix size.
+    expect(body.summary.total).toBe(body.models.length * body.editors.length);
+    // Gaps are surfaced (the P1 adapters are not implemented → adapter gaps).
+    expect(body.gaps.length).toBeGreaterThan(0);
+    await server.close();
+  });
+
   it('returns 404 for an unknown path', async () => {
     const server = new UasApiServer({ runtime });
     const port = await server.listen();

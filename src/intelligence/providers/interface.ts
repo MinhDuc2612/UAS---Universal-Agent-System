@@ -125,6 +125,11 @@ export interface ProviderAdapter {
   /** Human-readable provider name. */
   readonly name: string;
   /**
+   * `flat`: a subscription plan (IN-015) — usage counts against the plan's
+   * quota, not money, so the router records $0. Default: metered.
+   */
+  readonly billing?: 'metered' | 'flat';
+  /**
    * List models exposed by this provider. May hit the network for
    * discovery; local-first adapters (Ollama) must also work offline.
    */

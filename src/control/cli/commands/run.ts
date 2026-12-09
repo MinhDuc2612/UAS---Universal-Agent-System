@@ -20,20 +20,39 @@ function printResult(ctx: CliContext, result: AgentResult): void {
   if (result.error !== undefined) ctx.out(`error: ${result.error}`);
 }
 
+const PROFILES = ['dev', 'research', 'review'];
+
 export const runCommand: Command = {
   name: 'run',
   description: 'run a task headless',
-  usage: 'uas run "<task>" [--model <id>] [--session <id>] [--max-iterations <n>]',
+  usage:
+    'uas run "<task>" [--model <id>] [--session <id>] [--max-iterations <n>] [--agent <id>] [--profile dev|research|review] [--skill a,b] [--rule a,b]',
   async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
     const task = args.positionals.join(' ').trim();
     if (task === '') {
       ctx.err('Usage: uas run "<task>"');
       return 2;
     }
+    const profile = flagString(args, 'profile');
+    if (profile !== undefined && !PROFILES.includes(profile)) {
+      ctx.err(`--profile must be one of: ${PROFILES.join(', ')}`);
+      return 2;
+    }
+    const list = (name: string): string[] | undefined =>
+      flagString(args, name)
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter((s) => s !== '');
+    const skills = list('skill');
+    const rules = list('rule');
     const { runtime, close } = runtimeFor(ctx, askOnTerminal);
     try {
       const result = await runtime.runTask({
         task,
+        ...(flagString(args, 'agent') !== undefined ? { agent: flagString(args, 'agent') } : {}),
+        ...(profile !== undefined ? { profile: profile as 'dev' | 'research' | 'review' } : {}),
+        ...(skills !== undefined ? { skills } : {}),
+        ...(rules !== undefined ? { rules } : {}),
         ...(flagString(args, 'model') !== undefined ? { model: flagString(args, 'model') } : {}),
         ...(flagString(args, 'session') !== undefined ? { sessionId: flagString(args, 'session') } : {}),
         ...(flagString(args, 'max-iterations') !== undefined

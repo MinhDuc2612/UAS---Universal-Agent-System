@@ -161,7 +161,7 @@ export class ModelRouter {
     for (const { adapter, request: call } of this.candidates(request)) {
       try {
         const response = await adapter.chat(call);
-        this.recordCost(adapter.id, call.model, response.usage);
+        this.recordCost(adapter, call.model, response.usage);
         return response;
       } catch (err) {
         lastError = err;
@@ -195,7 +195,7 @@ export class ModelRouter {
             break;
           }
           if (event.type === 'done') {
-            this.recordCost(adapter.id, call.model, event.response.usage);
+            this.recordCost(adapter, call.model, event.response.usage);
             yield event;
             return;
           }
@@ -227,13 +227,17 @@ export class ModelRouter {
     return this.costLog.reduce((sum, e) => sum + e.costUsd, 0);
   }
 
-  private recordCost(provider: UasId, model: UasId, usage: { inputTokens: number; outputTokens: number }): void {
-    const price = this.prices.get(model);
+  private recordCost(
+    adapter: ProviderAdapter,
+    model: UasId,
+    usage: { inputTokens: number; outputTokens: number }
+  ): void {
+    const price = adapter.billing === 'flat' ? undefined : this.prices.get(model); // plans: quota, not money
     const costUsd = price
       ? (usage.inputTokens * price.inputPerMTokens + usage.outputTokens * price.outputPerMTokens) / 1_000_000
       : 0;
     this.costLog.push({
-      provider,
+      provider: adapter.id,
       model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,

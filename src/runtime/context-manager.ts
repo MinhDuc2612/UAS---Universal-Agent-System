@@ -96,6 +96,8 @@ export interface ContextManagerOptions {
   readonly systemPrompt?: string;
   /** Custom summarizer for compaction. */
   readonly summarizer?: Summarizer;
+  /** Called just before history is compacted (fires the `PreCompact` hook, SE-005). */
+  readonly beforeCompact?: (messages: readonly ChatMessage[]) => void;
 }
 
 /**
@@ -107,6 +109,7 @@ export class ContextManager {
   private readonly keepRecent: number;
   private readonly summarizer: Summarizer;
   private readonly systemPrompt: string;
+  private readonly beforeCompact: ((messages: readonly ChatMessage[]) => void) | undefined;
   private history: ChatMessage[] = [];
 
   constructor(options: ContextManagerOptions = {}) {
@@ -116,6 +119,7 @@ export class ContextManager {
     this.compactionThreshold = options.compactionThreshold ?? 0.8;
     this.keepRecent = options.keepRecent ?? 4;
     this.summarizer = options.summarizer ?? defaultSummarizer;
+    this.beforeCompact = options.beforeCompact;
   }
 
   /** The profile's system-prompt preamble. */
@@ -155,6 +159,7 @@ export class ContextManager {
    */
   compact(): ChatMessage[] {
     if (this.history.length <= this.keepRecent) return this.history;
+    this.beforeCompact?.(this.history);
     const toSummarize = this.history.slice(0, this.history.length - this.keepRecent);
     const recent = this.history.slice(this.history.length - this.keepRecent);
     const summary = this.summarizer(toSummarize);
