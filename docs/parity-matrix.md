@@ -7,6 +7,8 @@
 > **Rule**: Never claim parity without evidence (tests, working code). Counts below are the audit snapshot; they may drift as ECC evolves. UAS status is tracked independently.
 >
 > **M7 note (2026-12-04)**: the ✅ on the 7 asset kinds above means the **import architecture** is proven — all kinds import, validate (EC-006), preserve license (EC-005), and register with full provenance, with snapshot counts pinned in `tests/parity/ecc-adapter.test.ts`. Full executability/dispatchability/triggerability of the inherited content is **P1** (SE-001–SE-007, Phase 4) and is tracked separately, not claimed here.
+>
+> **Phase 4 note (2026-12-09)**: SE-001–SE-007 done — inherited content now **runs** in the runtime (agents, commands, skills, rules, hooks, workflows, contexts), proven against the snapshot in `tests/parity/inherited.test.ts`. The EC-006 scan still gates use: 11 capabilities (1 agent, 10 skills) fail it and stay blocked until the user lists them in `ecc.reviewed`. ECC hooks run only with `ecc.hooks: true`.
 
 ---
 
@@ -14,17 +16,17 @@
 
 | Asset Kind | ECC Count | UAS Target | UAS Req IDs | Status | Test |
 | ------------ | --------- | ----------------------------- | -------------- | ------ | ----------------------------------- |
-| Agents | 72 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · executability P1 (SE-001) |
-| Commands | 99 | All importable + dispatchable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · dispatchability P1 (SE-002) |
-| Skills | 328 | All importable + invocable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · invocability P1 (SE-003) |
-| Rules | 23 | All importable + enforceable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 23 packs) · enforceability P1 (SE-004) |
-| Hooks | 8 | All importable + triggerable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 8 events) · triggerability P1 (SE-005) |
-| Workflows | 2 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · executability P1 (SE-006) |
-| Contexts | 3 | All importable + loadable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · loadability P1 (SE-007) |
+| Agents | 72 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · run as agents: prompt + tool subset (SE-001) · `tests/parity/inherited.test.ts` |
+| Commands | 99 | All importable + dispatchable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · dispatched: `uas ecc command` (SE-002) · `tests/parity/inherited.test.ts` |
+| Skills | 328 | All importable + invocable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · invoked: `--skill` (SE-003) · `tests/parity/inherited.test.ts` |
+| Rules | 23 | All importable + enforceable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 23 packs) · loaded: `--rule` (SE-004) · `tests/parity/inherited.test.ts` |
+| Hooks | 8 | All importable + triggerable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 8 events) · fired on runtime events (SE-005) · `tests/parity/inherited.test.ts` |
+| Workflows | 2 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · run: `uas ecc workflow` (SE-006; 1 workflow script in snapshot) · `tests/parity/inherited.test.ts` |
+| Contexts | 3 | All importable + loadable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · loaded as profile prompt (SE-007) · `tests/parity/inherited.test.ts` |
 | Schemas | 17 | All validated | EC-004, EC-006 | ⬜ | `tests/parity/schemas.test.ts` |
 | Integrations | 1 | MCP connector | EC-003 | ⬜ | `tests/parity/integrations.test.ts` |
 | MCP configs | 1 | MCP server config | EC-003 | ⬜ | — |
-| Plugins | 2 | Plugin loader | EC-003 | ⬜ | `tests/parity/plugins.test.ts` |
+| Plugins | 2 | Plugin loader | EC-003, IP-011 | ⚠️ | UAS plugin loader done (`tests/unit/interop/plugins.test.ts`); ECC's own plugin manifests not imported |
 | Manifests | 7 | Manifest parser | EC-004 | ⬜ | `tests/parity/manifests.test.ts` |
 
 **Total asset files**: 564 (72+99+328+23+8+2+3+17+1+1+2+7)
@@ -49,6 +51,8 @@
 | Task lifecycle | `scripts/` | RT-012 | `src/runtime/task-lifecycle.ts` | ✅ | `tests/unit/runtime/state.test.ts` |
 | Orchestration (worktrees) | `scripts/orchestrate-worktrees.js` | RT-006, RT-007 | `src/runtime/orchestration/` | ✅ | `tests/integration/orchestration.test.ts` |
 | Coordination | `scripts/coordination-inventory.js` | RT-009 | `src/runtime/orchestration/` | ✅ | `tests/unit/runtime/orchestrator.test.ts` |
+| Subscription sign-in | — | IN-015 | `src/intelligence/providers/subscription.ts` | ✅ | `tests/unit/provider-subscription.test.ts` |
+| Low-end hardware mode | — | IN-019 | `src/intelligence/model-hub/low-end.ts` | ✅ | `tests/unit/model-hub/low-end.test.ts` |
 | Replay | — | RT-014 | `src/runtime/replay.ts` | ⬜ | `tests/unit/runtime/replay.test.ts` |
 
 ---
@@ -118,7 +122,7 @@
 | OpenCode adapter | `.opencode/` | IP-005 | `src/interop/adapters/opencode.ts` | ⬜ | — |
 | Codex adapter | `.codex/` | IP-005 | `src/interop/adapters/codex.ts` | ⬜ | — |
 | Compatibility matrix | — | IP-010 | `src/interop/compatibility.ts` (CompatibilityEngine: models × editors × runtime × protocols/versions) | ✅ | `tests/unit/interop/compatibility.test.ts` + `tests/integration/interop/api.test.ts` |
-| Plugin system | `plugins/` | IP-007 | `src/interop/plugins/` | ⬜ | `tests/unit/interop/plugins.test.ts` |
+| Plugin system | `plugins/` | IP-011 | `src/interop/plugins/` | ✅ | `tests/unit/interop/plugins.test.ts` |
 
 ---
 
