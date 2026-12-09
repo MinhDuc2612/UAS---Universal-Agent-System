@@ -117,7 +117,7 @@
 | Claude Code adapter | `.claude/` | IP-005 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
 | OpenCode adapter | `.opencode/` | IP-005 | `src/interop/adapters/opencode.ts` | ⬜ | — |
 | Codex adapter | `.codex/` | IP-005 | `src/interop/adapters/codex.ts` | ⬜ | — |
-| Compatibility matrix | — | IP-006 | `src/interop/compatibility.ts` | ⬜ | `tests/unit/interop/compatibility.test.ts` |
+| Compatibility matrix | — | IP-010 | `src/interop/compatibility.ts` (CompatibilityEngine: models × editors × runtime × protocols/versions) | ✅ | `tests/unit/interop/compatibility.test.ts` + `tests/integration/interop/api.test.ts` |
 | Plugin system | `plugins/` | IP-007 | `src/interop/plugins/` | ⬜ | `tests/unit/interop/plugins.test.ts` |
 
 ---
@@ -192,11 +192,11 @@
 | Ecosystem & Import | 12 | 4 | 0 | 8 | 0 |
 | Security & Governance | 10 | 8 | 0 | 2 | 0 |
 | Infrastructure | 7 | 4 | 0 | 3 | 0 |
-| Interoperability | 11 | 4 | 0 | 7 | 0 |
+| Interoperability | 11 | 5 | 0 | 6 | 0 |
 | Control Center | 11 | 2 | 0 | 9 | 0 |
 | Evaluation | 5 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 0 | 0 | 7 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 1 | 0 |
-| **Total** | **95** | **51** | **0** | **44** | **0** |
+| **Total** | **95** | **52** | **0** | **43** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

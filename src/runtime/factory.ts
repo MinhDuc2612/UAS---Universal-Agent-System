@@ -49,6 +49,10 @@ import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
+import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
+
+/** The UAS version reported by the runtime (used by the compatibility engine). */
+export const UAS_VERSION = '0.1.0';
 
 /** A streaming progress event emitted while a task runs. */
 export type RuntimeEvent =
@@ -111,6 +115,8 @@ export interface UasRuntime {
   readonly knowledge: KnowledgeBase;
   /** The prompt manager (IN-012): versioned templates + rendering + testing + injection detection. */
   readonly prompts: PromptManager;
+  /** The capability compatibility engine (IP-010): models × editors × runtime × versions, gaps surfaced. */
+  readonly compat: CompatibilityEngine;
   /** The inference engine (budgeted) — used for RAG `ask` and other model calls. */
   readonly engine: InferenceEngine;
   /** Close the storage backend and release resources. */
@@ -412,6 +418,11 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   // before a prompt is built).
   const prompts = new PromptManager({ storage });
 
+  // IP-010: the capability compatibility engine. Pure + offline — it checks the
+  // built-in editor/adapter profiles and a representative model set against the
+  // runtime's offered capabilities and protocol versions, and surfaces gaps.
+  const compat = createCompatibilityEngine({ version: UAS_VERSION });
+
   return {
     config,
     cwd,
@@ -426,6 +437,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     modelHub,
     knowledge,
     prompts,
+    compat,
     engine: provider,
     async runTask(runOptions) {
       const agent = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
