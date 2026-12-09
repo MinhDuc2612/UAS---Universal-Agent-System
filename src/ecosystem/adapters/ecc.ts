@@ -37,6 +37,12 @@ export interface EccAdapterOptions {
   readonly importedBy?: string;
   /** Override the source repo id. Defaults to the canonical ECC repo. */
   readonly sourceRepo?: UasId;
+  /**
+   * Source id: the adapter id and the capability id prefix. Defaults to `ecc`.
+   * A plugin with ECC-layout content uses its own id (IP-011), so its
+   * capabilities are `<plugin>/<kind>/<name>` and never clash with ECC's.
+   */
+  readonly sourceId?: UasId;
 }
 
 /** Map a source path to its ECC kind. Returns undefined for non-capability paths. */
@@ -94,7 +100,7 @@ function listFiles(rootDir: string, dir: string, predicate: (name: string) => bo
 }
 
 export class EccAdapter implements CapabilityAdapter {
-  readonly id: UasId = 'ecc';
+  readonly id: UasId;
   readonly name = 'ECC';
 
   private readonly opts: { sourceVersion: string | undefined; importedBy: string; sourceRepo: UasId };
@@ -102,6 +108,7 @@ export class EccAdapter implements CapabilityAdapter {
   private licenseCache: { license: LicenseId; copyright: string } | undefined;
 
   constructor(options: EccAdapterOptions = {}) {
+    this.id = options.sourceId ?? 'ecc';
     this.opts = {
       sourceVersion: options.sourceVersion,
       importedBy: options.importedBy ?? 'uas',
@@ -313,7 +320,7 @@ export class EccAdapter implements CapabilityAdapter {
   }
 
   private idFor(kind: CapabilityKind, name: string): UasId {
-    return `ecc/${kind}/${name}`;
+    return `${this.id}/${kind}/${name}`;
   }
 
   private version(rootDir: string): string {

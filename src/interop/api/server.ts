@@ -19,6 +19,7 @@
  *   GET  /api/v1/models       — models across providers
  *   GET  /api/v1/models/hub   — Local Model Hub: installed + engine models, resources, endpoint
  *   GET  /api/v1/compat       — capability compatibility matrix + gaps (IP-010)
+ *   GET  /api/v1/plugins      — discovered plugins and their state (IP-011)
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
@@ -498,6 +499,10 @@ export class UasApiServer {
 
     if (path === '/api/v1/models/hub') {
       return sendJson(res, 200, await this.runtime.modelHub.overview());
+    }
+
+    if (path === '/api/v1/plugins') {
+      return sendJson(res, 200, { plugins: await this.runtime.plugins.load() });
     }
 
     if (path === '/api/v1/compat') {

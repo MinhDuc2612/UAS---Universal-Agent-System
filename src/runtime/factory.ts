@@ -59,6 +59,7 @@ import { importCapabilities } from '../ecosystem/importer.js';
 import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
 import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
 import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
+import { PluginHost } from '../interop/plugins/index.js';
 
 /** The UAS version reported by the runtime (used by the compatibility engine). */
 export const UAS_VERSION = '0.1.0';
@@ -154,6 +155,8 @@ export interface UasRuntime {
   inherited(): Promise<InheritedContent | undefined>;
   /** Run an imported workflow (SE-006) with `args`. Resolves to what the workflow returns. */
   runWorkflow(ref: string, args: unknown, options?: WorkflowRunOptions): Promise<unknown>;
+  /** Plugins (IP-011): only ids in `plugins.enabled` load, on first use or `plugins.load()`. */
+  readonly plugins: PluginHost;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -462,22 +465,42 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const hooks = new HooksEngine();
   let currentSession: string | undefined;
 
-  // SE-001–SE-007: imported ECC content, loaded once on first use (the import reads ~500 files).
+  const expandHome = (dir: string): string => (dir.startsWith('~') ? join(homedir(), dir.slice(1)) : resolve(cwd, dir));
+
+  // One registry for imported content: ECC (SE-001–SE-007) and plugin content (IP-011).
+  const contentRegistry = new CapabilityRegistry();
+  const router = options.provider instanceof ModelRouter ? options.provider : undefined;
+  const plugins = new PluginHost({
+    dirs: [join(resolveHomeDir(config), 'plugins'), ...config.plugins.dirs.map(expandHome)],
+    enabled: config.plugins.enabled,
+    uasVersion: UAS_VERSION,
+    hooks,
+    registry: contentRegistry,
+    cwd,
+    ...(router !== undefined ? { registerProvider: (adapter: ProviderAdapter) => void router.register(adapter) } : {}),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  const usesContent = config.ecc.root !== undefined || config.plugins.enabled.length > 0;
+
+  // Loaded once on first use (the ECC import reads ~500 files).
   let inheritedLoad: Promise<InheritedContent | undefined> | undefined;
   const loadInherited = (): Promise<InheritedContent | undefined> => {
     inheritedLoad ??= (async () => {
-      const root = config.ecc.root;
-      if (root === undefined) return undefined;
-      const eccRoot = root.startsWith('~') ? join(homedir(), root.slice(1)) : resolve(cwd, root);
-      if (!existsSync(eccRoot)) throw new Error(`ECC root not found: ${eccRoot} (config "ecc.root")`);
-      const registry = new CapabilityRegistry();
-      await importCapabilities(createEccAdapter(), registry, eccRoot);
-      const content = new InheritedContent(registry, {
+      if (!usesContent) return undefined;
+      await plugins.load();
+      const content = new InheritedContent(contentRegistry, {
         licenseApproved: config.ecc.licenseApproved,
         reviewed: config.ecc.reviewed,
       });
-      if (config.ecc.hooks) {
-        bindEccHooks(hooks, content.list('hook'), { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
+      const root = config.ecc.root;
+      if (root !== undefined) {
+        const eccRoot = expandHome(root);
+        if (!existsSync(eccRoot)) throw new Error(`ECC root not found: ${eccRoot} (config "ecc.root")`);
+        await importCapabilities(createEccAdapter(), contentRegistry, eccRoot);
+        if (config.ecc.hooks) {
+          const eccHooks = content.list('hook').filter((c) => c.source === 'ecc'); // plugin hooks bind on plugin load
+          bindEccHooks(hooks, eccHooks, { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
+        }
       }
       return content;
     })();
@@ -509,9 +532,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     engine: provider,
     hooks,
     inherited: loadInherited,
+    plugins,
     async runTask(runOptions) {
       // Only touch the (async) import when ECC is configured: no extra await on the plain path.
-      const inherited = config.ecc.root === undefined ? undefined : await loadInherited();
+      const inherited = usesContent ? await loadInherited() : undefined;
       const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
       const imported =
         runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
