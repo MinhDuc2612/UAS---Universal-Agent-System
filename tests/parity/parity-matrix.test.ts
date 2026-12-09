@@ -36,12 +36,15 @@ describe('parity matrix (M0 structural gate)', () => {
     expect(matrix).toContain('Parity Summary');
   });
 
-  it('does not falsely mark any row ✅ done without a test reference', () => {
-    const lines = matrix.split('\n');
-    const doneRows = lines.filter((l) => l.includes('✅ done'));
-    // Every ✅-done row must also reference a test path.
+  it('does not mark any row ✅ without a test reference', () => {
+    // Feature rows only: the summary table counts ✅, it does not claim one.
+    const doneRows = matrix
+      .split('## Parity Summary')[0]!
+      .split('\n')
+      .filter((l) => l.startsWith('|') && l.split('|').some((c) => c.trim().startsWith('✅')));
+    expect(doneRows.length).toBeGreaterThan(0);
     for (const row of doneRows) {
-      expect(row, `✅ row without test: ${row}`).toMatch(/test/i);
+      expect(row, `✅ row without test: ${row}`).toMatch(/`[^`]*(tests\/|e2e\/|\.test\.)[^`]*`/);
     }
   });
 });

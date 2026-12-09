@@ -10,6 +10,8 @@
 >
 > **Phase 4 note (2026-12-09)**: SE-001–SE-007 done — inherited content now **runs** in the runtime (agents, commands, skills, rules, hooks, workflows, contexts), proven against the snapshot in `tests/parity/inherited.test.ts`. The EC-006 scan still gates use: 11 capabilities (1 agent, 10 skills) fail it and stay blocked until the user lists them in `ecc.reviewed`. ECC hooks run only with `ecc.hooks: true`.
 
+> **ID sync (2026-12-09)**: §3–§9 Req IDs re-synced to the current UASplan registry (they still used first-draft numbers). `— (no UAS req)` marks an ECC feature no UAS requirement covers yet.
+
 ---
 
 ## 1. Capability Asset Inventory (audit snapshot)
@@ -61,14 +63,14 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | ---------------------- | -------------------------- | -------------- | --------------------------------------- | ------ | ----------------------------------------- |
-| Capability registry | `manifests/` | EC-001 | `src/ecosystem/registry.ts` | ⬜ | `tests/unit/ecosystem/registry.test.ts` |
-| Discovery | `scripts/catalog.js` | EC-002 | `src/ecosystem/discovery.ts` | ⬜ | `tests/unit/ecosystem/discovery.test.ts` |
+| Capability registry | `manifests/` | EC-001 | `src/ecosystem/registry.ts` | ✅ | `tests/unit/registry.test.ts` |
+| Discovery | `scripts/catalog.js` | EC-001 | `src/ecosystem/registry.ts` (`search` by kind, source, language, license, query) + `uas ecc list` | ✅ | `tests/unit/registry.test.ts` + `tests/parity/inherited.test.ts` |
 | Importer (all 7 kinds) | `scripts/agent-convert.js` | EC-003, EC-005 | `src/ecosystem/importer.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
-| Schema validation | `schemas/` | EC-004, EC-006 | `src/ecosystem/validation.ts` | ⬜ | `tests/unit/ecosystem/validation.test.ts` |
-| Provenance tracking | — | EC-006 | `src/ecosystem/provenance.ts` | ⬜ | `tests/unit/ecosystem/provenance.test.ts` |
-| Lifecycle (updates) | `scripts/auto-update.js` | EC-007 | `src/ecosystem/lifecycle.ts` | ⬜ | `tests/unit/ecosystem/lifecycle.test.ts` |
-| Security validation | `tests/security/` | EC-007, SE-001 | `src/ecosystem/security.ts` | ⬜ | `tests/parity/security.test.ts` |
-| Signing | — | EC-007 | `src/ecosystem/signing.ts` | ✅ | `tests/unit/ecosystem/signing.test.ts` |
+| Schema validation | `schemas/` | EC-001, EC-006 | `src/ecosystem/schema.ts` (zod record check on `register`) | ✅ | `tests/unit/ecosystem-validation.test.ts` |
+| Provenance tracking | — | EC-004 | `src/ecosystem/provenance.ts` | ✅ | `tests/unit/registry.test.ts` |
+| Lifecycle (updates) | `scripts/auto-update.js` | EC-008 | `src/ecosystem/lifecycle.ts` | ⬜ | `tests/unit/ecosystem/lifecycle.test.ts` |
+| Security validation | `tests/security/` | EC-006 | `src/ecosystem/validation.ts` (`scanFiles` + activation gate) | ✅ | `tests/unit/ecosystem-validation.test.ts` + `tests/parity/inherited.test.ts` |
+| Signing | — | EC-012 | `src/ecosystem/signing.ts` | ⚠️ | `tests/unit/ecosystem/signing.test.ts` (signing only; quarantine + rollback not built) |
 | ECC adapter | (all of ECC) | EC-003 | `src/ecosystem/adapters/ecc.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
 | gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ⬜ | — |
 | Superpowers adapter | (P2) | EC-010 | `src/ecosystem/adapters/superpowers.ts` | ✅ | `tests/unit/ecosystem/superpowers-adapter.test.ts` |
@@ -84,8 +86,8 @@
 | Sandbox | `docker/` | SG-002 | `src/security/sandbox.ts` | ✅ | `tests/unit/sandbox.test.ts` |
 | Secret rejection (vault) | — | SG-003 | `src/runtime/memory/secret-scanner.ts` | ✅ | `tests/unit/memory.test.ts` |
 | Central policy engine (permissions, delegation, resource limits, approvals) | — | SG-004 | `src/security/policy-engine.ts` | ✅ | `tests/unit/security/policy-engine.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
-| Identity | — | SG-005 | `src/security/identity.ts` | ⬜ | `tests/unit/security/identity.test.ts` |
-| Compliance | — | SG-006 | `src/security/compliance.ts` | ⬜ | `tests/unit/security/compliance.test.ts` |
+| Identity | — | SG-006 | `src/security/identity.ts` | ⬜ | `tests/unit/security/identity.test.ts` |
+| Compliance | — | SG-007 | `src/security/compliance.ts` | ⬜ | `tests/unit/security/compliance.test.ts` |
 | Gates | `scripts/release-approval-gate.js` | SG-008 | `src/security/gates.ts` | ✅ | `tests/unit/gates.test.ts` |
 | Complete audit log (every agent action) | — | SG-012 | `src/security/audit-log.ts` | ✅ | `tests/unit/security/audit-log.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Local privacy filter + DLP (before any cloud call) | — | SG-011 | `src/security/dlp.ts` | ✅ | `tests/unit/security/dlp.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
@@ -100,9 +102,9 @@
 | ----------------- | ------------------------------------ | ---------- | ----------------------------------- | ------ | ------------------------------------------------- |
 | Config system | `config/` | IF-001 | `src/infrastructure/config/` | ✅ | `tests/unit/config.test.ts` |
 | Observability | `scripts/observability-readiness.js` | IF-002 | `src/infrastructure/observability/` | ✅ | `tests/unit/observability/*.test.ts` + `tests/integration/observability.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
-| Notifications | — | IF-003 | `src/infrastructure/notifications/` | ⬜ | `tests/unit/infrastructure/notifications.test.ts` |
-| Distributed infra | — | IF-004 | `src/infrastructure/distributed/` | ⬜ | — |
-| Environment | — | IF-005 | `src/infrastructure/environment/` | ⬜ | `tests/unit/infrastructure/environment.test.ts` |
+| Notifications | — | IF-004 | `src/infrastructure/notifications/` | ⬜ | `tests/unit/infrastructure/notifications.test.ts` |
+| Distributed infra | — | IF-005 | `src/infrastructure/distributed/` | ⬜ | — |
+| Environment | — | IF-006 | `src/infrastructure/environment/` | ⬜ | `tests/unit/infrastructure/environment.test.ts` |
 | Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Offline sync | — | IF-009 | `src/infrastructure/offline-sync/` | ✅ | `tests/integration/offline.test.ts` + `tests/offline/offline-guarantee.test.ts` |
 
@@ -117,10 +119,10 @@
 | Native API | — | IP-004 | `src/interop/api/` | ✅ | `tests/integration/interop/api.test.ts` |
 | Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` + `uas acp` (`src/control/cli/commands/acp.ts`) | ✅ | `tests/integration/interop/zed.test.ts` |
 | Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/cursor.ts` | ⬜ | — |
-| VS Code adapter | `.vscode/` | IP-005 | `src/interop/adapters/vscode.ts` | ⬜ | — |
-| Claude Code adapter | `.claude/` | IP-005 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
-| OpenCode adapter | `.opencode/` | IP-005 | `src/interop/adapters/opencode.ts` | ⬜ | — |
-| Codex adapter | `.codex/` | IP-005 | `src/interop/adapters/codex.ts` | ⬜ | — |
+| VS Code adapter | `.vscode/` | IP-006 | `src/interop/adapters/vscode.ts` | ⬜ | — |
+| Claude Code adapter | `.claude/` | IP-007 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
+| OpenCode adapter | `.opencode/` | IP-008 | `src/interop/adapters/opencode.ts` | ⬜ | — |
+| Codex adapter | `.codex/` | IP-009 | `src/interop/adapters/codex.ts` | ⬜ | — |
 | Compatibility matrix | — | IP-010 | `src/interop/compatibility.ts` (CompatibilityEngine: models × editors × runtime × protocols/versions) | ✅ | `tests/unit/interop/compatibility.test.ts` + `tests/integration/interop/api.test.ts` |
 | Plugin system | `plugins/` | IP-011 | `src/interop/plugins/` | ✅ | `tests/unit/interop/plugins.test.ts` |
 
@@ -132,15 +134,15 @@
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
 | Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ views + keyed `uas serve` + hardware detect (NVIDIA / AMD / Apple / Moore Threads), Resources/Doctor/Cost cards, approval-once gate, provider state, stale banner; advanced views (UASplan CC-004–CC-009: saved agents, routing edit, project/worktrees, workflows with gates, memory vault, run monitor, permissions) | `tests/integration/control/dashboard.test.ts` + `tests/integration/control/dashboard-advanced.test.ts` + `tests/integration/interop/approvals.test.ts` + `dashboard/src/**/*.test.ts(x)` + `dashboard/e2e/` (Playwright) |
-| Status line | `docs/STATUSLINE.md` | CC-003 | `src/control/cli/commands/status.ts` | ⬜ | — |
-| Control pane | `scripts/control-pane.js` | CC-004 | `src/control/cli/commands/control.ts` | ⬜ | — |
-| Work items | `scripts/work-items.js` | CC-005 | `src/control/cli/commands/work-items.ts` | ⬜ | — |
-| Session inspect | `scripts/session-inspect.js` | CC-006 | `src/control/cli/commands/inspect.ts` | ⬜ | — |
-| Doctor | `scripts/doctor.js` | CC-007 | `src/control/cli/commands/doctor.ts` | ⬜ | — |
-| Profile | `scripts/profile.js` | CC-008 | `src/control/cli/commands/profile.ts` | ⬜ | — |
-| Feedback | `scripts/feedback.js` | CC-009 | `src/control/cli/commands/feedback.ts` | ⬜ | — |
-| Welcome | `scripts/welcome.js` | CC-010 | `src/control/cli/commands/welcome.ts` | ⬜ | — |
-| Install | `scripts/install-guided.js`, `install.sh` | CC-011 | `src/control/cli/commands/install.ts` | ⬜ | — |
+| Status line | `docs/STATUSLINE.md` | — (no UAS req) | — | ⬜ | — |
+| Control pane | `scripts/control-pane.js` | — (no UAS req) | — | ⬜ | — |
+| Work items | `scripts/work-items.js` | — (no UAS req) | — | ⬜ | — |
+| Session inspect | `scripts/session-inspect.js` | — (no UAS req) | — | ⬜ | — |
+| Doctor | `scripts/doctor.js` | CC-001 | `src/control/cli/commands/doctor.ts` (`uas doctor`) | ✅ | `tests/integration/control/cli.test.ts` |
+| Profile | `scripts/profile.js` | — (no UAS req) | — | ⬜ | — |
+| Feedback | `scripts/feedback.js` | — (no UAS req) | — | ⬜ | — |
+| Welcome | `scripts/welcome.js` | — (no UAS req) | — | ⬜ | — |
+| Install | `scripts/install-guided.js`, `install.sh` | — (no UAS req) | — | ⬜ | — |
 
 ---
 
@@ -150,9 +152,9 @@
 | ----------------------- | --------------------------------------------------- | ---------- | ------------------------------------------- | ------ | --------------------------------------------------- |
 | Eval harness | `scripts/eval-harness.js`, `examples/eval-harness/` | EV-001 | `src/evaluation/eval-harness.ts` | ⬜ | `tests/integration/evaluation/eval-harness.test.ts` |
 | Benchmarks | — | EV-002 | `src/evaluation/benchmarks.ts` | ⬜ | — |
-| Observability analytics | — | EV-003 | `src/evaluation/observability-analytics.ts` | ⬜ | — |
-| Harness² (meta) | `scripts/gan-harness.sh`, `examples/gan-harness/` | EV-004 | `src/evaluation/harness2/` | ⬜ | — |
-| Agent self-evaluation | `tests/test_agent_self_evaluation.py` | EV-005 | `src/evaluation/self-eval.ts` | ⬜ | — |
+| Observability analytics | — | EV-004 | `src/evaluation/observability-analytics.ts` | ⬜ | — |
+| Harness² (meta) | `scripts/gan-harness.sh`, `examples/gan-harness/` | EV-003 | `src/evaluation/harness2/` | ⬜ | — |
+| Agent self-evaluation | `tests/test_agent_self_evaluation.py` | EV-001 | `src/evaluation/self-eval.ts` | ⬜ | — |
 
 ---
 
@@ -160,13 +162,13 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | ------------------ | --------------------------------- | ---------- | ------------------------------ | ------ | ------------------------------------------ |
-| Artifacts | `examples/` | SE-001 | `src/engineering/artifacts.ts` | ⬜ | `tests/unit/engineering/artifacts.test.ts` |
-| Git integration | `scripts/codex-git-hooks/` | SE-002 | `src/engineering/git.ts` | ⬜ | `tests/unit/engineering/git.test.ts` |
-| TDD | `tests/` (646 upstream tests) | SE-003 | `src/engineering/tdd.ts` | ⬜ | `tests/unit/engineering/tdd.test.ts` |
-| Code review | `scripts/astra-review.js` | SE-004 | `src/engineering/review.ts` | ⬜ | `tests/unit/engineering/review.test.ts` |
-| Plan-PRD pattern | `docs/PLAN-PRD-PATTERN.md` | SE-005 | `src/engineering/plan-prd.ts` | ⬜ | — |
-| Skill development | `docs/SKILL-DEVELOPMENT-GUIDE.md` | SE-006 | `src/engineering/skill-dev.ts` | ⬜ | — |
-| Token optimization | `docs/token-optimization.md` | SE-007 | `src/engineering/token-opt.ts` | ⬜ | — |
+| Artifacts | `examples/` | SE-008 | — | ⬜ | `tests/unit/engineering/artifacts.test.ts` |
+| Git integration | `scripts/codex-git-hooks/` | SE-008 | — | ⬜ | `tests/unit/engineering/git.test.ts` |
+| TDD | `tests/` (646 upstream tests) | SE-009 | inherited `tdd-workflow` skill (scan-blocked until listed in `ecc.reviewed`); native SE-009 not built | ⚠️ | `tests/parity/inherited.test.ts` |
+| Code review | `scripts/astra-review.js` | SE-010 | inherited `code-review` command + `orch-review` workflow; native SE-010 not built | ⚠️ | `tests/parity/inherited.test.ts` |
+| Plan-PRD pattern | `docs/PLAN-PRD-PATTERN.md` | SE-002 | inherited `plan-prd` command (`uas ecc command plan-prd`) | ✅ | `tests/parity/inherited.test.ts` |
+| Skill development | `docs/SKILL-DEVELOPMENT-GUIDE.md` | SE-002 | inherited `skill-create` command (`uas ecc command skill-create`) | ✅ | `tests/parity/inherited.test.ts` |
+| Token optimization | `docs/token-optimization.md` | SE-003 | inherited `token-budget-advisor` skill | ✅ | `tests/parity/inherited.test.ts` |
 
 ---
 
@@ -189,18 +191,18 @@
 
 ## Parity Summary
 
-| Category | Total Features | ✅ Done | 🔄 In Progress | ⬜ Not Started | ❌ Not Supported |
-| ------------------------- | -------------- | ------- | -------------- | -------------- | ---------------- |
-| Capability Assets | 12 | 7 | 0 | 5 | 0 |
-| Runtime & Providers | 15 | 14 | 0 | 1 | 0 |
-| Ecosystem & Import | 12 | 4 | 0 | 8 | 0 |
-| Security & Governance | 10 | 8 | 0 | 2 | 0 |
-| Infrastructure | 7 | 4 | 0 | 3 | 0 |
-| Interoperability | 11 | 5 | 0 | 6 | 0 |
-| Control Center | 11 | 2 | 0 | 9 | 0 |
-| Evaluation | 5 | 0 | 0 | 5 | 0 |
-| Software Engineering | 7 | 0 | 0 | 7 | 0 |
-| Intelligence (beyond ECC) | 10 | 9 | 0 | 1 | 0 |
-| **Total** | **95** | **52** | **0** | **43** | **0** |
+| Category | Total Features | ✅ Done | ⚠️ Partial | 🔄 In Progress | ⬜ Not Started | ❌ Not Supported |
+| ------------------------- | -------------- | ------- | ---------- | -------------- | -------------- | ---------------- |
+| Capability Assets | 12 | 7 | 1 | 0 | 4 | 0 |
+| Runtime & Providers | 17 | 16 | 0 | 0 | 1 | 0 |
+| Ecosystem & Import | 12 | 8 | 1 | 0 | 3 | 0 |
+| Security & Governance | 11 | 9 | 0 | 0 | 2 | 0 |
+| Infrastructure | 7 | 4 | 0 | 0 | 3 | 0 |
+| Interoperability | 11 | 6 | 0 | 0 | 5 | 0 |
+| Control Center | 11 | 3 | 0 | 0 | 8 | 0 |
+| Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
+| Software Engineering | 7 | 3 | 2 | 0 | 2 | 0 |
+| Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
+| **Total** | **103** | **65** | **4** | **0** | **34** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

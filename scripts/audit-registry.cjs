@@ -93,10 +93,10 @@ console.log(
 console.log(`\n[8] P0 requirements (${counts.P0}):`);
 reqs.filter((r) => r.pri === 'P0').forEach((r) => console.log(`    ${r.id}: ${r.name} [deps: ${r.deps}]`));
 
-// 9. Status check — ensure none falsely marked complete
+// 9. Status check — what is marked complete
 const markedDone = reqs.filter((r) => r.status.includes('✅'));
 console.log(
-  `\n[9] Marked complete (✅): ${markedDone.length === 0 ? 'NONE (correct — nothing implemented yet)' : 'WARNING: ' + markedDone.map((r) => r.id).join(',')}`
+  `\n[9] Marked complete (✅): ${markedDone.length}/${reqs.length}: ${markedDone.map((r) => r.id).join(',')}`
 );
 
 // 10. 646 tests misrepresentation check
