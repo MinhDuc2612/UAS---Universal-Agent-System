@@ -63,6 +63,31 @@ export const UasConfigSchema = z.object({
       z.enum(['redact', 'block', 'allow'])
     )
     .default({}),
+  /**
+   * Inherited ECC content (SE-001–SE-007): a local ECC checkout to import
+   * agents, commands, skills, rules, hooks, workflows and contexts from.
+   */
+  ecc: z
+    .object({
+      root: z.string().optional(),
+      /** Run ECC hook commands on runtime events (SE-005). Off by default: they are shell commands. */
+      hooks: z.boolean().default(false),
+      /** Use content whose license needs approval (EC-005). */
+      licenseApproved: z.boolean().default(false),
+      /** Capability ids you read and allow although the EC-006 scan flagged them (e.g. `ecc/skill/tdd-workflow`). */
+      reviewed: z.array(z.string()).default([]),
+    })
+    .default({ hooks: false, licenseApproved: false, reviewed: [] }),
+  /** Plugins (IP-011). Nothing loads unless its id is listed: a plugin is code that runs inside UAS. */
+  plugins: z
+    .object({
+      enabled: z.array(z.string()).default([]),
+      /** Extra plugin directories, after `<homeDir>/plugins`. */
+      dirs: z.array(z.string()).default([]),
+    })
+    .default({ enabled: [], dirs: [] }),
+  /** Low-end hardware mode (IN-019): detect it, force it on, or turn it off. */
+  lowEnd: z.enum(['auto', 'on', 'off']).default('auto'),
 });
 
 export type UasConfig = z.infer<typeof UasConfigSchema>;

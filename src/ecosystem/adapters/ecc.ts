@@ -257,7 +257,8 @@ export class EccAdapter implements CapabilityAdapter {
     // commands/rules/contexts have no `name` field — derive from the path.
     // A rule pack is `rules/<name>` (name is the pack, not a file extension).
     const base = kind === 'rule' ? sourcePath.slice('rules/'.length) : basename(sourcePath);
-    return base.replace(/\.(md|js)$/, '');
+    // `orch-review.workflow.js` → `orch-review` (the name its `meta` uses).
+    return base.replace(/(\.workflow)?\.js$|\.md$/, '');
   }
 
   private descriptionFor(

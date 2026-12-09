@@ -25,6 +25,7 @@ import { modelsCommand } from './commands/models.js';
 import { knowledgeCommand } from './commands/knowledge.js';
 import { promptsCommand } from './commands/prompts.js';
 import { compatCommand } from './commands/compat.js';
+import { eccCommand } from './commands/ecc.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
@@ -182,6 +183,7 @@ export function createCli(): UasCli {
     .register(knowledgeCommand)
     .register(promptsCommand)
     .register(compatCommand)
+    .register(eccCommand)
     .register(doctorCommand)
     .register(acpCommand)
     .register(serveCommand)

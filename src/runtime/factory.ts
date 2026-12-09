@@ -16,8 +16,8 @@ import type { BudgetLimits, BudgetUsage } from '../infrastructure/resource-cost/
 import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
-import { ContextManager, type ContextManagerOptions } from './context-manager.js';
-import { ToolExecutor, type Approver, type Executor } from './tool-executor.js';
+import { CONTEXT_PROFILES, ContextManager, type ContextManagerOptions } from './context-manager.js';
+import { ToolExecutor, ToolSubsetExecutor, type Approver, type Executor } from './tool-executor.js';
 import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
@@ -50,6 +50,15 @@ import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
 import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
+import { existsSync } from 'node:fs';
+import { HooksEngine } from '../infrastructure/hooks/index.js';
+import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
+import { CapabilityRegistry } from '../ecosystem/registry.js';
+import { createEccAdapter } from '../ecosystem/adapters/ecc.js';
+import { importCapabilities } from '../ecosystem/importer.js';
+import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
+import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
+import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
 
 /** The UAS version reported by the runtime (used by the compatibility engine). */
 export const UAS_VERSION = '0.1.0';
@@ -83,8 +92,28 @@ export interface RunTaskOptions {
   readonly executor?: Executor | undefined;
   /** Cancellation signal; an aborted run stops with `stopReason: 'cancelled'`. */
   readonly signal?: AbortSignal | undefined;
-  /** Saved agent id (CC-004): its model, profile, prompt and iteration cap apply. Explicit options win. */
+  /**
+   * Saved agent id (CC-004): its model, profile, prompt and iteration cap apply.
+   * Or an imported agent (SE-001, e.g. `ecc:code-reviewer`): its prompt and tool list apply.
+   * Explicit options win.
+   */
   readonly agent?: string | undefined;
+  /** Context profile (SE-007). An imported ECC context of the same name supplies its prompt. */
+  readonly profile?: ProfileName | undefined;
+  /** Imported skills to load into the system prompt (SE-003), e.g. `ecc:tdd-workflow`. */
+  readonly skills?: readonly string[] | undefined;
+  /** Imported rule packs to apply to the system prompt (SE-004), e.g. `ecc:common`. */
+  readonly rules?: readonly string[] | undefined;
+}
+
+/** Options for running an imported workflow (SE-006). */
+export interface WorkflowRunOptions {
+  /** Model for the workflow's agents. */
+  readonly model?: UasId;
+  /** Progress lines from the script's `log()`. */
+  readonly log?: (message: string) => void;
+  /** Max agents at once. Default 4. */
+  readonly concurrency?: number;
 }
 
 /** The composed runtime surface shared by the API, CLI, and MCP server. */
@@ -119,6 +148,12 @@ export interface UasRuntime {
   readonly compat: CompatibilityEngine;
   /** The inference engine (budgeted) — used for RAG `ask` and other model calls. */
   readonly engine: InferenceEngine;
+  /** Lifecycle hooks (IF-003), fired around runs and tool calls. Plugins and ECC hooks register here. */
+  readonly hooks: HooksEngine;
+  /** Imported ECC content (SE-001–SE-007), loaded on first use from `ecc.root`. Undefined when not set. */
+  inherited(): Promise<InheritedContent | undefined>;
+  /** Run an imported workflow (SE-006) with `args`. Resolves to what the workflow returns. */
+  runWorkflow(ref: string, args: unknown, options?: WorkflowRunOptions): Promise<unknown>;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -423,7 +458,40 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   // runtime's offered capabilities and protocol versions, and surfaces gaps.
   const compat = createCompatibilityEngine({ version: UAS_VERSION });
 
-  return {
+  // IF-003: lifecycle hooks, fired around every run and tool call.
+  const hooks = new HooksEngine();
+  let currentSession: string | undefined;
+
+  // SE-001–SE-007: imported ECC content, loaded once on first use (the import reads ~500 files).
+  let inheritedLoad: Promise<InheritedContent | undefined> | undefined;
+  const loadInherited = (): Promise<InheritedContent | undefined> => {
+    inheritedLoad ??= (async () => {
+      const root = config.ecc.root;
+      if (root === undefined) return undefined;
+      const eccRoot = root.startsWith('~') ? join(homedir(), root.slice(1)) : resolve(cwd, root);
+      if (!existsSync(eccRoot)) throw new Error(`ECC root not found: ${eccRoot} (config "ecc.root")`);
+      const registry = new CapabilityRegistry();
+      await importCapabilities(createEccAdapter(), registry, eccRoot);
+      const content = new InheritedContent(registry, {
+        licenseApproved: config.ecc.licenseApproved,
+        reviewed: config.ecc.reviewed,
+      });
+      if (config.ecc.hooks) {
+        bindEccHooks(hooks, content.list('hook'), { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
+      }
+      return content;
+    })();
+    return inheritedLoad;
+  };
+  const needInherited = async (): Promise<InheritedContent> => {
+    const content = await loadInherited();
+    if (content === undefined) {
+      throw new Error('No ECC content: set "ecc": { "root": "<path to an ECC checkout>" } in ~/.uas/config.json');
+    }
+    return content;
+  };
+
+  const runtime: UasRuntime = {
     config,
     cwd,
     storage,
@@ -439,28 +507,75 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     prompts,
     compat,
     engine: provider,
+    hooks,
+    inherited: loadInherited,
     async runTask(runOptions) {
-      const agent = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
-      if (runOptions.agent !== undefined && agent === undefined) throw new Error(`Unknown agent "${runOptions.agent}"`);
-      const model = runOptions.model ?? agent?.model ?? DEFAULT_MODEL;
-      const maxIterations = runOptions.maxIterations ?? agent?.maxIterations;
-      // Continuing a session: seed the model context with its prior turns so
-      // the conversation carries over (CLI chat, API, editor sessions).
+      // Only touch the (async) import when ECC is configured: no extra await on the plain path.
+      const inherited = config.ecc.root === undefined ? undefined : await loadInherited();
+      const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
+      const imported =
+        runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
+          ? inherited.agent(runOptions.agent)
+          : undefined;
+      if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
+        throw new Error(`Unknown agent "${runOptions.agent}"`);
+      }
+      const model = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+      const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
+      const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
+
+      // System prompt: the agent's own, else the configured one, else the
+      // profile's (an imported ECC context replaces the built-in, SE-007); then
+      // imported rule packs (SE-004) and skills (SE-003).
+      const extras: string[] = [];
+      if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
+        const content = await needInherited();
+        if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
+        for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
+      }
+      const basePrompt =
+        saved?.systemPrompt ??
+        imported?.systemPrompt ??
+        options.context?.systemPrompt ??
+        inherited?.context(profile) ??
+        CONTEXT_PROFILES[profile].systemPrompt;
       const context = new ContextManager({
         ...options.context,
-        ...(agent !== undefined ? { profile: agent.profile } : {}),
-        ...(agent?.systemPrompt !== undefined ? { systemPrompt: agent.systemPrompt } : {}),
+        profile,
+        systemPrompt: [basePrompt, ...extras].join('\n\n'),
+        beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
       });
+      // Continuing a session: seed the model context with its prior turns so
+      // the conversation carries over (CLI chat, API, editor sessions).
+      let resumed = false;
       if (runOptions.sessionId !== undefined) {
         const prior = sessions.getSession(runOptions.sessionId);
-        if (prior !== undefined && prior.messages.length > 0) context.setMessages([...prior.messages]);
+        if (prior !== undefined && prior.messages.length > 0) {
+          context.setMessages([...prior.messages]);
+          resumed = true;
+        }
       }
+      currentSession = runOptions.sessionId;
+      if (!resumed && hooks.countFor('SessionStart') > 0) {
+        await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
+      }
+      const submit =
+        hooks.countFor('UserPromptSubmit') > 0
+          ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
+          : undefined;
+      if (submit?.aborted === true) {
+        const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
+        throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
+      }
+      // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
+      const base = runOptions.executor ?? executor;
+      const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
       // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
       const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
       const loop = new AgentLoop({
         provider,
         executor: new TracingExecutor({
-          executor: runOptions.executor ?? executor,
+          executor: new HookedExecutor(scoped, hooks),
           tracer: observer.tracer,
           risk: observer.risk,
           audit,
@@ -497,8 +612,30 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         throw err;
       }
       observer.end(result.ok, result.error);
+      if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
       runOptions.onEvent?.({ type: 'result', result });
       return result;
+    },
+    async runWorkflow(ref, args, workflow = {}) {
+      const content = await needInherited();
+      const source = (content.find('workflow', ref).payload as { source: string }).source;
+      return runWorkflowScript(source, args, {
+        concurrency: workflow.concurrency ?? 4,
+        ...(workflow.log !== undefined ? { log: workflow.log } : {}),
+        agent: async (prompt, agentOptions) => {
+          const task =
+            agentOptions.schema === undefined
+              ? prompt
+              : `${prompt}\n\nReply with only a JSON object that follows this JSON Schema:\n${JSON.stringify(agentOptions.schema)}`;
+          const result = await runtime.runTask({
+            task,
+            ...(agentOptions.agentType !== undefined ? { agent: agentOptions.agentType } : {}),
+            ...(workflow.model !== undefined ? { model: workflow.model } : {}),
+          });
+          if (!result.ok) return null;
+          return agentOptions.schema === undefined ? result.finalText : (parseJsonReply(result.finalText) ?? null);
+        },
+      });
     },
     listProviders() {
       const p = options.provider;
@@ -515,7 +652,9 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       return { used: policy.resourceUsage, limits: policy.resourceLimits };
     },
     close() {
+      void hooks.emit('SessionEnd', {});
       storage.close();
     },
   };
+  return runtime;
 }
