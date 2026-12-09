@@ -15,10 +15,12 @@
  *   GET/POST /api/v1/admin/killswitch {engaged?: false, reason?} — emergency stop (SG-016)
  *
  * Every route here needs the `admin` permission (checked by the server before
- * dispatch, see `requiredPermission`), except `/api/v1/me`.
+ * dispatch, see `requiredPermission`), except `/api/v1/me` and
+ * `GET /api/v1/org/policy` (read: every member pulls the org policy, SG-017).
  */
-import type { UasRuntime } from '../../runtime/factory.js';
+import { resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { IdentityError, isRole, type IdentityStore, type Principal } from '../../security/identity.js';
+import { OrgPolicyError, installOrgPolicy, storedOrgPolicy } from '../../security/org-policy.js';
 
 export interface Reply {
   readonly status: number;
@@ -85,6 +87,34 @@ export async function adminRoute(
       ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
     });
     return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
+  }
+
+  // SG-017: members pull the signed org policy; admins publish a new signed version.
+  if (path === '/api/v1/org/policy' && method === 'GET') {
+    const bundle = storedOrgPolicy(resolveHomeDir(ctx.runtime.config));
+    return bundle !== undefined
+      ? { status: 200, body: bundle }
+      : { status: 404, body: { error: 'No org policy published' } };
+  }
+  if (path === '/api/v1/admin/org-policy' && method === 'POST') {
+    const publicKey = ctx.runtime.config.orgPolicy.publicKey;
+    if (publicKey === undefined) {
+      return { status: 409, body: { error: 'Set orgPolicy.publicKey in the server config first' } };
+    }
+    try {
+      const result = installOrgPolicy(await ctx.body(), {
+        homeDir: resolveHomeDir(ctx.runtime.config),
+        publicKey,
+        audit: ctx.runtime.audit,
+        actor,
+        source: 'api',
+      });
+      if (result.installed) ctx.runtime.reloadPolicy();
+      return { status: result.installed ? 201 : 200, body: result };
+    } catch (err) {
+      if (err instanceof OrgPolicyError) return { status: 400, body: { error: err.message } };
+      throw err;
+    }
   }
 
   // SG-016: emergency stop for every agent on this machine (all users, all projects).

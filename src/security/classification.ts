@@ -187,8 +187,9 @@ export class FileClassifier {
   }
 
   /** Record a blocked outbound call (feeds alerts, SG-015). */
-  recordBlock(destination: string, leaks: readonly ClassifiedLeak[]): void {
+  recordBlock(destination: string, leaks: readonly ClassifiedLeak[], actor?: string): void {
     this.audit?.record({
+      ...(actor !== undefined ? { actor } : {}),
       action: 'classification.block',
       target: destination,
       outcome: 'denied',
@@ -210,14 +211,14 @@ export function registerClassifier(classifier: FileClassifier): () => void {
 }
 
 /** Restricted files quoted in an outbound model request body (all active projects). */
-export function classifiedLeaks(body: unknown, destination: string): ClassifiedLeak[] {
+export function classifiedLeaks(body: unknown, destination: string, actor?: string): ClassifiedLeak[] {
   if (active.size === 0) return [];
   const text = collectStrings(body).join('\n');
   const leaks: ClassifiedLeak[] = [];
   for (const c of active) {
     const found = c.leaks(text);
     if (found.length > 0) {
-      c.recordBlock(destination, found);
+      c.recordBlock(destination, found, actor);
       leaks.push(...found);
     }
   }

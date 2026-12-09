@@ -27,7 +27,8 @@ import type { PermissionRule } from '../security/permissions.js';
 import { AuditLog, defaultAuditDir } from '../security/audit-log.js';
 import { createPolicyEngine, PolicyFileSchema, type PolicyEngine } from '../security/policy-engine.js';
 import { DlpFilter } from '../security/dlp.js';
-import { isLocalDestination, ResidencyGuard, residencyFetch, urlOrigin } from '../security/residency.js';
+import { isLocalDestination, ResidencyGuard, urlOrigin } from '../security/residency.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RunObserver } from '../infrastructure/observability/observer.js';
 import { TracingExecutor } from '../infrastructure/observability/tracing-executor.js';
 import type { FetchFn } from '../intelligence/providers/http.js';
@@ -38,6 +39,9 @@ import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
 import { KillSwitch } from '../security/kill-switch.js';
+import { AlertCenter, alertChannels } from '../security/alerts.js';
+import { orgPolicyLayer } from '../security/org-policy.js';
+import { SiemExporter } from '../infrastructure/siem.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import {
   AnthropicAdapter,
@@ -153,6 +157,8 @@ export interface UasRuntime {
   readonly killSwitch: KillSwitch;
   /** SG-013: this project's file classification. */
   readonly classifier: FileClassifier;
+  /** SG-015: security alerts (forbidden transmissions, export failures). */
+  readonly alerts: AlertCenter;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -161,6 +167,8 @@ export interface UasRuntime {
   listModels(): Promise<readonly ModelInfo[]>;
   /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
   usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
+  /** Re-read policy files (user, project, org) into the running policy engine (SG-017). */
+  reloadPolicy(): void;
   /** The Local Model Hub (IN-010): manage local models across engines. */
   readonly modelHub: ModelHub;
   /** The knowledge base (IN-011): ingest + hybrid search + RAG over local docs. */
@@ -245,10 +253,15 @@ export function runtimePolicy(
   audit?: AuditLog,
   classify?: (path: string) => string
 ): PolicyEngine {
+  // SG-017: the signed org policy (when installed) is one more layer; most restrictive wins.
+  const org = orgPolicyLayer(resolveHomeDir(config), config.orgPolicy.publicKey);
   return createPolicyEngine({
     cwd,
     globalDir: resolveHomeDir(config),
-    layers: [{ name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) }],
+    layers: [
+      ...(org !== undefined ? [org] : []),
+      { name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) },
+    ],
     ...(audit !== undefined ? { audit } : {}),
     ...(classify !== undefined ? { classify } : {}),
   });
@@ -260,11 +273,16 @@ export function runtimePolicy(
  * machine goes through the DLP filter first.
  */
 export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: FetchFn = fetch): FetchFn {
-  return residencyFetch(residency, async (url, init) => {
+  return async (url, init) => {
+    // The user of the run making this call (SG-015 alerts name who tried to send data).
+    const actor = runContext.getStore()?.actor;
+    const who = actor !== undefined ? { actor } : {};
+    const decision = residency.checkOutbound(url, who);
+    if (!decision.allowed) throw { code: 'unknown', message: decision.reason, retryable: false };
     if (init?.body === undefined || isLocalDestination(url)) return inner(url, init);
     const body: unknown = JSON.parse(init.body);
     // SG-013: text from a secret (or confidential) file never leaves the machine.
-    const leaks = classifiedLeaks(body, urlOrigin(url) ?? url);
+    const leaks = classifiedLeaks(body, urlOrigin(url) ?? url, actor);
     if (leaks.length > 0) {
       throw {
         code: 'unknown',
@@ -274,7 +292,7 @@ export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: F
           `(${leaks.map((l) => `${l.path}: ${l.level}`).join(', ')}). Use a local model for this work.`,
       };
     }
-    const result = dlp.checkOutbound(body, { destination: urlOrigin(url) ?? url });
+    const result = dlp.checkOutbound(body, { destination: urlOrigin(url) ?? url, ...who });
     if (result.blocked) {
       const kinds = [...new Set(result.findings.map((f) => f.category).filter((c) => dlp.actionFor(c) === 'block'))];
       throw {
@@ -286,8 +304,51 @@ export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: F
       };
     }
     return inner(url, result.decision === 'redact' ? { ...init, body: JSON.stringify(result.value) } : init);
-  });
+  };
 }
+
+/** One alert center + SIEM export per audit log (workspace runtimes share the server's log). */
+const watchers = new WeakMap<AuditLog, { alerts: AlertCenter; users: number; stop: () => void }>();
+
+function securityWatchers(audit: AuditLog, config: UasConfig, cwd: string): { alerts: AlertCenter; stop: () => void } {
+  let w = watchers.get(audit);
+  if (w === undefined) {
+    const alerts = new AlertCenter({
+      audit,
+      channels: alertChannels(config.alerts.channels, join(cwd, '.uas', 'alerts.jsonl')),
+    });
+    const stopAlerts = alerts.watch();
+    const stopSiem =
+      config.siem.length > 0 ? new SiemExporter({ targets: config.siem, alerts }).watch(audit) : () => undefined;
+    w = {
+      alerts,
+      users: 0,
+      stop: () => {
+        stopAlerts();
+        stopSiem();
+      },
+    };
+    watchers.set(audit, w);
+  }
+  const entry = w;
+  entry.users += 1;
+  let stopped = false;
+  return {
+    alerts: entry.alerts,
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      entry.users -= 1;
+      if (entry.users === 0) {
+        entry.stop();
+        watchers.delete(audit);
+      }
+    },
+  };
+}
+
+/** Who a run acts for, visible to the model fetch deep below the agent loop. */
+export const runContext = new AsyncLocalStorage<{ readonly actor?: string }>();
 
 /**
  * IF-008: refuse a model call once a `resourceLimits` limit from policy.json
@@ -544,9 +605,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   });
   const unregisterClassifier = registerClassifier(classifier);
   const killSwitch = options.killSwitch ?? new KillSwitch({ dir: resolveHomeDir(config), audit });
-  const policy = runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit, (p) =>
-    classifier.levelOf(p)
-  );
+  const { alerts, stop: stopWatching } = securityWatchers(audit, config, cwd);
+  const buildPolicy = (): PolicyEngine =>
+    runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit, (p) => classifier.levelOf(p));
+  const policy = buildPolicy();
   // SE-011 strict mode: short command timeout, no environment passthrough.
   const strict = policy.effective.mode === 'strict';
   const provider = withBudget(options.provider, policy);
@@ -773,7 +835,9 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     observer.start(runOptions.task.slice(0, 200));
     let result: AgentResult;
     try {
-      result = await loop.run(runOptions.task);
+      result = await runContext.run(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}, () =>
+        loop.run(runOptions.task)
+      );
     } catch (err) {
       observer.end(false, String(err));
       throw err;
@@ -798,6 +862,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     audit,
     killSwitch,
     classifier,
+    alerts,
     modelHub,
     knowledge,
     prompts,
@@ -848,12 +913,16 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       if ('listModels' in p) return (p as ProviderAdapter).listModels();
       return [];
     },
+    reloadPolicy() {
+      policy.reload(buildPolicy().effective);
+    },
     usage() {
       return { used: policy.resourceUsage, limits: policy.resourceLimits };
     },
     close() {
       void hooks.emit('SessionEnd', {});
       unregisterClassifier();
+      stopWatching();
       storage.close();
     },
   };

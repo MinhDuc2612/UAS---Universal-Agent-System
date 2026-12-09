@@ -552,7 +552,7 @@ export class UasApiServer {
       return sendJson(res, 403, { error: `Your role (${principal.user.role}) cannot ${needed} here` });
     }
 
-    if (path === '/api/v1/me' || path.startsWith('/api/v1/admin/')) {
+    if (path === '/api/v1/me' || path === '/api/v1/org/policy' || path.startsWith('/api/v1/admin/')) {
       const ctx: AdminContext = {
         runtime: this.runtime,
         principal,

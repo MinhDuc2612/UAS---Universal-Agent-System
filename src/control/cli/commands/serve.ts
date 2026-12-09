@@ -25,7 +25,8 @@ import { UasApiServer } from '../../../interop/api/server.js';
 import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
 import type { ApiServerOptions } from '../../../interop/api/server.js';
-import { buildProviderRouter, createRuntime, type UasRuntime } from '../../../runtime/factory.js';
+import { buildProviderRouter, createRuntime, resolveHomeDir, type UasRuntime } from '../../../runtime/factory.js';
+import { pullOrgPolicy } from '../../../security/org-policy.js';
 import { IdentityStore, type Workspace } from '../../../security/identity.js';
 import { OidcClient } from '../../../security/oidc.js';
 
@@ -34,6 +35,33 @@ import { OidcClient } from '../../../security/oidc.js';
  * one runtime per shared workspace project (same storage, audit, and approvals
  * as the main runtime, so sessions and the audit trail stay in one place).
  */
+/**
+ * SG-017: with `orgPolicy.url` set, pull the org policy now and every 15 min,
+ * so a published update reaches this instance without a restart. The policy
+ * running server applies it at once (runtime.reloadPolicy).
+ */
+function keepOrgPolicyFresh(runtime: UasRuntime, ctx: CliContext): () => void {
+  const { url, publicKey } = ctx.config.orgPolicy;
+  if (url === undefined || publicKey === undefined) return () => undefined;
+  const pull = (): void =>
+    void pullOrgPolicy(url, {
+      homeDir: resolveHomeDir(ctx.config),
+      publicKey,
+      audit: runtime.audit,
+      actor: 'org-policy-sync',
+      ...(process.env.UAS_ORG_TOKEN ? { token: process.env.UAS_ORG_TOKEN } : {}),
+    })
+      .then((r) => {
+        if (!r.installed) return;
+        runtime.reloadPolicy();
+        ctx.out(`Org policy v${r.version} installed and applied.`);
+      })
+      .catch((err: unknown) => ctx.err(`Org policy pull failed: ${err instanceof Error ? err.message : String(err)}`));
+  pull();
+  const timer = setInterval(pull, 15 * 60_000).unref();
+  return () => clearInterval(timer);
+}
+
 export function serverModeOptions(
   runtime: UasRuntime,
   ctx: CliContext,
@@ -129,6 +157,7 @@ export const serveCommand: Command = {
       if (effectiveStaticDir !== undefined) ctx.out(`UAS dashboard:  ${base}/#token=${apiKey}`);
       if (!process.env.UAS_API_KEY) ctx.out('Key is new each start; set UAS_API_KEY to keep one.');
       ctx.out('Press Ctrl+C to stop.');
+      const stopPull = keepOrgPolicyFresh(runtime, ctx);
 
       // Run until SIGINT/SIGTERM.
       await new Promise<void>((r) => {
@@ -136,6 +165,7 @@ export const serveCommand: Command = {
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
       });
+      stopPull();
       return 0;
     } finally {
       await server.close();

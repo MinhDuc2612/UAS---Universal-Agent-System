@@ -217,9 +217,7 @@ export const UasConfigSchema = z.object({
   /** IF-012: the Ed25519 public key (PEM) offline update files must be signed with. */
   updates: z.object({ publicKey: z.string().optional() }).default({}),
   /** SG-013: may `confidential` files go to a cloud model? (`secret` never may.) */
-  classification: z
-    .object({ confidentialToCloud: z.boolean().default(false) })
-    .default({ confidentialToCloud: false }),
+  classification: z.object({ confidentialToCloud: z.boolean().default(false) }).default({ confidentialToCloud: false }),
 });
 
 export type UasConfig = z.infer<typeof UasConfigSchema>;

@@ -357,11 +357,11 @@ export interface PolicyEngineOptions {
  * and delegation constraints, and records denials to the SG-012 audit log.
  */
 export class PolicyEngine {
-  private readonly policy: EffectivePolicy;
-  private readonly layers: readonly { readonly name: string; readonly engine: PermissionEngine }[];
+  private policy: EffectivePolicy;
+  private layers: readonly { readonly name: string; readonly engine: PermissionEngine }[];
   private readonly budget: ResourceBudget;
-  private readonly gates: SecurityGates;
-  private readonly delegation: DelegationPolicy;
+  private gates: SecurityGates;
+  private delegation: DelegationPolicy;
   private readonly audit: AuditLog | undefined;
   private readonly actor: string | undefined;
   private readonly classify: ((path: string) => string) | undefined;
@@ -379,6 +379,18 @@ export class PolicyEngine {
     this.audit = options.audit;
     this.actor = options.actor;
     this.classify = options.classify;
+  }
+
+  /**
+   * Swap in a newly merged policy (e.g. a new org policy, SG-017) without a
+   * restart. Resource usage so far is kept; earlier approvals are cleared (asked again); resource limits
+   * stay as started (ponytail: re-read limits too if org policies start setting budgets).
+   */
+  reload(policy: EffectivePolicy): void {
+    this.policy = policy;
+    this.layers = policy.layers.map((l) => ({ name: l.name, engine: new PermissionEngine(l.rules) }));
+    this.gates = new SecurityGates({}, policy.protectedConfigs, policy.gatedOps);
+    this.delegation = policy.delegation;
   }
 
   /** The merged policy this engine enforces (read-only view for the dashboard). */
