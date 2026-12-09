@@ -95,14 +95,21 @@ describe('Server mode over HTTP (IF-011)', () => {
   const runTask = async (who: string, body: Record<string, unknown>) => {
     const started = await call(who, 'POST', '/api/v1/tasks', body);
     if (started.status !== 202) return started;
-    await (await fetch(`${base}${started.json['stream']}`, { headers: { authorization: `Bearer ${keys[who]}` } })).text();
+    await (
+      await fetch(`${base}${started.json['stream']}`, { headers: { authorization: `Bearer ${keys[who]}` } })
+    ).text();
     return started;
   };
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'uas-server-mode-'));
     const storage = createStorage({ backend: 'memory' });
-    runtime = createRuntime({ provider: mockProvider({ responses: many(20) }), cwd: root, storage, memoryRoot: join(root, 'mem') });
+    runtime = createRuntime({
+      provider: mockProvider({ responses: many(20) }),
+      cwd: root,
+      storage,
+      memoryRoot: join(root, 'mem'),
+    });
     identity = new IdentityStore({ storage, audit: runtime.audit });
     org = identity.createOrg('Acme');
     for (const [name, role] of [
@@ -153,9 +160,21 @@ describe('Server mode over HTTP (IF-011)', () => {
     const ws = (await call('admin', 'POST', '/api/v1/admin/workspaces', { name: 'shop' })).json['workspace'];
     const team = (await call('admin', 'POST', '/api/v1/admin/teams', { name: 'core' })).json['team'];
     await call('admin', 'POST', `/api/v1/admin/teams/${team.id}/members`, { userId: users['bob']!.id });
-    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, { kind: 'team', id: team.id, role: 'developer' });
-    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, { kind: 'user', id: users['alice']!.id, role: 'developer' });
-    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, { kind: 'user', id: users['vic']!.id, role: 'viewer' });
+    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, {
+      kind: 'team',
+      id: team.id,
+      role: 'developer',
+    });
+    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, {
+      kind: 'user',
+      id: users['alice']!.id,
+      role: 'developer',
+    });
+    await call('admin', 'POST', `/api/v1/admin/workspaces/${ws.id}/members`, {
+      kind: 'user',
+      id: users['vic']!.id,
+      role: 'viewer',
+    });
 
     const started = await runTask('alice', { task: 'start shared work', workspaceId: ws.id });
     const sessionId = started.json['sessionId'] as string;
@@ -164,7 +183,9 @@ describe('Server mode over HTTP (IF-011)', () => {
     expect(runtime.sessions.getSession(sessionId)!.messages.length).toBe(4);
     expect((await call('vic', 'GET', `/api/v1/sessions/${sessionId}`)).status).toBe(200);
     expect((await call('bob', 'DELETE', `/api/v1/sessions/${sessionId}`)).status).toBe(404); // only owner/admin
-    expect((await call('alice', 'GET', '/api/v1/me')).json['workspaces']).toEqual([{ id: ws.id, name: 'shop', role: 'developer' }]);
+    expect((await call('alice', 'GET', '/api/v1/me')).json['workspaces']).toEqual([
+      { id: ws.id, name: 'shop', role: 'developer' },
+    ]);
   });
 
   it('admin manages users and roles over the API; role changes are audited', async () => {
@@ -177,8 +198,14 @@ describe('Server mode over HTTP (IF-011)', () => {
     await call('admin', 'POST', `/api/v1/admin/users/${carol.id}`, { role: 'developer' });
     expect((await runTask('carol', { task: 'now allowed' })).status).toBe(202);
     const changes = (await call('admin', 'GET', '/api/v1/admin/audit?action=role.change')).json['entries'];
-    expect(changes[0]).toMatchObject({ actor: users['admin']!.id, target: carol.id, context: { from: 'viewer', to: 'developer' } });
-    expect((await call('admin', 'POST', `/api/v1/admin/users/${users['admin']!.id}`, { role: 'viewer' })).status).toBe(409);
+    expect(changes[0]).toMatchObject({
+      actor: users['admin']!.id,
+      target: carol.id,
+      context: { from: 'viewer', to: 'developer' },
+    });
+    expect((await call('admin', 'POST', `/api/v1/admin/users/${users['admin']!.id}`, { role: 'viewer' })).status).toBe(
+      409
+    );
   });
 
   it('runs a workspace task in that workspace project (shared projects)', async () => {
@@ -235,7 +262,18 @@ describe('SSO over OIDC (SG-018)', () => {
     if (url === `${issuer}/token`) {
       const now = Math.floor(Date.now() / 1000);
       return Response.json({
-        id_token: jwt({ iss: issuer, aud: 'uas', sub: 'user-42', email: 'ann@example.com', name: 'Ann', groups: ['eng', 'uas-admins'], exp: now + 300, iat: now, nonce, ...claimsOverride }),
+        id_token: jwt({
+          iss: issuer,
+          aud: 'uas',
+          sub: 'user-42',
+          email: 'ann@example.com',
+          name: 'Ann',
+          groups: ['eng', 'uas-admins'],
+          exp: now + 300,
+          iat: now,
+          nonce,
+          ...claimsOverride,
+        }),
       });
     }
     return new Response('not found', { status: 404 });
@@ -256,7 +294,12 @@ describe('SSO over OIDC (SG-018)', () => {
     const identity = new IdentityStore({ storage, audit: runtime.audit });
     const org = identity.createOrg('Acme');
     const client = new OidcClient(
-      { issuer, clientId: 'uas', redirectUri: 'http://127.0.0.1/auth/callback', roleMap: { 'uas-admins': 'admin', eng: 'developer' } },
+      {
+        issuer,
+        clientId: 'uas',
+        redirectUri: 'http://127.0.0.1/auth/callback',
+        roleMap: { 'uas-admins': 'admin', eng: 'developer' },
+      },
       idp
     );
     const server = new UasApiServer({ runtime, identity, oidc: { client, orgId: org.id } });
@@ -268,13 +311,24 @@ describe('SSO over OIDC (SG-018)', () => {
       expect(target.origin + target.pathname).toBe(`${issuer}/authorize`);
       expect(target.searchParams.get('code_challenge_method')).toBe('S256');
       nonce = target.searchParams.get('nonce')!;
-      const back = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, { redirect: 'manual' });
+      const back = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, {
+        redirect: 'manual',
+      });
       expect(back.status).toBe(302);
       const token = decodeURIComponent(back.headers.get('location')!.split('#token=')[1]!);
-      const me = await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json() as Promise<{ user: unknown }>);
-      expect(me.user).toMatchObject({ name: 'Ann', email: 'ann@example.com', role: 'admin', sso: { issuer, subject: 'user-42' } });
+      const me = await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${token}` } }).then(
+        (r) => r.json() as Promise<{ user: unknown }>
+      );
+      expect(me.user).toMatchObject({
+        name: 'Ann',
+        email: 'ann@example.com',
+        role: 'admin',
+        sso: { issuer, subject: 'user-42' },
+      });
       // The state is single-use.
-      const replay = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, { redirect: 'manual' });
+      const replay = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, {
+        redirect: 'manual',
+      });
       expect(replay.status).toBe(400);
     } finally {
       await server.close();

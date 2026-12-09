@@ -12,6 +12,7 @@
  *   GET  /api/v1/admin/apikeys?userId= | POST {userId, expiresAt?} — key shown once
  *   DELETE /api/v1/admin/apikeys/:id         — revoke
  *   GET  /api/v1/admin/audit?since&until&actor&action&limit — audit log viewer
+ *   GET/POST /api/v1/admin/killswitch {engaged?: false, reason?} — emergency stop (SG-016)
  *
  * Every route here needs the `admin` permission (checked by the server before
  * dispatch, see `requiredPermission`), except `/api/v1/me`.
@@ -84,6 +85,20 @@ export async function adminRoute(
       ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
     });
     return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
+  }
+
+  // SG-016: emergency stop for every agent on this machine (all users, all projects).
+  if (path === '/api/v1/admin/killswitch') {
+    const ks = ctx.runtime.killSwitch;
+    if (method === 'GET') return { status: 200, body: ks.state() };
+    if (method === 'POST') {
+      const body = await ctx.body();
+      if (body['engaged'] === false) {
+        ks.release(actor);
+        return { status: 200, body: ks.state() };
+      }
+      return { status: 200, body: ks.engage(actor, typeof body['reason'] === 'string' ? body['reason'] : undefined) };
+    }
   }
 
   if (path === '/api/v1/admin/orgs') {

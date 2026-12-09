@@ -36,6 +36,8 @@ import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai
 import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
 import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
+import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
+import { KillSwitch } from '../security/kill-switch.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import {
   AnthropicAdapter,
@@ -147,6 +149,10 @@ export interface UasRuntime {
   readonly policy: PolicyEngine;
   /** The append-only audit log (SG-012) every governed action is recorded in. */
   readonly audit: AuditLog;
+  /** SG-016: the machine-wide emergency stop every run registers with. */
+  readonly killSwitch: KillSwitch;
+  /** SG-013: this project's file classification. */
+  readonly classifier: FileClassifier;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -202,6 +208,8 @@ export interface RuntimeOptions {
   readonly audit?: AuditLog;
   /** Asks the user about approval-required tool calls (e.g. a write to package.json). None → denied. */
   readonly approver?: Approver;
+  /** SG-016 kill switch. Defaults to the one in the UAS home dir. */
+  readonly killSwitch?: KillSwitch;
 }
 
 /**
@@ -234,13 +242,15 @@ export function runtimePolicy(
   cwd: string,
   config: UasConfig,
   rules: readonly PermissionRule[],
-  audit?: AuditLog
+  audit?: AuditLog,
+  classify?: (path: string) => string
 ): PolicyEngine {
   return createPolicyEngine({
     cwd,
     globalDir: resolveHomeDir(config),
     layers: [{ name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) }],
     ...(audit !== undefined ? { audit } : {}),
+    ...(classify !== undefined ? { classify } : {}),
   });
 }
 
@@ -252,7 +262,19 @@ export function runtimePolicy(
 export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: FetchFn = fetch): FetchFn {
   return residencyFetch(residency, async (url, init) => {
     if (init?.body === undefined || isLocalDestination(url)) return inner(url, init);
-    const result = dlp.checkOutbound(JSON.parse(init.body), { destination: urlOrigin(url) ?? url });
+    const body: unknown = JSON.parse(init.body);
+    // SG-013: text from a secret (or confidential) file never leaves the machine.
+    const leaks = classifiedLeaks(body, urlOrigin(url) ?? url);
+    if (leaks.length > 0) {
+      throw {
+        code: 'unknown',
+        retryable: false,
+        message:
+          `Blocked a call to ${urlOrigin(url) ?? url}: the conversation quotes classified files ` +
+          `(${leaks.map((l) => `${l.path}: ${l.level}`).join(', ')}). Use a local model for this work.`,
+      };
+    }
+    const result = dlp.checkOutbound(body, { destination: urlOrigin(url) ?? url });
     if (result.blocked) {
       const kinds = [...new Set(result.findings.map((f) => f.category).filter((c) => dlp.actionFor(c) === 'block'))];
       throw {
@@ -293,6 +315,9 @@ function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceE
     },
   };
 }
+
+/** SE-011 strict mode: longest a sandboxed command may run. */
+const STRICT_TIMEOUT_MS = 60_000;
 
 const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   anthropic: ANTHROPIC_URL,
@@ -512,13 +537,28 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     });
 
   const audit = options.audit ?? new AuditLog({ dir: defaultAuditDir(cwd) });
-  const policy = runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit);
+  const classifier = new FileClassifier({
+    root: cwd,
+    audit,
+    confidentialToCloud: config.classification.confidentialToCloud,
+  });
+  const unregisterClassifier = registerClassifier(classifier);
+  const killSwitch = options.killSwitch ?? new KillSwitch({ dir: resolveHomeDir(config), audit });
+  const policy = runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit, (p) =>
+    classifier.levelOf(p)
+  );
+  // SE-011 strict mode: short command timeout, no environment passthrough.
+  const strict = policy.effective.mode === 'strict';
   const provider = withBudget(options.provider, policy);
   const executor =
     options.executor ??
     new ToolExecutor({
       root: cwd,
-      sandbox: new Sandbox({ root: cwd, ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}) }),
+      sandbox: new Sandbox({
+        root: cwd,
+        ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}),
+        ...(strict ? { maxTimeoutMs: STRICT_TIMEOUT_MS, noEnv: true } : {}),
+      }),
       permissions: policy,
       ...(options.approver !== undefined ? { approver: options.approver } : {}),
     });
@@ -628,6 +668,122 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     return content;
   };
 
+  /** One agent run (the kill switch wrapper is in `runtime.runTask`). */
+  async function runOnce(runOptions: RunTaskOptions, signal: AbortSignal): Promise<AgentResult> {
+    // Only touch the (async) import when ECC is configured: no extra await on the plain path.
+    const inherited = usesContent ? await loadInherited() : undefined;
+    const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
+    const imported =
+      runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
+        ? inherited.agent(runOptions.agent)
+        : undefined;
+    if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
+      throw new Error(`Unknown agent "${runOptions.agent}"`);
+    }
+    const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+    const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
+    const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
+    const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
+
+    // System prompt: the agent's own, else the configured one, else the
+    // profile's (an imported ECC context replaces the built-in, SE-007); then
+    // imported rule packs (SE-004) and skills (SE-003).
+    const extras: string[] = [];
+    if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
+      const content = await needInherited();
+      if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
+      for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
+    }
+    const basePrompt =
+      saved?.systemPrompt ??
+      imported?.systemPrompt ??
+      options.context?.systemPrompt ??
+      inherited?.context(profile) ??
+      CONTEXT_PROFILES[profile].systemPrompt;
+    const contextCap = lowEnd.maxContextTokens;
+    const maxTokens =
+      options.context?.maxTokens ??
+      (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
+    const context = new ContextManager({
+      ...options.context,
+      profile,
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
+      systemPrompt: [basePrompt, ...extras].join('\n\n'),
+      beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
+    });
+    // Continuing a session: seed the model context with its prior turns so
+    // the conversation carries over (CLI chat, API, editor sessions).
+    let resumed = false;
+    if (runOptions.sessionId !== undefined) {
+      const prior = sessions.getSession(runOptions.sessionId);
+      if (prior !== undefined && prior.messages.length > 0) {
+        context.setMessages([...prior.messages]);
+        resumed = true;
+      }
+    }
+    currentSession = runOptions.sessionId;
+    if (!resumed && hooks.countFor('SessionStart') > 0) {
+      await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
+    }
+    const submit =
+      hooks.countFor('UserPromptSubmit') > 0
+        ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
+        : undefined;
+    if (submit?.aborted === true) {
+      const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
+      throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
+    }
+    // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
+    const base = runOptions.executor ?? executor;
+    const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
+    // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
+    const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
+    const loop = new AgentLoop({
+      provider,
+      executor: new TracingExecutor({
+        executor: new HookedExecutor(scoped, hooks),
+        tracer: observer.tracer,
+        risk: observer.risk,
+        audit,
+        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
+      }),
+      context,
+      model,
+      session: sessions,
+      task: lifecycle,
+      ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
+      ...(maxIterations !== undefined ? { maxIterations } : {}),
+      signal,
+      onIteration: (info: IterationInfo) => {
+        observer.iteration({
+          iteration: info.iteration,
+          toolCalls: info.toolCalls,
+          inputTokens: info.usage.inputTokens,
+          outputTokens: info.usage.outputTokens,
+        });
+        runOptions.onEvent?.({
+          type: 'iteration',
+          iteration: info.iteration,
+          toolCalls: info.toolCalls,
+          text: info.text,
+        });
+      },
+    });
+    // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
+    observer.start(runOptions.task.slice(0, 200));
+    let result: AgentResult;
+    try {
+      result = await loop.run(runOptions.task);
+    } catch (err) {
+      observer.end(false, String(err));
+      throw err;
+    }
+    observer.end(result.ok, result.error);
+    if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
+    runOptions.onEvent?.({ type: 'result', result });
+    return result;
+  }
+
   const runtime: UasRuntime = {
     config,
     cwd,
@@ -640,6 +796,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     agents,
     policy,
     audit,
+    killSwitch,
+    classifier,
     modelHub,
     knowledge,
     prompts,
@@ -650,118 +808,13 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     plugins,
     lowEnd,
     async runTask(runOptions) {
-      // Only touch the (async) import when ECC is configured: no extra await on the plain path.
-      const inherited = usesContent ? await loadInherited() : undefined;
-      const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
-      const imported =
-        runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
-          ? inherited.agent(runOptions.agent)
-          : undefined;
-      if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
-        throw new Error(`Unknown agent "${runOptions.agent}"`);
-      }
-      const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
-      const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
-      const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
-      const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
-
-      // System prompt: the agent's own, else the configured one, else the
-      // profile's (an imported ECC context replaces the built-in, SE-007); then
-      // imported rule packs (SE-004) and skills (SE-003).
-      const extras: string[] = [];
-      if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
-        const content = await needInherited();
-        if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
-        for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
-      }
-      const basePrompt =
-        saved?.systemPrompt ??
-        imported?.systemPrompt ??
-        options.context?.systemPrompt ??
-        inherited?.context(profile) ??
-        CONTEXT_PROFILES[profile].systemPrompt;
-      const contextCap = lowEnd.maxContextTokens;
-      const maxTokens =
-        options.context?.maxTokens ??
-        (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
-      const context = new ContextManager({
-        ...options.context,
-        profile,
-        ...(maxTokens !== undefined ? { maxTokens } : {}),
-        systemPrompt: [basePrompt, ...extras].join('\n\n'),
-        beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
-      });
-      // Continuing a session: seed the model context with its prior turns so
-      // the conversation carries over (CLI chat, API, editor sessions).
-      let resumed = false;
-      if (runOptions.sessionId !== undefined) {
-        const prior = sessions.getSession(runOptions.sessionId);
-        if (prior !== undefined && prior.messages.length > 0) {
-          context.setMessages([...prior.messages]);
-          resumed = true;
-        }
-      }
-      currentSession = runOptions.sessionId;
-      if (!resumed && hooks.countFor('SessionStart') > 0) {
-        await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
-      }
-      const submit =
-        hooks.countFor('UserPromptSubmit') > 0
-          ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
-          : undefined;
-      if (submit?.aborted === true) {
-        const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
-        throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
-      }
-      // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
-      const base = runOptions.executor ?? executor;
-      const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
-      // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
-      const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
-      const loop = new AgentLoop({
-        provider,
-        executor: new TracingExecutor({
-          executor: new HookedExecutor(scoped, hooks),
-          tracer: observer.tracer,
-          risk: observer.risk,
-          audit,
-          ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
-        }),
-        context,
-        model,
-        session: sessions,
-        task: lifecycle,
-        ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
-        ...(maxIterations !== undefined ? { maxIterations } : {}),
-        ...(runOptions.signal !== undefined ? { signal: runOptions.signal } : {}),
-        onIteration: (info: IterationInfo) => {
-          observer.iteration({
-            iteration: info.iteration,
-            toolCalls: info.toolCalls,
-            inputTokens: info.usage.inputTokens,
-            outputTokens: info.usage.outputTokens,
-          });
-          runOptions.onEvent?.({
-            type: 'iteration',
-            iteration: info.iteration,
-            toolCalls: info.toolCalls,
-            text: info.text,
-          });
-        },
-      });
-      // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
-      observer.start(runOptions.task.slice(0, 200));
-      let result: AgentResult;
+      // SG-016: refuse while the kill switch is engaged; register so engage aborts this run.
+      const run = killSwitch.track(runOptions.signal);
       try {
-        result = await loop.run(runOptions.task);
-      } catch (err) {
-        observer.end(false, String(err));
-        throw err;
+        return await runOnce(runOptions, run.signal);
+      } finally {
+        run.done();
       }
-      observer.end(result.ok, result.error);
-      if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
-      runOptions.onEvent?.({ type: 'result', result });
-      return result;
     },
     async runWorkflow(ref, args, workflow = {}) {
       const content = await needInherited();
@@ -800,6 +853,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     },
     close() {
       void hooks.emit('SessionEnd', {});
+      unregisterClassifier();
       storage.close();
     },
   };

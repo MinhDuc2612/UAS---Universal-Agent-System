@@ -34,6 +34,7 @@ import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
 import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
 import { adminCommand, secretsCommand } from './commands/admin.js';
+import { classifyCommand, killCommand } from './commands/governance.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -199,7 +200,9 @@ export function createCli(): UasCli {
     .register(restoreCommand)
     .register(syncCommand)
     .register(adminCommand)
-    .register(secretsCommand);
+    .register(secretsCommand)
+    .register(killCommand)
+    .register(classifyCommand);
 }
 
 /** The default working directory for a CLI invocation. */

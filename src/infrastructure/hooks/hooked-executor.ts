@@ -29,7 +29,7 @@ export class HookedExecutor implements Executor {
     return this.inner.definitions();
   }
 
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const pre =
       this.hooks.countFor('PreToolUse') > 0
         ? await this.hooks.emit<ToolHookData>('PreToolUse', { tool: name, input })
@@ -38,7 +38,7 @@ export class HookedExecutor implements Executor {
       const reason = pre.blocked ?? pre.results.find((r) => !r.ok)?.error ?? 'hook failed';
       return { ok: false, output: '', error: `Blocked by a PreToolUse hook: ${reason}` };
     }
-    const result = await this.inner.execute(name, input);
+    const result = await this.inner.execute(name, input, signal);
     if (this.hooks.countFor('PostToolUse') > 0) {
       await this.hooks.emit<ToolHookData>('PostToolUse', { tool: name, input, result });
     }

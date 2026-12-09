@@ -49,6 +49,8 @@ export interface RunOptions {
   env?: Record<string, string>;
   /** Timeout in milliseconds. */
   timeoutMs?: number;
+  /** Abort (kill switch, cancelled run): the process is killed. */
+  signal?: AbortSignal;
 }
 
 /** A pluggable isolation backend. */
@@ -175,6 +177,7 @@ export class DockerSandbox implements SandboxBackend {
         // environment is set via `-e` flags (minimal, secret-free).
         env: minimalEnv(),
         timeout: options.timeoutMs,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
         maxBuffer: 10 * 1024 * 1024,
       });
       return { stdout, stderr, exitCode: 0 };
@@ -275,6 +278,7 @@ export class SeatbeltSandbox implements SandboxBackend {
         // may contain API keys — is never passed to the sandboxed command.
         env: minimalEnv(options.env),
         timeout: options.timeoutMs,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
         maxBuffer: 10 * 1024 * 1024,
       });
       return { stdout, stderr, exitCode: 0 };
@@ -294,6 +298,10 @@ export interface SandboxOptions {
   backend?: SandboxBackend;
   /** The allowed file root. All file access is confined to this directory. */
   root: string;
+  /** SE-011 strict mode: cap every command at this many ms. */
+  maxTimeoutMs?: number;
+  /** SE-011 strict mode: pass no extra environment variables. */
+  noEnv?: boolean;
 }
 
 /**
@@ -303,9 +311,13 @@ export interface SandboxOptions {
 export class Sandbox {
   private readonly backend: SandboxBackend;
   private readonly root: string;
+  private readonly maxTimeoutMs: number | undefined;
+  private readonly noEnv: boolean;
 
   constructor(options: SandboxOptions) {
     this.backend = options.backend ?? new NullSandbox();
+    this.maxTimeoutMs = options.maxTimeoutMs;
+    this.noEnv = options.noEnv ?? false;
     // Realpath the root so a root that lives under a symlinked directory (e.g.
     // macOS `TMPDIR`) is canonical. Every escape check below compares against
     // this real root, so both false rejections and symlink escapes are caught
@@ -406,6 +418,14 @@ export class Sandbox {
     if (options.cwd) {
       this.resolveWithinRoot(options.cwd);
     }
-    return this.backend.run(command, { ...options, root: this.root });
+    const { env, timeoutMs, ...rest } = options;
+    const cap = this.maxTimeoutMs;
+    const limit = cap !== undefined ? Math.min(timeoutMs ?? cap, cap) : timeoutMs;
+    return this.backend.run(command, {
+      ...rest,
+      ...(limit !== undefined ? { timeoutMs: limit } : {}),
+      ...(env !== undefined && !this.noEnv ? { env } : {}),
+      root: this.root,
+    });
   }
 }

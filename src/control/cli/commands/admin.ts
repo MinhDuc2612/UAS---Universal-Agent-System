@@ -139,17 +139,27 @@ export const adminCommand: Command = {
 async function readAll(input: Readable): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  return Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
 }
 
 const SECRETS_USAGE =
   'uas secrets <list | set <name> [--scope s] [--expires ISO] | get <name> [--scope s] | rotate <name> | delete <name> | purge | due [--days 90] | export --out <file> | import <file>>   (values from stdin; passphrase $UAS_SECRETS_PASSPHRASE)';
 
 /** The secrets store under the UAS home, with the master key from env / keychain / key file. */
-export async function openSecretStore(ctx: CliContext, audit?: import('../../../security/audit-log.js').AuditLog): Promise<SecretStore> {
+export async function openSecretStore(
+  ctx: CliContext,
+  audit?: import('../../../security/audit-log.js').AuditLog
+): Promise<SecretStore> {
   const home = resolveHomeDir(ctx.config);
   const key = await loadMasterKey({ homeDir: home, keychain: ctx.tokenStore ?? new KeychainTokenStore() });
-  return new SecretStore({ path: join(home, 'secrets.json'), key, actor: 'cli', ...(audit !== undefined ? { audit } : {}) });
+  return new SecretStore({
+    path: join(home, 'secrets.json'),
+    key,
+    actor: 'cli',
+    ...(audit !== undefined ? { audit } : {}),
+  });
 }
 
 export const secretsCommand: Command = {
@@ -165,7 +175,9 @@ export const secretsCommand: Command = {
       switch (action) {
         case 'list':
           for (const s of store.list()) {
-            ctx.out(`${s.name.padEnd(30)} ${s.scope.padEnd(24)} v${s.version}  updated ${s.updatedAt}${s.expiresAt ? `  expires ${s.expiresAt}` : ''}`);
+            ctx.out(
+              `${s.name.padEnd(30)} ${s.scope.padEnd(24)} v${s.version}  updated ${s.updatedAt}${s.expiresAt ? `  expires ${s.expiresAt}` : ''}`
+            );
           }
           return 0;
         case 'set':

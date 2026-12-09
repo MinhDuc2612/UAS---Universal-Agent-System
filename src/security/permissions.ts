@@ -44,6 +44,8 @@ export interface PermissionRule {
    * approval before it proceeds. A *deny* rule is always final regardless.
    */
   requiresApproval?: boolean;
+  /** SG-013: match only files with one of these classification levels (e.g. `['secret']`). */
+  classification?: readonly string[];
 }
 
 /** A concrete operation to evaluate. */
@@ -53,6 +55,8 @@ export interface Operation {
   target: string;
   /** Action: e.g. `read`, `write`, `delete`, `execute`. */
   action?: string;
+  /** SG-013: the file's classification level, when known. */
+  classification?: string;
 }
 
 export type PermissionDecision = 'allow' | 'deny' | 'approval-required';
@@ -134,6 +138,10 @@ function ruleMatches(rule: PermissionRule, op: Operation): boolean {
   if (rule.actions && rule.actions.length > 0 && (op.action === undefined || !rule.actions.includes(op.action)))
     return false;
   if (rule.match !== undefined && !matchGlob(rule.match, normalizeTarget(op.target))) return false;
+  // A classification-scoped rule matches only ops whose level is known and listed.
+  if (rule.classification && rule.classification.length > 0) {
+    if (op.classification === undefined || !rule.classification.includes(op.classification)) return false;
+  }
   return true;
 }
 
@@ -171,7 +179,7 @@ export class PermissionEngine {
     for (const rule of this.rules) {
       if (!ruleMatches(rule, op)) continue;
       if (rule.effect === 'deny') {
-        if (rule.match !== undefined) {
+        if (rule.match !== undefined || (rule.classification?.length ?? 0) > 0) {
           // A specific deny is always final (deny wins).
           return { decision: 'deny', rule: rule.name, reason: `Denied by rule "${rule.name}".` };
         }

@@ -59,9 +59,9 @@ export class TracingExecutor {
    * Execute a tool, tracing the call and result. The wrapped executor's
    * permission + sandbox boundary is fully preserved.
    */
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     this.tracer.record('tool.call', { tool: name, input });
-    const result = await this.executor.execute(name, input);
+    const result = await this.executor.execute(name, input, signal);
     this.tracer.record('tool.result', {
       tool: name,
       ok: result.ok,
