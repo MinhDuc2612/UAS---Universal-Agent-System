@@ -23,6 +23,8 @@ import { IdentityError, isRole, type IdentityStore, type Principal } from '../..
 import { OrgPolicyError, installOrgPolicy, storedOrgPolicy } from '../../security/org-policy.js';
 import { applyRetention, buildAuditReport, renderReportPdf } from '../../security/compliance.js';
 import { listLicenseScans, scanLicenses, type FindingKind } from '../../security/license-scan.js';
+import { queryProvenance } from '../../engineering/provenance.js';
+import { ReviewBlocked } from '../../engineering/review.js';
 
 export interface Reply {
   readonly status: number;
@@ -105,6 +107,41 @@ export async function adminRoute(
       return { status: 200, body: undefined, raw: { type: 'application/pdf', data: renderReportPdf(report) } };
     }
     return { status: 200, body: report };
+  }
+
+  // SG-020: who/what wrote a file or commit.
+  if (path === '/api/v1/admin/provenance' && method === 'GET') {
+    const filter = Object.fromEntries(
+      ['file', 'commit', 'model', 'agent', 'session']
+        .map((k) => [k, url.searchParams.get(k)] as const)
+        .filter((e): e is readonly [string, string] => e[1] !== null)
+    );
+    return { status: 200, body: await queryProvenance(ctx.runtime.cwd, filter) };
+  }
+
+  // SE-008: versioned artifacts (latest of each, or every version of one).
+  if (path === '/api/v1/admin/artifacts' && method === 'GET') {
+    const name = url.searchParams.get('name');
+    return { status: 200, body: { artifacts: ctx.runtime.artifacts.list(name ?? undefined) } };
+  }
+
+  // RT-008 / SG-023: agent worktrees kept after a blocked merge; admins merge them (override needs a reason).
+  if (path === '/api/v1/admin/worktrees' && method === 'GET') {
+    return { status: 200, body: { worktrees: await ctx.runtime.worktrees.list() } };
+  }
+  const wtMerge = /^\/api\/v1\/admin\/worktrees\/([A-Za-z0-9._-]+)\/merge$/.exec(path);
+  if (wtMerge && method === 'POST') {
+    const reason = str(((await ctx.body()) as Record<string, unknown> | undefined)?.['override']);
+    try {
+      const commit = await ctx.runtime.worktrees.merge(wtMerge[1]!, {
+        gate: ctx.runtime.reviewGate,
+        actor,
+        ...(reason !== undefined ? { override: { actor, role: ctx.principal.user.role, reason } } : {}),
+      });
+      return { status: 200, body: { merged: true, commit } };
+    } catch (err) {
+      return { status: err instanceof ReviewBlocked ? 409 : 400, body: { error: (err as Error).message } };
+    }
   }
 
   // SG-007: enforce retention now (also runs daily under `uas serve`).

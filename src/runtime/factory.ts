@@ -42,6 +42,10 @@ import { KillSwitch } from '../security/kill-switch.js';
 import { AlertCenter, alertChannels } from '../security/alerts.js';
 import { orgPolicyLayer } from '../security/org-policy.js';
 import { scanLicenses } from '../security/license-scan.js';
+import { ArtifactStore } from '../engineering/artifacts.js';
+import { GitOps, WorktreeManager } from '../engineering/git.js';
+import { provenanceFor, recordProvenance } from '../engineering/provenance.js';
+import { ReviewGate } from '../engineering/review.js';
 import { SiemExporter } from '../infrastructure/siem.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import {
@@ -59,6 +63,7 @@ import { lowEndProfile, pickModel, type LowEndProfile } from '../intelligence/mo
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
 import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { HooksEngine } from '../infrastructure/hooks/index.js';
 import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
@@ -126,6 +131,12 @@ export interface RunTaskOptions {
   readonly rules?: readonly string[] | undefined;
   /** Who started the run (server mode: the signed-in user id); recorded on audit entries. */
   readonly actor?: string | undefined;
+  /**
+   * RT-008: run in an isolated git worktree. On completion the work is
+   * committed (with provenance trailers), reviewed when high-risk (SG-023),
+   * merged back, and the worktree removed. Ignored outside a git repo.
+   */
+  readonly worktree?: boolean | undefined;
 }
 
 /** Options for running an imported workflow (SE-006). */
@@ -160,6 +171,14 @@ export interface UasRuntime {
   readonly classifier: FileClassifier;
   /** SG-015: security alerts (forbidden transmissions, export failures). */
   readonly alerts: AlertCenter;
+  /** SE-008: git operations on the project repo. */
+  readonly git: GitOps;
+  /** RT-008: per-agent worktrees. */
+  readonly worktrees: WorktreeManager;
+  /** SE-008: versioned artifacts (reports, patches, diagrams). */
+  readonly artifacts: ArtifactStore;
+  /** SG-023: second-model review for high-risk changes. */
+  readonly reviewGate: ReviewGate;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -613,18 +632,22 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   // SE-011 strict mode: short command timeout, no environment passthrough.
   const strict = policy.effective.mode === 'strict';
   const provider = withBudget(options.provider, policy);
-  const executor =
-    options.executor ??
+  const makeExecutor = (root: string): ToolExecutor =>
     new ToolExecutor({
-      root: cwd,
+      root,
       sandbox: new Sandbox({
-        root: cwd,
+        root,
         ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}),
         ...(strict ? { maxTimeoutMs: STRICT_TIMEOUT_MS, noEnv: true } : {}),
       }),
       permissions: policy,
       ...(options.approver !== undefined ? { approver: options.approver } : {}),
     });
+  const executor = options.executor ?? makeExecutor(cwd);
+  const repo = new GitOps(cwd, audit);
+  const worktrees = new WorktreeManager(repo, audit);
+  const artifacts = new ArtifactStore(cwd, audit);
+  const reviewGate = new ReviewGate({ config: config.review, provider, audit });
 
   const sessions = new SessionStore(storage);
   const tasks = new TaskStore(storage);
@@ -797,7 +820,13 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
     }
     // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
-    const base = runOptions.executor ?? executor;
+    // RT-008: an isolated worktree when asked (and the project is a git repo).
+    const wt =
+      runOptions.worktree === true && (await repo.isRepo())
+        ? await worktrees.create(`${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`)
+        : undefined;
+    const root = wt?.path ?? cwd;
+    const base = runOptions.executor ?? (wt ? makeExecutor(wt.path) : executor);
     const subset = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
     // SG-021/SG-020: note the files this run writes (license scan + provenance after the run).
     const written = new Set<string>();
@@ -807,7 +836,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         const r = await subset.execute(name, input, sig);
         const path = input['path'];
         if (r.ok && (name === 'write' || name === 'edit') && typeof path === 'string') {
-          written.add(relative(cwd, resolve(cwd, path)));
+          written.add(relative(root, resolve(root, path)));
         }
         return r;
       },
@@ -857,14 +886,38 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       throw err;
     }
     observer.end(result.ok, result.error);
+    const who = runOptions.actor !== undefined ? { actor: runOptions.actor } : {};
+    const agentName = runOptions.agent ?? 'uas';
+    const prov = provenanceFor(model, agentName, result.sessionId ?? '', runOptions.task);
+    let merged = wt === undefined;
+    if (wt) {
+      const subject = `uas(${agentName}): ${runOptions.task.split('\n')[0]!.slice(0, 60)}`;
+      const commit = await worktrees.commit(wt, subject, prov);
+      if (commit === undefined) {
+        await worktrees.remove(wt.id);
+        result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: false } };
+      } else {
+        artifacts.save(`patch-${agentName.replace(/[^A-Za-z0-9._-]/g, '-')}`, await repo.diff('HEAD', wt.branch), {
+          kind: 'patch',
+          ...(result.sessionId !== undefined ? { session: result.sessionId } : {}),
+          ...who,
+        });
+        try {
+          await worktrees.merge(wt.id, { gate: reviewGate, generator: model, ...who });
+          merged = true;
+          result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: true, commit } };
+        } catch (err) {
+          // Blocked by review or a conflict: the worktree + branch stay for a human.
+          const blocked = err instanceof Error ? err.message : String(err);
+          result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: false, commit, blocked } };
+        }
+      }
+    }
     if (written.size > 0) {
+      // SG-020: which model/agent/session/prompt wrote each file.
+      recordProvenance(cwd, [...written], prov, audit, runOptions.actor);
       // SG-021: generated code is license-scanned; findings go to the audit log + .uas/license-scans.jsonl.
-      scanLicenses(cwd, {
-        files: [...written],
-        audit,
-        dependencies: false,
-        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
-      });
+      scanLicenses(merged ? cwd : root, { files: [...written], audit, dependencies: false, ...who });
     }
     if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
     runOptions.onEvent?.({ type: 'result', result });
@@ -886,6 +939,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     killSwitch,
     classifier,
     alerts,
+    git: repo,
+    worktrees,
+    artifacts,
+    reviewGate,
     modelHub,
     knowledge,
     prompts,

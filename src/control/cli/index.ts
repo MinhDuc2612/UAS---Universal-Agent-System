@@ -42,6 +42,13 @@ import {
   reportCommand,
   retentionCommand,
 } from './commands/governance.js';
+import {
+  artifactsCommand,
+  provenanceCommand,
+  reviewCommand,
+  rollbackCommand,
+  worktreeCommand,
+} from './commands/engineering.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -213,7 +220,12 @@ export function createCli(): UasCli {
     .register(policyCommand)
     .register(reportCommand)
     .register(retentionCommand)
-    .register(licenseScanCommand);
+    .register(licenseScanCommand)
+    .register(worktreeCommand)
+    .register(provenanceCommand)
+    .register(artifactsCommand)
+    .register(reviewCommand)
+    .register(rollbackCommand);
 }
 
 /** The default working directory for a CLI invocation. */

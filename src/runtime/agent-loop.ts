@@ -88,6 +88,8 @@ export interface AgentResult {
   sessionId?: UasId | undefined;
   /** The task id used (when a lifecycle was driven). */
   taskId?: UasId | undefined;
+  /** RT-008: what happened to the run's isolated worktree (when `worktree: true`). */
+  worktree?: { id: string; branch: string; merged: boolean; commit?: string; blocked?: string } | undefined;
 }
 
 function extractText(content: readonly ContentBlock[]): string {
