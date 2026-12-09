@@ -68,6 +68,29 @@ export class InMemoryBackend implements StorageBackend {
   }
 }
 
+/**
+ * IF-007 schema migrations, in order. The database's `user_version` is the
+ * number applied. Append only: never edit or reorder a shipped step.
+ */
+export const MIGRATIONS: readonly ((db: Database.Database) => void)[] = [
+  (db) => db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)'),
+];
+
+/** Apply pending migrations, each in its own transaction. A newer database is refused. */
+export function migrate(db: Database.Database, steps = MIGRATIONS): number {
+  const at = db.pragma('user_version', { simple: true }) as number;
+  if (at > steps.length) {
+    throw new Error(`Storage schema v${at} is newer than this UAS (v${steps.length}): update UAS first`);
+  }
+  for (let v = at; v < steps.length; v++) {
+    db.transaction(() => {
+      steps[v]!(db);
+      db.pragma(`user_version = ${v + 1}`);
+    })();
+  }
+  return steps.length;
+}
+
 /** SQLite backend (default). Synchronous via better-sqlite3. */
 export class SqliteBackend implements StorageBackend {
   readonly name = 'sqlite';
@@ -86,7 +109,12 @@ export class SqliteBackend implements StorageBackend {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     this.db = new Database(this.path);
     this.db.pragma('journal_mode = WAL');
-    this.db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+    migrate(this.db);
+  }
+
+  /** The schema version of the open database (IF-007). */
+  schemaVersion(): number {
+    return this.conn.pragma('user_version', { simple: true }) as number;
   }
 
   close(): void {

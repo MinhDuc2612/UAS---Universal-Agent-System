@@ -52,6 +52,7 @@ import {
   rollbackCommand,
   worktreeCommand,
 } from './commands/engineering.js';
+import { envCommand, opsCommand, updateCommand, workerCommand } from './commands/ops.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -231,7 +232,11 @@ export function createCli(): UasCli {
     .register(rollbackCommand)
     .register(codeReviewCommand)
     .register(tddCommand)
-    .register(replayCommand);
+    .register(replayCommand)
+    .register(workerCommand)
+    .register(envCommand)
+    .register(opsCommand)
+    .register(updateCommand);
 }
 
 /** The default working directory for a CLI invocation. */

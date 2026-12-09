@@ -63,8 +63,11 @@ import {
 } from '../../security/identity.js';
 import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
+import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
 
 export interface ApiServerOptions {
+  /** IF-005: the worker pool (default: a new in-memory pool). */
+  readonly workers?: WorkerPool;
   /** The composed runtime to serve. */
   readonly runtime: UasRuntime;
   /** Bind host. Defaults to `127.0.0.1` (localhost). */
@@ -335,6 +338,8 @@ export class UasApiServer {
   private readonly oidc: ApiServerOptions['oidc'];
   private readonly workspaceRuntime: ((workspace: Workspace) => UasRuntime) | undefined;
   private readonly adminHandlers: readonly AdminHandler[];
+  /** IF-005: remote workers and their task queue. */
+  readonly workers: WorkerPool;
   /** SSO logins between /auth/login and /auth/callback, by `state`. */
   private readonly pendingLogins = new Map<string, { pending: PendingLogin; expires: number }>();
 
@@ -343,6 +348,7 @@ export class UasApiServer {
     this.identity = options.identity;
     this.oidc = options.oidc;
     this.workspaceRuntime = options.workspaceRuntime;
+    this.workers = options.workers ?? new WorkerPool({ audit: options.runtime.audit });
     this.adminHandlers = options.adminHandlers ?? [];
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
@@ -550,6 +556,14 @@ export class UasApiServer {
         context: { role: principal.user.role, needed },
       });
       return sendJson(res, 403, { error: `Your role (${principal.user.role}) cannot ${needed} here` });
+    }
+
+    // IF-005: worker pool + task queue (RBAC `run`; a worker acts only for the user who registered it).
+    if (path === '/api/v1/workers' || path.startsWith('/api/v1/workers/')) {
+      const reply = await workerRoute(method, path, principal.user.id, () => readJsonBody(req), this.workers);
+      return reply
+        ? sendJson(res, reply.status, reply.body)
+        : sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }
 
     if (path === '/api/v1/me' || path === '/api/v1/org/policy' || path.startsWith('/api/v1/admin/')) {
