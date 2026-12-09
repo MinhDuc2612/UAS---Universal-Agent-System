@@ -20,6 +20,7 @@ export const modelsCommand: Command = {
       const hub = runtime.modelHub;
       const endpoint = hub.endpoint();
       ctx.out(`endpoint:   ${endpoint ?? '(no engine endpoint)'}`);
+      ctx.out(`low-end:    ${runtime.lowEnd.lowEnd ? 'on' : 'off'} — ${runtime.lowEnd.reason}`);
 
       // Installed models (the hub's own store) with a fit estimate.
       const installed = hub.listInstalled();

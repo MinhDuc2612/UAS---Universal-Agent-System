@@ -47,6 +47,8 @@ import {
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
+import { formatBytes, DEFAULT_FIT_OVERHEAD } from '../intelligence/model-hub/hardware.js';
+import { lowEndProfile, pickModel, type LowEndProfile } from '../intelligence/model-hub/low-end.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
 import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
@@ -157,6 +159,8 @@ export interface UasRuntime {
   runWorkflow(ref: string, args: unknown, options?: WorkflowRunOptions): Promise<unknown>;
   /** Plugins (IP-011): only ids in `plugins.enabled` load, on first use or `plugins.load()`. */
   readonly plugins: PluginHost;
+  /** Low-end mode (IN-019), decided once from the hardware and config `lowEnd`. */
+  readonly lowEnd: LowEndProfile;
   /** Close the storage backend and release resources. */
   close(): void;
 }
@@ -444,6 +448,24 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     engine: new OllamaEngine({ baseUrl: ollamaUrl }),
   });
 
+  // IN-019: on a low-end machine keep local models within the memory budget:
+  // swap a too-big model for the largest one that fits, or refuse before an OOM.
+  const lowEnd = lowEndProfile(modelHub.hardware(), config.lowEnd);
+  const fitModel = async (model: string): Promise<string> => {
+    const local = [...modelHub.listInstalled(), ...(await modelHub.engineModels().catch(() => []))];
+    const id = model === DEFAULT_MODEL ? config.defaultModel : model;
+    if (id === undefined) return pickModel(local, lowEnd)?.id ?? model; // no default set: best local fit
+    const size = local.find((m) => m.id === id)?.sizeBytes;
+    if (size === undefined || size <= lowEnd.maxModelBytes) return model; // cloud, unknown size, or fits
+    const smaller = pickModel(local, lowEnd);
+    const need = `${id} needs about ${formatBytes(size * DEFAULT_FIT_OVERHEAD)}; low-end mode allows ${formatBytes(lowEnd.maxModelBytes * DEFAULT_FIT_OVERHEAD)}`;
+    if (smaller === undefined) {
+      throw new Error(`${need}. Install a smaller 4-bit model, or set "lowEnd": "off" in ~/.uas/config.json.`);
+    }
+    process.stderr.write(`low-end mode: ${need}, using ${smaller.id}\n`);
+    return smaller.id;
+  };
+
   // IN-011: the knowledge base. Local-first — the default embedder is offline and
   // search is in-memory over the shared storage. No source is registered by
   // default; callers (CLI/API) add a source (e.g. a FileSource over the project)
@@ -533,6 +555,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     hooks,
     inherited: loadInherited,
     plugins,
+    lowEnd,
     async runTask(runOptions) {
       // Only touch the (async) import when ECC is configured: no extra await on the plain path.
       const inherited = usesContent ? await loadInherited() : undefined;
@@ -544,7 +567,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
         throw new Error(`Unknown agent "${runOptions.agent}"`);
       }
-      const model = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+      const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+      const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
       const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
       const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
 
@@ -563,9 +587,14 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         options.context?.systemPrompt ??
         inherited?.context(profile) ??
         CONTEXT_PROFILES[profile].systemPrompt;
+      const contextCap = lowEnd.maxContextTokens;
+      const maxTokens =
+        options.context?.maxTokens ??
+        (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
       const context = new ContextManager({
         ...options.context,
         profile,
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
         systemPrompt: [basePrompt, ...extras].join('\n\n'),
         beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
       });
@@ -644,7 +673,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       const content = await needInherited();
       const source = (content.find('workflow', ref).payload as { source: string }).source;
       return runWorkflowScript(source, args, {
-        concurrency: workflow.concurrency ?? 4,
+        concurrency: workflow.concurrency ?? lowEnd.concurrency,
         ...(workflow.log !== undefined ? { log: workflow.log } : {}),
         agent: async (prompt, agentOptions) => {
           const task =

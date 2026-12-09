@@ -498,7 +498,7 @@ export class UasApiServer {
     }
 
     if (path === '/api/v1/models/hub') {
-      return sendJson(res, 200, await this.runtime.modelHub.overview());
+      return sendJson(res, 200, { ...(await this.runtime.modelHub.overview()), lowEnd: this.runtime.lowEnd });
     }
 
     if (path === '/api/v1/plugins') {
