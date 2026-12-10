@@ -75,6 +75,34 @@ describe('IF-005 worker pool', () => {
     expect(audit.all.map((e) => e.action)).toContain('task.requeue');
   });
 
+  it('keeps the queue across a restart: running tasks go back to the queue, old finished ones are dropped', () => {
+    const storage = createStorage({ backend: 'memory' });
+    let now = Date.parse('2026-12-01T00:00:00Z');
+    const clock = () => now;
+    const a = new WorkerPool({ storage, now: clock });
+    const w = a.register('w', 'alice', 2);
+    const done = a.submit('old', 'alice');
+    a.next(w.id);
+    a.complete(w.id, done.id, { ok: true, output: '' });
+    const running = a.submit('running', 'alice');
+    a.next(w.id);
+    const queued = a.submit('queued', 'alice');
+
+    now += 60_000;
+    const b = new WorkerPool({ storage, now: clock }); // server restart
+    expect(b.task(running.id)).toMatchObject({ status: 'queued' });
+    expect(b.task(running.id)?.workerId).toBeUndefined();
+    expect(b.task(queued.id)?.status).toBe('queued');
+    expect(b.task(done.id)?.status).toBe('done');
+    const w2 = b.register('w', 'alice', 2);
+    expect(b.next(w2.id)?.id).toBe(running.id); // order kept
+
+    now += 8 * 86_400_000;
+    const c = new WorkerPool({ storage, now: clock });
+    expect(c.task(done.id)).toBeUndefined();
+    expect(storage.get(`worker/task/${done.id}`)).toBeUndefined();
+  });
+
   it('runs a task end to end over HTTP; a worker acts only for its owner', async () => {
     const storage = createStorage({ backend: 'memory' });
     const audit = new AuditLog({ dir: join(root, 'audit') });

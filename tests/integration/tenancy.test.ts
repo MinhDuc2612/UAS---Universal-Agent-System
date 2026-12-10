@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TenantError, TenantRegistry, type TenantModel } from '../../src/infrastructure/tenancy.js';
+import { createServer } from 'node:http';
+import { openAiForwarder, TenantError, TenantRegistry, type TenantModel } from '../../src/infrastructure/tenancy.js';
 import { UasConfigSchema } from '../../src/infrastructure/config/index.js';
 import type { ChatRequest } from '../../src/intelligence/providers/interface.js';
 import { TeamCache, withTeamCache, type CacheContext } from '../../src/intelligence/team-cache.js';
@@ -15,6 +16,7 @@ import { createRuntime } from '../../src/runtime/factory.js';
 import { createStorage } from '../../src/runtime/storage/index.js';
 import { AuditLog } from '../../src/security/audit-log.js';
 import { IdentityStore } from '../../src/security/identity.js';
+import { KillSwitch } from '../../src/security/kill-switch.js';
 import { mockProvider, textResponse } from '../unit/runtime/mock-provider.js';
 
 let root: string;
@@ -160,6 +162,7 @@ describe('IF-014 tenant isolation on a shared model server', () => {
     const server = new UasApiServer({
       runtime,
       identity,
+      apiKey: 'boot-key',
       tenants: new TenantRegistry({ storage, root: join(root, 'tenants'), audit }),
       forwardModel: async (m: TenantModel) => (forwarded.push(m.name), { choices: [{ message: { content: 'hi' } }] }),
     });
@@ -189,9 +192,43 @@ describe('IF-014 tenant isolation on a shared model server', () => {
       };
       expect(usage.usage.loaded).toEqual([model.id]);
       expect(audit.all.some((e) => e.action === 'tenant.model.access' && e.outcome === 'denied')).toBe(true);
+
+      // Own model server per org: only the operator may set it (an org admin could aim it at internal hosts).
+      const own = { name: 'qwen', endpoint: 'http://127.0.0.1:11435/v1/' };
+      expect((await call('POST', `/api/v1/admin/tenants/${acme}/models`, adminA, own)).status).toBe(403);
+      const set = await call('POST', `/api/v1/admin/tenants/${globex}/models`, 'boot-key', own);
+      expect(set.status).toBe(201);
+      expect(((await set.json()) as { model: TenantModel }).model).toMatchObject({
+        tenant: globex,
+        endpoint: 'http://127.0.0.1:11435/v1',
+      });
+      const bad = { name: 'x', endpoint: 'file:///etc/passwd' };
+      expect((await call('POST', `/api/v1/admin/tenants/${globex}/models`, 'boot-key', bad)).status).toBe(400);
     } finally {
       await server.close();
       runtime.close();
+    }
+  });
+});
+
+describe('IF-014 per-tenant model server', () => {
+  it('sends a model with its own endpoint there, not to the shared server', async () => {
+    const seen: string[] = [];
+    const engine = createServer((rq, rs) => {
+      seen.push(rq.url ?? '');
+      rs.setHeader('content-type', 'application/json');
+      rs.end(JSON.stringify({ choices: [{ message: { content: 'gpu1' } }] }));
+    });
+    await new Promise<void>((r) => engine.listen(0, '127.0.0.1', r));
+    const port = (engine.address() as { port: number }).port;
+    try {
+      const forward = openAiForwarder(() => undefined); // no shared server
+      const model = { name: 'qwen', endpoint: `http://127.0.0.1:${port}/v1` } as TenantModel;
+      expect(await forward(model, { messages: [] })).toMatchObject({ choices: [{ message: { content: 'gpu1' } }] });
+      expect(seen).toEqual(['/v1/chat/completions']);
+      await expect(forward({ name: 'x' } as TenantModel, {})).rejects.toThrow(/No model server/);
+    } finally {
+      engine.close();
     }
   });
 });
@@ -205,6 +242,7 @@ describe('IF-014 / CC-012 org-scoped admin + cost report', () => {
       cwd: root,
       storage,
       audit,
+      killSwitch: new KillSwitch({ dir: join(root, 'home') }),
     });
     const identity = new IdentityStore({ storage, audit });
     const acme = identity.createOrg('Acme').id;
@@ -245,6 +283,15 @@ describe('IF-014 / CC-012 org-scoped admin + cost report', () => {
       expect((await call(kB, 'GET', '/api/v1/admin/costs')).json['users']).toEqual([]);
       const auditB = (await call(kB, 'GET', '/api/v1/admin/audit')).json['entries'] as { actor?: string }[];
       expect(auditB.every((e) => e.actor !== devA.id && e.actor !== adminA.id)).toBe(true);
+      expect(JSON.stringify((await call(kB, 'GET', '/api/v1/admin/report')).json)).not.toContain(devA.id);
+
+      // Server-wide controls: with two orgs, only the server operator may change them.
+      expect((await call(kA, 'POST', '/api/v1/admin/killswitch', { reason: 'x' })).status).toBe(403);
+      expect((await call(kA, 'POST', '/api/v1/admin/org-policy', {})).status).toBe(403);
+      expect((await call(kA, 'POST', '/api/v1/admin/retention', {})).status).toBe(403);
+      expect((await call(kA, 'GET', '/api/v1/admin/killswitch')).status).toBe(200);
+      expect((await call('boot-key', 'POST', '/api/v1/admin/killswitch', { reason: 'x' })).json['engaged']).toBe(true);
+      expect((await call('boot-key', 'POST', '/api/v1/admin/killswitch', { engaged: false })).status).toBe(200);
     } finally {
       await server.close();
       runtime.close();

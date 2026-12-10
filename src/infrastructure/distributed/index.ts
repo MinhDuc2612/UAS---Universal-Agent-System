@@ -9,11 +9,15 @@
  * (failover), up to `maxAttempts` runs per task. Only the user who registered
  * a worker can act for it. Everything is audited (worker.*, task.*).
  *
- * ponytail: the queue lives in server memory; a restart loses queued tasks.
- * Persist it in storage if tasks must survive restarts.
+ * With `storage`, every task change is saved (`worker/task/<id>`), so the
+ * queue survives a server restart: tasks that were running go back to the
+ * queue (their worker is gone), finished tasks older than 7 days are dropped.
+ * Workers are not saved: after a restart they get 404 and register again.
+ * Delivery is at-least-once: a task cut off by a restart runs again.
  */
 import { randomUUID } from 'node:crypto';
 import type { UasRuntime } from '../../runtime/factory.js';
+import type { StorageBackend } from '../../runtime/storage/index.js';
 import type { AuditLog } from '../../security/audit-log.js';
 
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed';
@@ -25,6 +29,8 @@ export interface QueuedTask {
   /** Worker labels the task needs (e.g. ["gpu"]). */
   readonly labels: readonly string[];
   readonly submittedBy: string;
+  /** Place in the queue (submit order); kept across restarts. */
+  readonly seq: number;
   status: TaskStatus;
   attempts: number;
   workerId?: string;
@@ -49,6 +55,7 @@ export class WorkerPool {
   private readonly workers = new Map<string, WorkerInfo>();
   private readonly tasks = new Map<string, QueuedTask>();
   private readonly order: string[] = [];
+  private seq = 0;
   private readonly ttl: number;
   private readonly maxAttempts: number;
   private readonly now: () => number;
@@ -56,6 +63,7 @@ export class WorkerPool {
   constructor(
     private readonly options: {
       audit?: AuditLog | undefined;
+      storage?: StorageBackend | undefined;
       heartbeatTtlMs?: number;
       maxAttempts?: number;
       now?: () => number;
@@ -64,6 +72,39 @@ export class WorkerPool {
     this.ttl = options.heartbeatTtlMs ?? 30_000;
     this.maxAttempts = options.maxAttempts ?? 3;
     this.now = options.now ?? Date.now;
+    this.restore();
+  }
+
+  private static readonly KEEP_FINISHED_MS = 7 * 86_400_000;
+
+  private save(t: QueuedTask): void {
+    this.options.storage?.set(`worker/task/${t.id}`, t);
+  }
+
+  /** Load the saved queue after a restart. */
+  private restore(): void {
+    const storage = this.options.storage;
+    if (!storage) return;
+    const saved = storage
+      .keys('worker/task/')
+      .map((k) => storage.get<QueuedTask>(k))
+      .filter((t): t is QueuedTask => t !== undefined)
+      .sort((a, b) => a.seq - b.seq);
+    this.seq = saved.reduce((n, t) => Math.max(n, t.seq + 1), 0);
+    for (const t of saved) {
+      const finished = t.status === 'done' || t.status === 'failed';
+      if (finished && this.now() - Date.parse(t.updatedAt) > WorkerPool.KEEP_FINISHED_MS) {
+        storage.delete(`worker/task/${t.id}`);
+        continue;
+      }
+      if (t.status === 'running') {
+        t.status = 'queued';
+        delete t.workerId;
+        this.save(t);
+      }
+      this.tasks.set(t.id, t);
+      this.order.push(t.id);
+    }
   }
 
   private log(actor: string, action: string, target: string, outcome = 'ok', context?: Record<string, unknown>): void {
@@ -107,6 +148,7 @@ export class WorkerPool {
       ...(opts.model !== undefined ? { model: opts.model } : {}),
       labels: opts.labels ?? [],
       submittedBy: by,
+      seq: this.seq++,
       status: 'queued',
       attempts: 0,
       createdAt: at,
@@ -114,6 +156,7 @@ export class WorkerPool {
     };
     this.tasks.set(t.id, t);
     this.order.push(t.id);
+    this.save(t);
     this.log(by, 'task.submit', t.id, 'ok', { labels: t.labels });
     return t;
   }
@@ -139,6 +182,7 @@ export class WorkerPool {
     t.workerId = w.id;
     t.updatedAt = new Date(this.now()).toISOString();
     w.running.push(t.id);
+    this.save(t);
     this.log(w.owner, 'task.assign', t.id, 'ok', { worker: w.id, attempt: t.attempts });
     return t;
   }
@@ -154,6 +198,7 @@ export class WorkerPool {
     t.status = result.ok ? 'done' : 'failed';
     t.result = result;
     t.updatedAt = new Date(this.now()).toISOString();
+    this.save(t);
     this.log(w.owner, 'task.complete', t.id, t.status, { worker: w.id });
     return t;
   }
@@ -176,6 +221,7 @@ export class WorkerPool {
           t.status = 'queued';
           requeued++;
         }
+        this.save(t);
         this.log(w.owner, 'task.requeue', t.id, t.status, { from: w.id });
       }
       w.running = [];
@@ -243,7 +289,12 @@ export async function workerRoute(
   if (m[2] === 'heartbeat') {
     return pool.heartbeat(w.id) ? { status: 200, body: { ok: true } } : { status: 410, body: { error: 'worker lost' } };
   }
-  if (m[2] === 'next') return { status: 200, body: { task: pool.next(w.id) ?? null } };
+  if (m[2] === 'next') {
+    const task = pool.next(w.id) ?? null;
+    // A lost worker must register again; its old tasks went back to the queue.
+    if (w.status === 'lost') return { status: 410, body: { error: 'worker lost' } };
+    return { status: 200, body: { task } };
+  }
   const x = await b();
   try {
     const done = pool.complete(w.id, m[3]!, {
@@ -278,16 +329,20 @@ export async function runWorker(o: WorkerClientOptions): Promise<void> {
       headers: { authorization: `Bearer ${o.token}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`${path}: HTTP ${res.status}`), { status: res.status });
     return (await res.json()) as Record<string, unknown>;
   };
-  const reg = await call('/api/v1/workers/register', {
-    name: o.name,
-    capacity: o.capacity ?? 1,
-    labels: o.labels ?? [],
-  });
-  const id = (reg['worker'] as { id: string }).id;
-  o.log?.(`Worker ${o.name} registered (${id}).`);
+  const register = async (): Promise<string> => {
+    const reg = await call('/api/v1/workers/register', {
+      name: o.name,
+      capacity: o.capacity ?? 1,
+      labels: o.labels ?? [],
+    });
+    const wid = (reg['worker'] as { id: string }).id;
+    o.log?.(`Worker ${o.name} registered (${wid}).`);
+    return wid;
+  };
+  let id = await register();
   const beat = setInterval(
     () => void call(`/api/v1/workers/${id}/heartbeat`).catch(() => undefined),
     o.heartbeatMs ?? 10_000
@@ -297,7 +352,15 @@ export async function runWorker(o: WorkerClientOptions): Promise<void> {
   try {
     while (!o.signal?.aborted) {
       if (running < (o.capacity ?? 1)) {
-        const t = (await call(`/api/v1/workers/${id}/next`))['task'] as QueuedTask | null;
+        let t: QueuedTask | null = null;
+        try {
+          t = (await call(`/api/v1/workers/${id}/next`))['task'] as QueuedTask | null;
+        } catch (err) {
+          const status = (err as { status?: number }).status;
+          // 404/410: the server restarted or marked us lost; register again. Else it is down: wait.
+          if (status === 404 || status === 410) id = await register().catch(() => id);
+          else o.log?.(`Server not reachable (${String(err)}); retrying.`);
+        }
         if (t) {
           running++;
           o.log?.(`Task ${t.id}: started.`);

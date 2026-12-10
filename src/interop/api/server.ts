@@ -357,7 +357,8 @@ export class UasApiServer {
     this.identity = options.identity;
     this.oidc = options.oidc;
     this.workspaceRuntime = options.workspaceRuntime;
-    this.workers = options.workers ?? new WorkerPool({ audit: options.runtime.audit });
+    this.workers =
+      options.workers ?? new WorkerPool({ audit: options.runtime.audit, storage: options.runtime.storage });
     this.tenants =
       options.tenants ??
       new TenantRegistry({

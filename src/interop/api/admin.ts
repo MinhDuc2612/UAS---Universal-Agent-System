@@ -81,6 +81,30 @@ function scopedUser(ctx: AdminContext, identity: IdentityStore, id: string): Use
   return user;
 }
 
+/**
+ * True for the server operator (bootstrap key, no org), and for any admin on a
+ * server with one org: that admin runs the whole server.
+ */
+function serverWide(ctx: AdminContext): boolean {
+  return ctx.principal.user.orgId === '' || (ctx.identity?.orgs().length ?? 0) <= 1;
+}
+
+/** Kill switch, org policy, and retention act on the whole server: with several orgs, operator only. */
+function requireOperator(ctx: AdminContext): void {
+  if (!serverWide(ctx)) {
+    throw new IdentityError('On a server with several orgs, only the server operator can do this', 403);
+  }
+}
+
+/**
+ * Audit entries the caller may see. With several orgs, an org admin sees only
+ * entries by their own org's users (system and CLI entries may concern any org).
+ */
+function visibleEntries<T extends { actor?: string }>(ctx: AdminContext, all: readonly T[]): readonly T[] {
+  if (serverWide(ctx)) return all;
+  return all.filter((e) => inScope(ctx, e.actor !== undefined ? ctx.identity?.user(e.actor)?.orgId : undefined));
+}
+
 function scopedTeam(ctx: AdminContext, identity: IdentityStore, id: string): void {
   const team = identity.team(id);
   if (team === undefined || !inScope(ctx, team.orgId)) throw new IdentityError(`No team "${id}"`, 404);
@@ -115,17 +139,14 @@ export async function adminRoute(
       ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
     });
     // An org admin sees the entries of their own org's users only.
-    const entries =
-      ctx.principal.user.orgId === ''
-        ? all
-        : all.filter((e) => inScope(ctx, e.actor !== undefined ? ctx.identity?.user(e.actor)?.orgId : undefined));
+    const entries = visibleEntries(ctx, all);
     return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
   }
 
   // SG-019: audit report for a time range (JSON, or PDF with ?format=pdf). Read-only on the log.
   if (path === '/api/v1/admin/report' && method === 'GET') {
     const p = url.searchParams;
-    const report = buildAuditReport(ctx.runtime.audit.all, {
+    const report = buildAuditReport(visibleEntries(ctx, ctx.runtime.audit.all), {
       ...(p.get('since') !== null ? { since: p.get('since')! } : {}),
       ...(p.get('until') !== null ? { until: p.get('until')! } : {}),
       ...(p.get('actor') !== null ? { actor: p.get('actor')! } : {}),
@@ -173,6 +194,7 @@ export async function adminRoute(
 
   // SG-007: enforce retention now (also runs daily under `uas serve`).
   if (path === '/api/v1/admin/retention' && method === 'POST') {
+    requireOperator(ctx);
     const result = applyRetention(ctx.runtime.config.retention, ctx.runtime, Date.now(), actor);
     return { status: 200, body: result };
   }
@@ -200,6 +222,7 @@ export async function adminRoute(
       : { status: 404, body: { error: 'No org policy published' } };
   }
   if (path === '/api/v1/admin/org-policy' && method === 'POST') {
+    requireOperator(ctx);
     const publicKey = ctx.runtime.config.orgPolicy.publicKey;
     if (publicKey === undefined) {
       return { status: 409, body: { error: 'Set orgPolicy.publicKey in the server config first' } };
@@ -225,6 +248,7 @@ export async function adminRoute(
     const ks = ctx.runtime.killSwitch;
     if (method === 'GET') return { status: 200, body: ks.state() };
     if (method === 'POST') {
+      requireOperator(ctx);
       const body = await ctx.body();
       if (body['engaged'] === false) {
         ks.release(actor);

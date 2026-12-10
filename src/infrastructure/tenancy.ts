@@ -33,6 +33,8 @@ export interface TenantModel {
   readonly vramMb: number;
   readonly memoryMb: number;
   readonly shared: boolean;
+  /** Own model server (e.g. one Ollama per GPU) instead of the shared one. Set by the server operator only. */
+  readonly endpoint?: string;
   readonly createdAt: string;
 }
 
@@ -96,7 +98,7 @@ export class TenantRegistry {
 
   registerModel(
     tenant: string,
-    m: { name: string; vramMb: number; memoryMb: number; shared?: boolean },
+    m: { name: string; vramMb: number; memoryMb: number; shared?: boolean; endpoint?: string },
     actor: string
   ): TenantModel {
     const model: TenantModel = {
@@ -106,6 +108,7 @@ export class TenantRegistry {
       vramMb: Math.max(0, m.vramMb),
       memoryMb: Math.max(0, m.memoryMb),
       shared: m.shared === true,
+      ...(m.endpoint !== undefined ? { endpoint: checkEndpoint(m.endpoint) } : {}),
       createdAt: new Date().toISOString(),
     };
     this.o.storage.set(`tenant/model/${model.id}`, model);
@@ -232,9 +235,20 @@ export interface TenantReply {
 /** Forwards a chat request to the shared model server (OpenAI-compatible). */
 export type ModelForwarder = (model: TenantModel, body: Record<string, unknown>) => Promise<unknown>;
 
+function checkEndpoint(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new TenantError('endpoint must be a URL', 400);
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new TenantError('endpoint must be http(s)', 400);
+  return u.href.replace(/\/$/, '');
+}
+
 export function openAiForwarder(endpoint: () => string | undefined): ModelForwarder {
   return async (model, body) => {
-    const base = endpoint();
+    const base = model.endpoint ?? endpoint();
     if (base === undefined) throw new TenantError('No model server is configured', 503);
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
@@ -264,6 +278,8 @@ export async function tenantRoute(
 ): Promise<TenantReply | undefined> {
   const b = async (): Promise<Record<string, unknown>> => ((await body()) as Record<string, unknown> | undefined) ?? {};
   const org = caller.orgId;
+  // The server operator (bootstrap key, no org) acts on every tenant.
+  const operator = org === '';
   try {
     if (path === '/api/v1/tenant/models' && method === 'GET') return { status: 200, body: { models: reg.models(org) } };
     const chat = /^\/api\/v1\/tenant\/models\/([\w-]+)\/chat$/.exec(path);
@@ -274,22 +290,28 @@ export async function tenantRoute(
     const adm = /^\/api\/v1\/admin\/tenants\/([\w-]+)(\/limits|\/models)?$/.exec(path);
     if (!adm) return undefined;
     // An org admin manages only their own tenant; another org looks absent.
-    if (adm[1] !== org) return { status: 404, body: { error: 'No such tenant' } };
-    if (!adm[2] && method === 'GET') return { status: 200, body: { limits: reg.limits(org), usage: reg.usage(org) } };
+    if (!operator && adm[1] !== org) return { status: 404, body: { error: 'No such tenant' } };
+    const target = adm[1]!;
+    if (!adm[2] && method === 'GET')
+      return { status: 200, body: { limits: reg.limits(target), usage: reg.usage(target) } };
     if (adm[2] === '/limits' && method === 'PUT') {
-      return { status: 200, body: { limits: reg.setLimits(org, (await b()) as Partial<TenantLimits>, caller.id) } };
+      return { status: 200, body: { limits: reg.setLimits(target, (await b()) as Partial<TenantLimits>, caller.id) } };
     }
     if (adm[2] === '/models' && method === 'POST') {
       const x = await b();
+      // A model URL from an org admin could reach internal hosts (SSRF): operator only.
+      if (x['endpoint'] !== undefined && !operator)
+        return { status: 403, body: { error: 'Only the server operator can set a model endpoint' } };
       if (typeof x['name'] !== 'string' || x['name'] === '')
         return { status: 400, body: { error: 'name is required' } };
       const model = reg.registerModel(
-        org,
+        target,
         {
           name: x['name'],
           vramMb: Number(x['vramMb'] ?? 0),
           memoryMb: Number(x['memoryMb'] ?? 0),
           shared: x['shared'] === true,
+          ...(typeof x['endpoint'] === 'string' ? { endpoint: x['endpoint'] } : {}),
         },
         caller.id
       );
