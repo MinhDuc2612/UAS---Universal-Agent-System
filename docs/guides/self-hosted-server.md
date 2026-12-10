@@ -81,4 +81,4 @@ UAS speaks OIDC. If a company gives you only SAML, put a broker between them and
 
 6. Test: open `https://<uas-server>/auth/login`. You go to Keycloak, then to the company's SAML sign-in, then back to UAS with the role from `roleMap`.
 
-This setup was checked end to end with Keycloak 26.8.2: OIDC roles from groups, and SAML through the broker with the IdP signature checked (`tests/e2e/sso-keycloak.mjs`). Workers were checked across a restart (`tests/e2e/workers-restart.mjs`) and from a second machine, a Docker container (`tests/e2e/workers-docker.mjs`).
+This setup was checked end to end with Keycloak 26.8.2: OIDC roles from groups, and SAML through the broker with the IdP signature checked (`tests/e2e/sso-keycloak.mjs`). Workers were checked across a restart (`tests/e2e/workers-restart.mjs`) and from a second machine, a Docker container (`tests/e2e/workers-docker.mjs`). The real-size check on tenant models was run against a real Ollama (`tests/e2e/tenancy-ollama.mjs`).
