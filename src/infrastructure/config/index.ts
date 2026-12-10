@@ -194,6 +194,10 @@ export const UasConfigSchema = z.object({
       })
     )
     .default([]),
+  /** IN-018: share model responses inside a tenant, by role (off by default). */
+  cache: z
+    .object({ team: z.boolean().default(false), ttlSeconds: z.number().int().positive().default(3600) })
+    .default({ team: false, ttlSeconds: 3600 }),
   /** SG-007: keep traces, sessions, audit entries, and artifacts this many days (absent = forever). */
   retention: z
     .object({

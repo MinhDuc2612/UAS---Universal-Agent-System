@@ -37,7 +37,7 @@ import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
-import { providerEndpoint, type UasRuntime } from '../../runtime/factory.js';
+import { providerEndpoint, resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
 import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
 import { runDoctorChecks } from '../../runtime/doctor.js';
@@ -57,6 +57,7 @@ import {
   requiredPermission,
   type IdentityStore,
   type Principal,
+  type Role,
   type SessionAccess,
   type User,
   type Workspace,
@@ -64,10 +65,15 @@ import {
 import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
+import { openAiForwarder, TenantRegistry, tenantRoute, type ModelForwarder } from '../../infrastructure/tenancy.js';
 
 export interface ApiServerOptions {
   /** IF-005: the worker pool (default: a new in-memory pool). */
   readonly workers?: WorkerPool;
+  /** IF-014: tenant registry for the shared model server (default: under the runtime's home dir). */
+  readonly tenants?: TenantRegistry;
+  /** IF-014: how tenant chats reach the model server (default: the model hub's OpenAI endpoint). */
+  readonly forwardModel?: ModelForwarder;
   /** The composed runtime to serve. */
   readonly runtime: UasRuntime;
   /** Bind host. Defaults to `127.0.0.1` (localhost). */
@@ -340,6 +346,9 @@ export class UasApiServer {
   private readonly adminHandlers: readonly AdminHandler[];
   /** IF-005: remote workers and their task queue. */
   readonly workers: WorkerPool;
+  /** IF-014: per-tenant models, limits, and data on the shared model server. */
+  readonly tenants: TenantRegistry;
+  private readonly forwardModel: ModelForwarder;
   /** SSO logins between /auth/login and /auth/callback, by `state`. */
   private readonly pendingLogins = new Map<string, { pending: PendingLogin; expires: number }>();
 
@@ -349,6 +358,14 @@ export class UasApiServer {
     this.oidc = options.oidc;
     this.workspaceRuntime = options.workspaceRuntime;
     this.workers = options.workers ?? new WorkerPool({ audit: options.runtime.audit });
+    this.tenants =
+      options.tenants ??
+      new TenantRegistry({
+        storage: options.runtime.storage,
+        root: join(resolveHomeDir(options.runtime.config), 'tenants'),
+        audit: options.runtime.audit,
+      });
+    this.forwardModel = options.forwardModel ?? openAiForwarder(() => options.runtime.modelHub.endpoint());
     this.adminHandlers = options.adminHandlers ?? [];
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
@@ -559,6 +576,19 @@ export class UasApiServer {
     }
 
     // IF-005: worker pool + task queue (RBAC `run`; a worker acts only for the user who registered it).
+    // IF-014: tenant-scoped models on the shared model server; admins manage only their own org.
+    if (path.startsWith('/api/v1/tenant/') || path.startsWith('/api/v1/admin/tenants/')) {
+      const reply = await tenantRoute(
+        method,
+        path,
+        principal.user,
+        () => readJsonBody(req),
+        this.tenants,
+        this.forwardModel
+      );
+      if (reply) return sendJson(res, reply.status, reply.body);
+    }
+
     if (path === '/api/v1/workers' || path.startsWith('/api/v1/workers/')) {
       const reply = await workerRoute(method, path, principal.user.id, () => readJsonBody(req), this.workers);
       return reply
@@ -745,6 +775,8 @@ export class UasApiServer {
         sessionId !== undefined ? this.runtime.sessions.getSession(sessionId)?.metadata?.['workspaceId'] : undefined;
       const active = this.startTask(task, model, sessionId, agent, {
         actor: principal.user.id,
+        tenant: principal.user.orgId,
+        role: principal.user.role,
         runtime: this.runtimeFor(workspaceId ?? (typeof sessionWorkspace === 'string' ? sessionWorkspace : undefined)),
       });
       return sendJson(res, 202, {
@@ -1043,7 +1075,7 @@ export class UasApiServer {
     model: string | undefined,
     sessionId: string | undefined,
     agent?: string,
-    on: { readonly actor?: string; readonly runtime?: UasRuntime } = {}
+    on: { readonly actor?: string; readonly tenant?: string; readonly role?: Role; readonly runtime?: UasRuntime } = {}
   ): ActiveTask {
     const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const abort = new AbortController();
@@ -1053,6 +1085,8 @@ export class UasApiServer {
         task,
         signal: abort.signal,
         ...(on.actor !== undefined ? { actor: on.actor } : {}),
+        ...(on.tenant !== undefined ? { tenant: on.tenant } : {}),
+        ...(on.role !== undefined ? { role: on.role } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(agent !== undefined ? { agent } : {}),

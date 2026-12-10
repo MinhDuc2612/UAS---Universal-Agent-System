@@ -58,6 +58,8 @@ import {
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
+import { TeamCache, withTeamCache } from '../intelligence/team-cache.js';
+import type { Role } from '../security/identity.js';
 import { formatBytes, DEFAULT_FIT_OVERHEAD } from '../intelligence/model-hub/hardware.js';
 import { lowEndProfile, pickModel, type LowEndProfile } from '../intelligence/model-hub/low-end.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
@@ -131,6 +133,9 @@ export interface RunTaskOptions {
   readonly rules?: readonly string[] | undefined;
   /** Who started the run (server mode: the signed-in user id); recorded on audit entries. */
   readonly actor?: string | undefined;
+  /** IF-014/IN-018: the caller's tenant (org id) and role, for tenant-scoped caching. */
+  readonly tenant?: string | undefined;
+  readonly role?: Role | undefined;
   /**
    * RT-008: run in an isolated git worktree. On completion the work is
    * committed (with provenance trailers), reviewed when high-risk (SG-023),
@@ -179,6 +184,8 @@ export interface UasRuntime {
   readonly artifacts: ArtifactStore;
   /** SG-023: second-model review for high-risk changes. */
   readonly reviewGate: ReviewGate;
+  /** IN-018: the permission-aware team cache (config `cache.team`), if on. */
+  readonly teamCache: TeamCache | undefined;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -368,7 +375,11 @@ function securityWatchers(audit: AuditLog, config: UasConfig, cwd: string): { al
 }
 
 /** Who a run acts for, visible to the model fetch deep below the agent loop. */
-export const runContext = new AsyncLocalStorage<{ readonly actor?: string }>();
+export const runContext = new AsyncLocalStorage<{
+  readonly actor?: string;
+  readonly tenant?: string;
+  readonly role?: Role;
+}>();
 
 /**
  * IF-008: refuse a model call once a `resourceLimits` limit from policy.json
@@ -631,7 +642,14 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const policy = buildPolicy();
   // SE-011 strict mode: short command timeout, no environment passthrough.
   const strict = policy.effective.mode === 'strict';
-  const provider = withBudget(options.provider, policy);
+  // IN-018: team cache outside the budget, so a hit costs nothing. Local runs share one tenant.
+  const teamCache = config.cache.team ? new TeamCache({ ttlMs: config.cache.ttlSeconds * 1000 }) : undefined;
+  const provider = teamCache
+    ? withTeamCache(withBudget(options.provider, policy), teamCache, () => {
+        const c = runContext.getStore();
+        return { tenant: c?.tenant ?? 'local', role: c?.role ?? (c?.tenant === undefined ? 'admin' : 'viewer') };
+      })
+    : withBudget(options.provider, policy);
   const makeExecutor = (root: string): ToolExecutor =>
     new ToolExecutor({
       root,
@@ -879,9 +897,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     observer.start(runOptions.task.slice(0, 200));
     let result: AgentResult;
     try {
-      result = await runContext.run(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}, () =>
-        loop.run(runOptions.task)
-      );
+      const ctx = {
+        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
+        ...(runOptions.tenant !== undefined ? { tenant: runOptions.tenant } : {}),
+        ...(runOptions.role !== undefined ? { role: runOptions.role } : {}),
+      };
+      result = await runContext.run(ctx, () => loop.run(runOptions.task));
     } catch (err) {
       observer.end(false, String(err));
       throw err;
@@ -944,6 +965,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     worktrees,
     artifacts,
     reviewGate,
+    teamCache,
     modelHub,
     knowledge,
     prompts,

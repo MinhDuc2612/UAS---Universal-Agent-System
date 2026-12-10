@@ -56,7 +56,8 @@ export function requiredPermission(method: string, path: string): Permission {
     path === '/api/v1/tasks' ||
     path.startsWith('/api/v1/workflows') ||
     path === '/api/v1/knowledge/ask' ||
-    path.startsWith('/api/v1/workers')
+    path.startsWith('/api/v1/workers') ||
+    path.startsWith('/api/v1/tenant/models/')
   ) {
     return 'run';
   }

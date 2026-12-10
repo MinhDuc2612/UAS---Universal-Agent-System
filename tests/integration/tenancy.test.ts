@@ -1,0 +1,197 @@
+/**
+ * UAS — Shared model servers with tenant isolation (IF-014) and
+ * permission-aware team caching (IN-018).
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TenantError, TenantRegistry, type TenantModel } from '../../src/infrastructure/tenancy.js';
+import { UasConfigSchema } from '../../src/infrastructure/config/index.js';
+import type { ChatRequest } from '../../src/intelligence/providers/interface.js';
+import { TeamCache, withTeamCache, type CacheContext } from '../../src/intelligence/team-cache.js';
+import { UasApiServer } from '../../src/interop/api/server.js';
+import { createRuntime } from '../../src/runtime/factory.js';
+import { createStorage } from '../../src/runtime/storage/index.js';
+import { AuditLog } from '../../src/security/audit-log.js';
+import { IdentityStore } from '../../src/security/identity.js';
+import { mockProvider, textResponse } from '../unit/runtime/mock-provider.js';
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'uas-tenancy-'));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const req = (text: string, extra: Partial<ChatRequest> = {}): ChatRequest => ({
+  model: 'm',
+  messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+  ...extra,
+});
+
+describe('IN-018 permission-aware team cache', () => {
+  it('serves a hit only to the same tenant at the same or higher role', async () => {
+    let calls = 0;
+    const engine = { chat: async () => (calls++, textResponse(`answer ${calls}`)) };
+    let ctx: CacheContext = { tenant: 'acme', role: 'developer' };
+    const cached = withTeamCache(engine, new TeamCache(), () => ctx);
+
+    await cached.chat(req('q', { requestId: 'a' }));
+    await cached.chat(req('q', { requestId: 'b' })); // requestId is not part of the key
+    expect(calls).toBe(1);
+    ctx = { tenant: 'acme', role: 'admin' };
+    await cached.chat(req('q'));
+    expect(calls).toBe(1); // higher role: hit
+    ctx = { tenant: 'acme', role: 'viewer' };
+    await cached.chat(req('q'));
+    expect(calls).toBe(2); // lower role: miss; its own answer now sits at viewer level
+    ctx = { tenant: 'acme', role: 'developer' };
+    expect((await cached.chat(req('q'))).content).toEqual(textResponse('answer 2').content);
+    ctx = { tenant: 'globex', role: 'admin' };
+    await cached.chat(req('q'));
+    expect(calls).toBe(3); // other tenant: never shared
+  });
+
+  it('skips sampled requests and errors', async () => {
+    let calls = 0;
+    const engine = {
+      chat: async () => (
+        calls++,
+        { ...textResponse('x'), stopReason: calls === 1 ? ('error' as const) : ('end' as const) }
+      ),
+    };
+    const cached = withTeamCache(engine, new TeamCache(), () => ({ tenant: 't', role: 'admin' }));
+    await cached.chat(req('q'));
+    await cached.chat(req('q'));
+    expect(calls).toBe(2); // the error was not cached
+    await cached.chat(req('q', { temperature: 0.7 }));
+    await cached.chat(req('q', { temperature: 0.7 }));
+    expect(calls).toBe(4);
+    // A nested "signal" key is content, not transport: it must change the key.
+    const nested = (signal: string): ChatRequest =>
+      req('q', {
+        tools: [
+          { name: 't', description: '', parameters: { type: 'object', properties: { signal: { const: signal } } } },
+        ],
+      } as Partial<ChatRequest>);
+    await cached.chat(nested('SIGTERM'));
+    await cached.chat(nested('SIGKILL'));
+    expect(calls).toBe(6);
+  });
+
+  it('is wired into the runtime behind config cache.team', async () => {
+    const provider = mockProvider({ responses: [textResponse('one'), textResponse('two')] });
+    const runtime = createRuntime({
+      provider,
+      cwd: root,
+      storage: createStorage({ backend: 'memory' }),
+      audit: new AuditLog({ dir: join(root, 'audit') }),
+      config: UasConfigSchema.parse({ cache: { team: true } }),
+    });
+    try {
+      const a = await runtime.runTask({ task: 'same', tenant: 'acme', role: 'developer' });
+      const b = await runtime.runTask({ task: 'same', tenant: 'acme', role: 'developer' });
+      const c = await runtime.runTask({ task: 'same', tenant: 'globex', role: 'developer' });
+      expect([a.finalText, b.finalText, c.finalText]).toEqual(['one', 'one', 'two']);
+      expect(runtime.teamCache?.hits).toBe(1);
+    } finally {
+      runtime.close();
+    }
+  });
+});
+
+describe('IF-014 tenant isolation on a shared model server', () => {
+  const registry = () =>
+    new TenantRegistry({
+      storage: createStorage({ backend: 'memory' }),
+      root: join(root, 'tenants'),
+      defaults: { vramMb: 10_000, memoryMb: 20_000, storageMb: 1, maxConcurrent: 1 },
+    });
+
+  it('keeps models and data apart and enforces per-tenant limits', async () => {
+    const reg = registry();
+    const a = reg.registerModel('acme', { name: 'llama', vramMb: 6000, memoryMb: 8000 }, 'admin-a');
+    const big = reg.registerModel('acme', { name: 'big', vramMb: 6000, memoryMb: 8000 }, 'admin-a');
+    const pub = reg.registerModel('globex', { name: 'shared', vramMb: 1000, memoryMb: 1000, shared: true }, 'g');
+
+    expect(reg.models('globex').map((m) => m.name)).toEqual(['shared']);
+    expect(() => reg.model('globex', a.id)).toThrow(TenantError);
+    await expect(reg.run('globex', a.id, async () => 'x')).rejects.toMatchObject({ status: 404 });
+    expect(reg.models('acme').map((m) => m.id)).toContain(pub.id);
+
+    reg.load('acme', a.id);
+    expect(() => reg.load('acme', big.id)).toThrow(/VRAM limit/); // 12000 > 10000 for acme
+    reg.load('globex', pub.id); // globex has its own budget
+    expect(reg.usage('acme').vramMb).toBe(6000);
+    reg.setLimits('acme', { vramMb: 20_000 }, 'admin-a');
+    reg.load('acme', big.id);
+
+    let release!: () => void;
+    const first = reg.run('acme', a.id, () => new Promise<void>((r) => (release = r)));
+    await expect(reg.run('acme', a.id, async () => 'x')).rejects.toThrow(/concurrency/);
+    await expect(reg.run('globex', pub.id, async () => 'ok')).resolves.toBe('ok');
+    release();
+    await first;
+
+    reg.writeData('acme', 'notes.txt', 'acme secret');
+    expect(() => reg.readData('globex', 'notes.txt')).toThrow(); // not in globex's folder
+    expect(() => reg.readData('globex', '../acme/notes.txt')).toThrow(/outside/);
+    expect(() => reg.writeData('acme', 'big.bin', Buffer.alloc(2 * 1_048_576))).toThrow(/storage limit/);
+    expect(() => reg.dir('../x')).toThrow();
+  });
+
+  it('isolates tenants over HTTP; admins manage only their own org', async () => {
+    const storage = createStorage({ backend: 'memory' });
+    const audit = new AuditLog({ dir: join(root, 'audit') });
+    const runtime = createRuntime({ provider: mockProvider({ responses: [] }), cwd: root, storage, audit });
+    const identity = new IdentityStore({ storage, audit });
+    const key = (org: string, role: 'admin' | 'developer' | 'viewer') =>
+      identity.createApiKey(identity.createUser({ name: `${org}-${role}`, role, orgId: org }).id).key;
+    const acme = identity.createOrg('Acme').id;
+    const globex = identity.createOrg('Globex').id;
+    const [adminA, devA, viewerA, adminB, devB] = [
+      key(acme, 'admin'),
+      key(acme, 'developer'),
+      key(acme, 'viewer'),
+      key(globex, 'admin'),
+      key(globex, 'developer'),
+    ];
+    const forwarded: string[] = [];
+    const server = new UasApiServer({
+      runtime,
+      identity,
+      tenants: new TenantRegistry({ storage, root: join(root, 'tenants'), audit }),
+      forwardModel: async (m: TenantModel) => (forwarded.push(m.name), { choices: [{ message: { content: 'hi' } }] }),
+    });
+    const base = server.baseUrl(await server.listen());
+    const call = (method: string, p: string, k: string, body?: unknown) =>
+      fetch(`${base}${p}`, {
+        method,
+        headers: { authorization: `Bearer ${k}`, 'content-type': 'application/json' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    try {
+      const created = await call('POST', `/api/v1/admin/tenants/${acme}/models`, adminA, { name: 'llama', vramMb: 1 });
+      expect(created.status).toBe(201);
+      const { model } = (await created.json()) as { model: TenantModel };
+
+      expect((await call('POST', `/api/v1/admin/tenants/${acme}/models`, adminB, { name: 'x' })).status).toBe(404);
+      expect((await call('GET', `/api/v1/admin/tenants/${acme}`, adminB)).status).toBe(404);
+      const listB = (await (await call('GET', '/api/v1/tenant/models', devB)).json()) as { models: unknown[] };
+      expect(listB.models).toEqual([]);
+      expect((await call('POST', `/api/v1/tenant/models/${model.id}/chat`, devB, {})).status).toBe(404);
+      expect((await call('POST', `/api/v1/tenant/models/${model.id}/chat`, viewerA, {})).status).toBe(403);
+      const ok = await call('POST', `/api/v1/tenant/models/${model.id}/chat`, devA, { messages: [] });
+      expect(ok.status).toBe(200);
+      expect(forwarded).toEqual(['llama']);
+      const usage = (await (await call('GET', `/api/v1/admin/tenants/${acme}`, adminA)).json()) as {
+        usage: { loaded: string[] };
+      };
+      expect(usage.usage.loaded).toEqual([model.id]);
+      expect(audit.all.some((e) => e.action === 'tenant.model.access' && e.outcome === 'denied')).toBe(true);
+    } finally {
+      await server.close();
+      runtime.close();
+    }
+  });
+});
