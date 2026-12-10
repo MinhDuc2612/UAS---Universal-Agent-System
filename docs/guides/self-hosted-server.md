@@ -54,7 +54,7 @@ UAS speaks OIDC. If a company gives you only SAML, put a broker between them and
 
 1. In Keycloak, create a realm (for example `uas`).
 2. **Identity Providers → Add provider → SAML v2.0.** Import the company's IdP metadata (or enter the Single Sign-On Service URL). Give the company this SP data: entity ID `https://<keycloak>/realms/uas`, ACS URL `https://<keycloak>/realms/uas/broker/<alias>/endpoint`.
-3. On that provider, **Mappers → Add mapper → Attribute Importer**: SAML attribute with the user's groups (ask the company for its name) → user attribute `uasGroups`. On Keycloak 24 and later, declare `uasGroups` in **Realm settings → User profile** first.
+3. On that provider, **Mappers → Add mapper → Attribute Importer**: SAML attribute with the user's groups (ask the company for its name) → user attribute `uasGroups`. On Keycloak 24 and later, declare `uasGroups` in **Realm settings → User profile** first, with **Multivalued** on (a user can be in several groups).
 4. **Clients → Create client** (OpenID Connect, confidential). Valid redirect URI: `https://<uas-server>/auth/callback`. Add a **User Attribute** mapper: user attribute `uasGroups`, token claim name `groups`, multivalued on.
 5. In the UAS server config:
 
@@ -76,3 +76,5 @@ UAS speaks OIDC. If a company gives you only SAML, put a broker between them and
    Set the client secret in `$UAS_OIDC_CLIENT_SECRET`, never in the file.
 
 6. Test: open `https://<uas-server>/auth/login`. You go to Keycloak, then to the company's SAML sign-in, then back to UAS with the role from `roleMap`.
+
+This setup was checked end to end with Keycloak 26.8.2: OIDC roles from groups, and SAML through the broker with the IdP signature checked (`tests/e2e/sso-keycloak.mjs`). Workers were checked across a restart (`tests/e2e/workers-restart.mjs`) and from a second machine, a Docker container (`tests/e2e/workers-docker.mjs`).
