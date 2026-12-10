@@ -19,7 +19,7 @@
  * `GET /api/v1/org/policy` (read: every member pulls the org policy, SG-017).
  */
 import { resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
-import { IdentityError, isRole, type IdentityStore, type Principal } from '../../security/identity.js';
+import { IdentityError, isRole, type IdentityStore, type Principal, type User } from '../../security/identity.js';
 import { OrgPolicyError, installOrgPolicy, storedOrgPolicy } from '../../security/org-policy.js';
 import { applyRetention, buildAuditReport, renderReportPdf } from '../../security/compliance.js';
 import { listLicenseScans, scanLicenses, type FindingKind } from '../../security/license-scan.js';
@@ -61,7 +61,29 @@ function needIdentity(ctx: AdminContext): IdentityStore {
 function orgFor(ctx: AdminContext, identity: IdentityStore, given: unknown): string {
   const orgId = str(given) ?? (ctx.principal.user.orgId !== '' ? ctx.principal.user.orgId : identity.orgs()[0]?.id);
   if (orgId === undefined) throw new IdentityError('Create an org first (POST /api/v1/admin/orgs)');
+  if (!inScope(ctx, orgId)) throw new IdentityError(`No org "${orgId}"`, 404);
   return orgId;
+}
+
+/**
+ * IF-014: an org admin sees and changes only their own org. The bootstrap
+ * key (a principal with no org) is the server operator and acts on every org.
+ * Out-of-scope ids answer "not found", so other orgs stay invisible.
+ */
+function inScope(ctx: AdminContext, orgId: string | undefined): boolean {
+  const mine = ctx.principal.user.orgId;
+  return mine === '' || (orgId !== undefined && orgId === mine);
+}
+
+function scopedUser(ctx: AdminContext, identity: IdentityStore, id: string): User {
+  const user = identity.user(id);
+  if (user === undefined || !inScope(ctx, user.orgId)) throw new IdentityError(`No user "${id}"`, 404);
+  return user;
+}
+
+function scopedTeam(ctx: AdminContext, identity: IdentityStore, id: string): void {
+  const team = identity.team(id);
+  if (team === undefined || !inScope(ctx, team.orgId)) throw new IdentityError(`No team "${id}"`, 404);
 }
 
 /** Handle `/api/v1/me` and the identity/audit admin routes. Undefined = not an admin route. */
@@ -86,12 +108,17 @@ export async function adminRoute(
   if (path === '/api/v1/admin/audit' && method === 'GET') {
     const p = url.searchParams;
     const limit = Math.min(Number(p.get('limit') ?? 200) || 200, 5000);
-    const entries = ctx.runtime.audit.query({
+    const all = ctx.runtime.audit.query({
       ...(p.get('since') !== null ? { since: p.get('since')! } : {}),
       ...(p.get('until') !== null ? { until: p.get('until')! } : {}),
       ...(p.get('actor') !== null ? { actor: p.get('actor')! } : {}),
       ...(p.get('action') !== null ? { action: p.get('action')!.split(',') } : {}),
     });
+    // An org admin sees the entries of their own org's users only.
+    const entries =
+      ctx.principal.user.orgId === ''
+        ? all
+        : all.filter((e) => inScope(ctx, e.actor !== undefined ? ctx.identity?.user(e.actor)?.orgId : undefined));
     return { status: 200, body: { total: entries.length, entries: entries.slice(-limit).reverse() } };
   }
 
@@ -209,8 +236,9 @@ export async function adminRoute(
 
   if (path === '/api/v1/admin/orgs') {
     const identity = needIdentity(ctx);
-    if (method === 'GET') return { status: 200, body: { orgs: identity.orgs() } };
+    if (method === 'GET') return { status: 200, body: { orgs: identity.orgs().filter((o) => inScope(ctx, o.id)) } };
     if (method === 'POST') {
+      if (ctx.principal.user.orgId !== '') throw new IdentityError('Only the server operator can create orgs', 403);
       const body = await ctx.body();
       return { status: 201, body: { org: identity.createOrg(str(body['name']) ?? '', actor) } };
     }
@@ -218,7 +246,8 @@ export async function adminRoute(
 
   if (path === '/api/v1/admin/users') {
     const identity = needIdentity(ctx);
-    if (method === 'GET') return { status: 200, body: { users: identity.users() } };
+    if (method === 'GET')
+      return { status: 200, body: { users: identity.users().filter((u) => inScope(ctx, u.orgId)) } };
     if (method === 'POST') {
       const body = await ctx.body();
       const role = body['role'] ?? 'developer';
@@ -245,8 +274,7 @@ export async function adminRoute(
     const identity = needIdentity(ctx);
     const id = decodeURIComponent(userMatch[1]!);
     const body = await ctx.body();
-    let user = identity.user(id);
-    if (user === undefined) throw new IdentityError(`No user "${id}"`, 404);
+    let user = scopedUser(ctx, identity, id);
     if (body['role'] !== undefined) {
       if (!isRole(body['role'])) throw new IdentityError(`Bad role "${String(body['role'])}"`);
       if (id === actor && body['role'] !== 'admin')
@@ -262,7 +290,8 @@ export async function adminRoute(
 
   if (path === '/api/v1/admin/teams') {
     const identity = needIdentity(ctx);
-    if (method === 'GET') return { status: 200, body: { teams: identity.teams() } };
+    if (method === 'GET')
+      return { status: 200, body: { teams: identity.teams().filter((t) => inScope(ctx, t.orgId)) } };
     if (method === 'POST') {
       const body = await ctx.body();
       return {
@@ -278,13 +307,17 @@ export async function adminRoute(
     const body = await ctx.body();
     const userId = str(body['userId']);
     if (userId === undefined) throw new IdentityError('`userId` is required');
+    scopedTeam(ctx, identity, decodeURIComponent(teamMatch[1]!));
+    scopedUser(ctx, identity, userId);
     const team = identity.setTeamMember(decodeURIComponent(teamMatch[1]!), userId, body['member'] !== false, actor);
     return { status: 200, body: { team } };
   }
 
   if (path === '/api/v1/admin/workspaces') {
     const identity = needIdentity(ctx);
-    if (method === 'GET') return { status: 200, body: { workspaces: identity.workspaces() } };
+    if (method === 'GET') {
+      return { status: 200, body: { workspaces: identity.workspaces().filter((w) => inScope(ctx, w.orgId)) } };
+    }
     if (method === 'POST') {
       const body = await ctx.body();
       const projectDir = str(body['projectDir']);
@@ -309,6 +342,10 @@ export async function adminRoute(
     if (id === undefined) throw new IdentityError('`id` is required');
     const role = body['role'];
     if (role !== null && role !== undefined && !isRole(role)) throw new IdentityError(`Bad role "${String(role)}"`);
+    const wsId = decodeURIComponent(wsMatch[1]!);
+    if (!inScope(ctx, identity.workspace(wsId)?.orgId)) throw new IdentityError(`No workspace "${wsId}"`, 404);
+    if (kind === 'team') scopedTeam(ctx, identity, id);
+    else scopedUser(ctx, identity, id);
     const workspace = identity.share(
       decodeURIComponent(wsMatch[1]!),
       { kind, id, ...(isRole(role) ? { role } : {}) },
@@ -320,12 +357,14 @@ export async function adminRoute(
   if (path === '/api/v1/admin/apikeys') {
     const identity = needIdentity(ctx);
     if (method === 'GET') {
-      return { status: 200, body: { keys: identity.apiKeys(url.searchParams.get('userId') ?? undefined) } };
+      const keys = identity.apiKeys(url.searchParams.get('userId') ?? undefined);
+      return { status: 200, body: { keys: keys.filter((k) => inScope(ctx, identity.user(k.userId)?.orgId)) } };
     }
     if (method === 'POST') {
       const body = await ctx.body();
       const userId = str(body['userId']);
       if (userId === undefined) throw new IdentityError('`userId` is required');
+      scopedUser(ctx, identity, userId); // never mint a key for another org's user
       const expiresAt = str(body['expiresAt']);
       const created = identity.createApiKey(userId, expiresAt !== undefined ? { expiresAt } : {}, actor);
       return { status: 201, body: { ...created, note: 'Store this key now: it is not shown again.' } };
@@ -334,8 +373,34 @@ export async function adminRoute(
 
   const keyMatch = path.match(/^\/api\/v1\/admin\/apikeys\/([^/]+)$/);
   if (keyMatch && method === 'DELETE') {
-    const done = needIdentity(ctx).revokeApiKey(decodeURIComponent(keyMatch[1]!), actor);
+    const identity = needIdentity(ctx);
+    const id = decodeURIComponent(keyMatch[1]!);
+    const key = identity.apiKeys().find((k) => k.id === id);
+    const done =
+      key !== undefined && inScope(ctx, identity.user(key.userId)?.orgId) && identity.revokeApiKey(id, actor);
     return done ? { status: 200, body: { ok: true } } : { status: 404, body: { error: 'No such key' } };
+  }
+
+  // CC-012: spending limits + cost report. `used` is the budget counter the
+  // limits apply to; per-user and per-team rows show the caller's org only.
+  if (path === '/api/v1/admin/costs' && method === 'GET') {
+    const { used, limits, byActor } = ctx.runtime.usage();
+    const users = byActor
+      .filter((r) => ctx.principal.user.orgId === '' || inScope(ctx, ctx.identity?.user(r.actor)?.orgId))
+      .map((r) => ({ ...r, name: ctx.identity?.user(r.actor)?.name ?? r.actor }));
+    const teams = (ctx.identity?.teams() ?? [])
+      .filter((t) => inScope(ctx, t.orgId))
+      .map((t) => {
+        const rows = users.filter((u) => t.members.includes(u.actor));
+        return {
+          id: t.id,
+          name: t.name,
+          calls: rows.reduce((n, r) => n + r.calls, 0),
+          tokens: rows.reduce((n, r) => n + r.inputTokens + r.outputTokens, 0),
+          costUsd: rows.reduce((n, r) => n + r.costUsd, 0),
+        };
+      });
+    return { status: 200, body: { limits, used, users, teams } };
   }
 
   return undefined;

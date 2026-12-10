@@ -21,6 +21,13 @@ import type {
   ModelInfo,
   PendingApproval,
   PermissionsInfo,
+  AuditEntry,
+  CostReport,
+  KillState,
+  OrgPolicyBundle,
+  OrgTeam,
+  OrgUser,
+  Role,
   ProjectInfo,
   ProviderDetail,
   RoutingInfo,
@@ -191,5 +198,51 @@ export const api = {
   },
   permissions(): Promise<PermissionsInfo> {
     return get('/api/v1/permissions');
+  },
+
+  // CC-012: org + team management (admin; an org admin sees their own org only).
+  users(): Promise<{ users: OrgUser[] }> {
+    return get('/api/v1/admin/users');
+  },
+  addUser(name: string, role: Role): Promise<{ user: OrgUser }> {
+    return post('/api/v1/admin/users', { name, role });
+  },
+  updateUser(id: string, change: { role?: Role; disabled?: boolean }): Promise<{ user: OrgUser }> {
+    return post(`/api/v1/admin/users/${enc(id)}`, change);
+  },
+  teams(): Promise<{ teams: OrgTeam[] }> {
+    return get('/api/v1/admin/teams');
+  },
+  addTeam(name: string): Promise<{ team: OrgTeam }> {
+    return post('/api/v1/admin/teams', { name });
+  },
+  setTeamMember(teamId: string, userId: string, member: boolean): Promise<{ team: OrgTeam }> {
+    return post(`/api/v1/admin/teams/${enc(teamId)}/members`, { userId, member });
+  },
+  orgPolicy(): Promise<OrgPolicyBundle> {
+    return get('/api/v1/org/policy');
+  },
+  installOrgPolicy(bundle: unknown): Promise<{ installed: boolean; version: number }> {
+    return post('/api/v1/admin/org-policy', bundle);
+  },
+  audit(filter: {
+    actor?: string;
+    action?: string;
+    limit?: number;
+  }): Promise<{ total: number; entries: AuditEntry[] }> {
+    const q = new URLSearchParams();
+    if (filter.actor) q.set('actor', filter.actor);
+    if (filter.action) q.set('action', filter.action);
+    q.set('limit', String(filter.limit ?? 100));
+    return get(`/api/v1/admin/audit?${q.toString()}`);
+  },
+  killSwitch(): Promise<KillState> {
+    return get('/api/v1/admin/killswitch');
+  },
+  setKillSwitch(engaged: boolean, reason?: string): Promise<KillState> {
+    return post('/api/v1/admin/killswitch', engaged ? { ...(reason ? { reason } : {}) } : { engaged: false });
+  },
+  costs(): Promise<CostReport> {
+    return get('/api/v1/admin/costs');
   },
 };

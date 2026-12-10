@@ -195,3 +195,59 @@ describe('IF-014 tenant isolation on a shared model server', () => {
     }
   });
 });
+
+describe('IF-014 / CC-012 org-scoped admin + cost report', () => {
+  it('keeps org admins inside their org; the bootstrap key sees all; costs are per user and team', async () => {
+    const storage = createStorage({ backend: 'memory' });
+    const audit = new AuditLog({ dir: join(root, 'audit') });
+    const runtime = createRuntime({
+      provider: mockProvider({ responses: [textResponse('ok')] }),
+      cwd: root,
+      storage,
+      audit,
+    });
+    const identity = new IdentityStore({ storage, audit });
+    const acme = identity.createOrg('Acme').id;
+    const globex = identity.createOrg('Globex').id;
+    const adminA = identity.createUser({ name: 'ann', role: 'admin', orgId: acme });
+    const devA = identity.createUser({ name: 'dan', role: 'developer', orgId: acme });
+    const devB = identity.createUser({ name: 'bob', role: 'developer', orgId: globex });
+    const team = identity.createTeam(acme, 'core');
+    identity.setTeamMember(team.id, devA.id, true);
+    const kA = identity.createApiKey(adminA.id).key;
+    const kB = identity.createApiKey(identity.createUser({ name: 'gus', role: 'admin', orgId: globex }).id).key;
+    const server = new UasApiServer({ runtime, identity, apiKey: 'boot-key' });
+    const base = server.baseUrl(await server.listen());
+    const call = async (k: string, method: string, p: string, body?: unknown) => {
+      const r = await fetch(`${base}${p}`, {
+        method,
+        headers: { authorization: `Bearer ${k}`, 'content-type': 'application/json' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: r.status, json: (await r.json()) as Record<string, unknown> };
+    };
+    try {
+      const names = (r: { json: Record<string, unknown> }) =>
+        (r.json['users'] as { name: string }[]).map((u) => u.name);
+      expect(names(await call(kA, 'GET', '/api/v1/admin/users')).sort()).toEqual(['ann', 'dan']);
+      expect(names(await call('boot-key', 'GET', '/api/v1/admin/users'))).toHaveLength(4);
+      expect((await call(kA, 'POST', '/api/v1/admin/apikeys', { userId: devB.id })).status).toBe(404);
+      expect((await call(kA, 'POST', `/api/v1/admin/users/${devB.id}`, { role: 'admin' })).status).toBe(404);
+      expect((await call(kA, 'POST', `/api/v1/admin/teams/${team.id}/members`, { userId: devB.id })).status).toBe(404);
+      expect((await call(kA, 'POST', '/api/v1/admin/users', { name: 'x', orgId: globex })).status).toBe(404);
+      expect((await call(kA, 'POST', '/api/v1/admin/orgs', { name: 'New' })).status).toBe(403);
+      expect((await call(kB, 'GET', '/api/v1/admin/teams')).json['teams']).toEqual([]);
+
+      await runtime.runTask({ task: 'hi', actor: devA.id });
+      const costs = await call(kA, 'GET', '/api/v1/admin/costs');
+      expect(costs.json['users']).toEqual([expect.objectContaining({ actor: devA.id, name: 'dan', calls: 1 })]);
+      expect(costs.json['teams']).toEqual([expect.objectContaining({ name: 'core', calls: 1 })]);
+      expect((await call(kB, 'GET', '/api/v1/admin/costs')).json['users']).toEqual([]);
+      const auditB = (await call(kB, 'GET', '/api/v1/admin/audit')).json['entries'] as { actor?: string }[];
+      expect(auditB.every((e) => e.actor !== devA.id && e.actor !== adminA.id)).toBe(true);
+    } finally {
+      await server.close();
+      runtime.close();
+    }
+  });
+});

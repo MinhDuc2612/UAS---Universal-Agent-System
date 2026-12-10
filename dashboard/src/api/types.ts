@@ -270,3 +270,57 @@ export interface PermissionsInfo {
   gatedOps: string[];
   delegation: Record<string, unknown>;
 }
+
+// ── CC-012: organization + team management ────────────────────────────────
+export type Role = 'viewer' | 'service-account' | 'developer' | 'admin';
+
+export interface OrgUser {
+  id: string;
+  name: string;
+  email?: string;
+  kind: 'human' | 'service';
+  role: Role;
+  orgId: string;
+  disabled: boolean;
+}
+
+export interface OrgTeam {
+  id: string;
+  orgId: string;
+  name: string;
+  members: string[];
+}
+
+export interface AuditEntry {
+  seq: number;
+  ts: string;
+  actor?: string;
+  action: string;
+  target?: string;
+  outcome?: string;
+}
+
+export interface KillState {
+  engaged: boolean;
+  by?: string;
+  at?: string;
+  reason?: string;
+}
+
+export interface OrgPolicyBundle {
+  version: number;
+  issuedAt: string;
+  policy: Record<string, unknown>;
+}
+
+export interface SpendRow {
+  calls: number;
+  costUsd: number;
+}
+
+export interface CostReport {
+  limits: { maxCostUsd?: number; maxCalls?: number; maxTotalTokens?: number };
+  used: { costUsd: number; calls: number; totalTokens: number };
+  users: (SpendRow & { actor: string; name: string; inputTokens: number; outputTokens: number })[];
+  teams: (SpendRow & { id: string; name: string; tokens: number })[];
+}

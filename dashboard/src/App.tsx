@@ -13,10 +13,11 @@ import { WorkflowsView } from './views/WorkflowsView';
 import { MemoryView } from './views/MemoryView';
 import { MonitorView } from './views/MonitorView';
 import { PermissionsView } from './views/PermissionsView';
+import { OrgView } from './views/OrgView';
 import { footerMode } from './footerMode';
 
 type ViewKey =
-  'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions';
+  'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions' | 'org';
 
 const NAV: Array<{ key: ViewKey; label: string }> = [
   { key: 'status', label: 'Status' },
@@ -28,6 +29,7 @@ const NAV: Array<{ key: ViewKey; label: string }> = [
   { key: 'memory', label: 'Memory' },
   { key: 'monitor', label: 'Monitor' },
   { key: 'permissions', label: 'Permissions' },
+  { key: 'org', label: 'Org' },
 ];
 
 /** Views that use the list + side panel layout. */
@@ -113,6 +115,7 @@ export function App() {
           {view === 'memory' && <MemoryView connection={state} />}
           {view === 'monitor' && <MonitorView />}
           {view === 'permissions' && <PermissionsView />}
+          {view === 'org' && <OrgView />}
         </div>
       </main>
 

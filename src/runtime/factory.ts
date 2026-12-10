@@ -193,7 +193,18 @@ export interface UasRuntime {
   /** All models across registered providers. */
   listModels(): Promise<readonly ModelInfo[]>;
   /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
-  usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
+  usage(): {
+    readonly used: BudgetUsage;
+    readonly limits: BudgetLimits;
+    /** CC-012: spend per actor since the runtime started. */
+    readonly byActor: readonly {
+      actor: string;
+      calls: number;
+      inputTokens: number;
+      outputTokens: number;
+      costUsd: number;
+    }[];
+  };
   /** Re-read policy files (user, project, org) into the running policy engine (SG-017). */
   reloadPolicy(): void;
   /** The Local Model Hub (IN-010): manage local models across engines. */
@@ -387,7 +398,10 @@ export const runContext = new AsyncLocalStorage<{
  * router's price table (local and unpriced models cost 0). The budget lives as
  * long as the runtime: one `uas run`, or the life of a server.
  */
-function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceEngine {
+/** CC-012 cost report rows: spend per actor (server mode: user id; local runs: "local"). */
+export type SpendByActor = Map<string, { calls: number; inputTokens: number; outputTokens: number; costUsd: number }>;
+
+function withBudget(provider: InferenceEngine, policy: PolicyEngine, byActor?: SpendByActor): InferenceEngine {
   const spent = (): number => (provider instanceof ModelRouter ? provider.totalCostUsd() : 0);
   let counted = spent();
   return {
@@ -402,6 +416,15 @@ function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceE
         outputTokens: response.usage.outputTokens,
         costUsd: total - counted,
       });
+      if (byActor) {
+        const who = runContext.getStore()?.actor ?? 'local';
+        const row = byActor.get(who) ?? { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        row.calls += 1;
+        row.inputTokens += response.usage.inputTokens;
+        row.outputTokens += response.usage.outputTokens;
+        row.costUsd += total - counted;
+        byActor.set(who, row);
+      }
       counted = total;
       return response;
     },
@@ -644,12 +667,14 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const strict = policy.effective.mode === 'strict';
   // IN-018: team cache outside the budget, so a hit costs nothing. Local runs share one tenant.
   const teamCache = config.cache.team ? new TeamCache({ ttlMs: config.cache.ttlSeconds * 1000 }) : undefined;
+  const spendByActor: SpendByActor = new Map();
+  const budgeted = withBudget(options.provider, policy, spendByActor);
   const provider = teamCache
-    ? withTeamCache(withBudget(options.provider, policy), teamCache, () => {
+    ? withTeamCache(budgeted, teamCache, () => {
         const c = runContext.getStore();
         return { tenant: c?.tenant ?? 'local', role: c?.role ?? (c?.tenant === undefined ? 'admin' : 'viewer') };
       })
-    : withBudget(options.provider, policy);
+    : budgeted;
   const makeExecutor = (root: string): ToolExecutor =>
     new ToolExecutor({
       root,
@@ -1020,7 +1045,11 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       policy.reload(buildPolicy().effective);
     },
     usage() {
-      return { used: policy.resourceUsage, limits: policy.resourceLimits };
+      return {
+        used: policy.resourceUsage,
+        limits: policy.resourceLimits,
+        byActor: [...spendByActor].map(([actor, r]) => ({ actor, ...r })),
+      };
     },
     close() {
       void hooks.emit('SessionEnd', {});
