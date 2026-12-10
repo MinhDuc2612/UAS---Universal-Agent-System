@@ -65,7 +65,13 @@ import {
 import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
-import { openAiForwarder, TenantRegistry, tenantRoute, type ModelForwarder } from '../../infrastructure/tenancy.js';
+import {
+  ollamaMeter,
+  openAiForwarder,
+  TenantRegistry,
+  tenantRoute,
+  type ModelForwarder,
+} from '../../infrastructure/tenancy.js';
 
 export interface ApiServerOptions {
   /** IF-005: the worker pool (default: a new in-memory pool). */
@@ -365,6 +371,7 @@ export class UasApiServer {
         storage: options.runtime.storage,
         root: join(resolveHomeDir(options.runtime.config), 'tenants'),
         audit: options.runtime.audit,
+        meter: ollamaMeter(() => options.runtime.modelHub.endpoint()),
       });
     this.forwardModel = options.forwardModel ?? openAiForwarder(() => options.runtime.modelHub.endpoint());
     this.adminHandlers = options.adminHandlers ?? [];

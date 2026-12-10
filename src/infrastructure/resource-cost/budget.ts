@@ -57,7 +57,12 @@ export interface BudgetCheck {
 export class ResourceBudget {
   private used: BudgetUsage = { costUsd: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, calls: 0 };
 
-  constructor(private readonly limitsConfig: BudgetLimits = {}) {}
+  constructor(private limitsConfig: BudgetLimits = {}) {}
+
+  /** Swap the limits (e.g. a new org policy); usage so far is kept. */
+  setLimits(limits: BudgetLimits): void {
+    this.limitsConfig = limits;
+  }
 
   /** A copy of the current consumed usage. */
   usage(): BudgetUsage {

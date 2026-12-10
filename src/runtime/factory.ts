@@ -205,7 +205,11 @@ export interface UasRuntime {
       costUsd: number;
     }[];
   };
-  /** Re-read policy files (user, project, org) into the running policy engine (SG-017). */
+  /**
+   * Re-read policy files (user, project, org) into the running policy engines (SG-017).
+   * The org policy is one file for the machine, so this reloads every live runtime in
+   * the process (a server's workspace runtimes too), not only this one.
+   */
   reloadPolicy(): void;
   /** The Local Model Hub (IN-010): manage local models across engines. */
   readonly modelHub: ModelHub;
@@ -639,6 +643,9 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
  * Compose the core runtime. The inference engine is required; everything else
  * is built from config + cwd when not supplied.
  */
+/** Policy reloaders of the live runtimes in this process (see `reloadPolicy`). */
+const liveReloaders = new Set<() => void>();
+
 export function createRuntime(options: RuntimeOptions): UasRuntime {
   const cwd = resolve(options.cwd ?? process.cwd());
   const config = options.config ?? loadConfig({ cwd });
@@ -663,10 +670,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const buildPolicy = (): PolicyEngine =>
     runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit, (p) => classifier.levelOf(p));
   const policy = buildPolicy();
+  const reloadOwnPolicy = (): void => policy.reload(buildPolicy().effective);
+  liveReloaders.add(reloadOwnPolicy);
   // SE-011 strict mode: short command timeout, no environment passthrough.
   const strict = policy.effective.mode === 'strict';
   // IN-018: team cache outside the budget, so a hit costs nothing. Local runs share one tenant.
-  const teamCache = config.cache.team ? new TeamCache({ ttlMs: config.cache.ttlSeconds * 1000 }) : undefined;
+  const teamCache = config.cache.team ? new TeamCache({ ttlMs: config.cache.ttlSeconds * 1000, storage }) : undefined;
   const spendByActor: SpendByActor = new Map();
   const budgeted = withBudget(options.provider, policy, spendByActor);
   const provider = teamCache
@@ -1042,7 +1051,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       return [];
     },
     reloadPolicy() {
-      policy.reload(buildPolicy().effective);
+      for (const reload of liveReloaders) reload();
     },
     usage() {
       return {
@@ -1054,6 +1063,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     close() {
       void hooks.emit('SessionEnd', {});
       unregisterClassifier();
+      liveReloaders.delete(reloadOwnPolicy);
       stopWatching();
       storage.close();
     },

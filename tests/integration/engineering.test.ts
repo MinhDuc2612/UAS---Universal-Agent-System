@@ -10,6 +10,7 @@ import { ArtifactStore } from '../../src/engineering/artifacts.js';
 import { git, GitOps, WorktreeManager } from '../../src/engineering/git.js';
 import { fileProvenance, parseTrailers, provenanceFor, queryProvenance } from '../../src/engineering/provenance.js';
 import { assessRisk, ReviewBlocked, ReviewGate } from '../../src/engineering/review.js';
+import { createCli, type CliContext } from '../../src/control/cli/index.js';
 import { loadConfig } from '../../src/infrastructure/config/index.js';
 import type { ChatRequest } from '../../src/intelligence/providers/interface.js';
 import { UasApiServer } from '../../src/interop/api/server.js';
@@ -244,6 +245,68 @@ describe('RT-008 runs in an isolated worktree', () => {
       expect(pv.commits).toHaveLength(1);
     } finally {
       await server.close();
+      runtime.close();
+    }
+  });
+
+  it('CLI --override is an admin override only on a machine with no org policy', async () => {
+    await initRepo();
+    const runtime = runtimeWith([]);
+    const wt = await runtime.worktrees.create('w1');
+    writeFileSync(join(wt.path, 'big.txt'), 'x\n'.repeat(500));
+    await runtime.worktrees.commit(wt, 'big change', prov);
+    const err: string[] = [];
+    const ctx = (orgPolicy: { publicKey?: string }): CliContext => ({
+      cwd: root,
+      config: { ...runtime.config, orgPolicy },
+      out: () => undefined,
+      err: (line) => err.push(line),
+      runtime,
+    });
+    const cli = createCli();
+    try {
+      expect(await cli.execute('worktree', ['merge', 'w1', '--override', 'hotfix'], ctx({ publicKey: 'PEM' }))).toBe(1);
+      expect(err.join('\n')).toContain('Ask an org admin to merge it');
+      expect(await runtime.worktrees.get('w1')).toBeDefined();
+      expect(await cli.execute('worktree', ['merge', 'w1', '--override', 'hotfix'], ctx({}))).toBe(0);
+      expect(existsSync(join(root, 'big.txt'))).toBe(true);
+      expect(audit.query({ action: 'review.override' }).map((e) => e.outcome)).toEqual(['denied', 'ok']);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('code-review reviewers can read the code but not change it', async () => {
+    await initRepo();
+    writeFileSync(join(root, 'README.md'), '# demo\nnew line\n');
+    const requests: ChatRequest[] = [];
+    const runtime = createRuntime({
+      provider: mockProvider({
+        responses: [
+          toolCallResponse('c1', 'read', { path: 'README.md' }),
+          toolCallResponse('c2', 'write', { path: 'evil.txt', content: 'x' }),
+          textResponse('[]'),
+        ],
+        onCall: (r) => void requests.push(r),
+      }),
+      cwd: root,
+      storage: createStorage({ backend: 'memory' }),
+      audit,
+      config: loadConfig({
+        cwd: root,
+        globalDir: join(root, 'no-global'),
+        env: {},
+        session: { homeDir: join(root, '.home') },
+      }),
+    });
+    const ctx: CliContext = { cwd: root, config: runtime.config, out: () => undefined, err: () => undefined, runtime };
+    try {
+      expect(await createCli().execute('code-review', ['--dimensions', 'correctness'], ctx)).toBe(0);
+      expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual(['grep', 'read', 'search']);
+      expect(JSON.stringify(requests[1]!.messages)).toContain('new line'); // the read worked
+      expect(JSON.stringify(requests[2]!.messages)).toContain('not allowed in review');
+      expect(existsSync(join(root, 'evil.txt'))).toBe(false);
+    } finally {
       runtime.close();
     }
   });

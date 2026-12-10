@@ -134,6 +134,22 @@ describe('SG-013 file classification', () => {
     });
   });
 
+  it('sees a new secret file at once (no scan cache window)', () => {
+    mkdirSync(join(root, '.uas'), { recursive: true });
+    writeFileSync(
+      join(root, '.uas', 'classification.json'),
+      JSON.stringify({ rules: [{ match: 'keys/**', level: 'secret' }] })
+    );
+    mkdirSync(join(root, 'keys', 'deep'), { recursive: true });
+    const c = new FileClassifier({ root });
+    const line = 'PRIVATE KEY MATERIAL 0123456789';
+    expect(c.leaks(line)).toEqual([]); // primes the directory listings
+    writeFileSync(join(root, 'keys', 'deep', 'new.pem'), `${line}\n`);
+    expect(c.leaks(`look: ${line}`)).toEqual([{ path: 'keys/deep/new.pem', level: 'secret' }]);
+    rmSync(join(root, 'keys', 'deep', 'new.pem'));
+    expect(c.leaks(line)).toEqual([]);
+  });
+
   it('permission rules can match a classification level', () => {
     const c = new FileClassifier({ root });
     c.set('vault/token.txt', 'secret');

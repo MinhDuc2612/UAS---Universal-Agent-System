@@ -9,11 +9,12 @@
  * is part of the key as well as checked). Sampled requests (temperature > 0)
  * are not cached.
  *
- * ponytail: per-process memory, LRU by insertion; move to shared storage
- * if several server nodes must share one cache.
+ * Entries live in the runtime's storage (`team-cache/<key>`), so they survive
+ * a restart and are shared by every process that uses the same database.
  */
 import type { ChatRequest, ChatResponse } from './providers/interface.js';
 import type { InferenceEngine } from '../runtime/agent-loop.js';
+import { createStorage, type StorageBackend } from '../runtime/storage/index.js';
 import { ROLE_RANK, type Role } from '../security/identity.js';
 import { sha256 } from '../security/signature.js';
 
@@ -26,21 +27,25 @@ interface Entry {
   readonly tenant: string;
   readonly role: Role;
   readonly response: ChatResponse;
+  readonly at: number;
   readonly expires: number;
 }
 
+const PREFIX = 'team-cache/';
+
 export class TeamCache {
-  private readonly entries = new Map<string, Entry>();
+  private readonly store: StorageBackend;
   private readonly ttl: number;
   private readonly max: number;
   private readonly now: () => number;
   hits = 0;
   misses = 0;
 
-  constructor(options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {}) {
+  constructor(options: { ttlMs?: number; maxEntries?: number; now?: () => number; storage?: StorageBackend } = {}) {
     this.ttl = options.ttlMs ?? 3_600_000;
     this.max = options.maxEntries ?? 1000;
     this.now = options.now ?? Date.now;
+    this.store = options.storage ?? createStorage({ backend: 'memory' });
   }
 
   static cacheable(request: ChatRequest): boolean {
@@ -53,11 +58,11 @@ export class TeamCache {
     const body = JSON.stringify(request, function (this: unknown, k: string, v: unknown) {
       return this === request && (k === 'signal' || k === 'requestId') ? undefined : v;
     });
-    return sha256(`${tenant}\n${body}`);
+    return PREFIX + sha256(`${tenant}\n${body}`);
   }
 
   get(ctx: CacheContext, request: ChatRequest): ChatResponse | undefined {
-    const e = this.entries.get(this.key(ctx.tenant, request));
+    const e = this.store.get<Entry>(this.key(ctx.tenant, request));
     const ok =
       e !== undefined && e.tenant === ctx.tenant && e.expires > this.now() && ROLE_RANK[ctx.role] >= ROLE_RANK[e.role];
     if (ok) this.hits++;
@@ -67,17 +72,31 @@ export class TeamCache {
 
   set(ctx: CacheContext, request: ChatRequest, response: ChatResponse): void {
     const k = this.key(ctx.tenant, request);
-    const old = this.entries.get(k);
+    const old = this.store.get<Entry>(k);
+    const now = this.now();
     // Keep the entry the most members may use: a lower-role entry is not replaced by a higher one.
-    if (old && old.expires > this.now() && ROLE_RANK[old.role] < ROLE_RANK[ctx.role]) return;
-    this.entries.delete(k);
-    this.entries.set(k, { tenant: ctx.tenant, role: ctx.role, response, expires: this.now() + this.ttl });
-    if (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value!);
+    if (old && old.expires > now && ROLE_RANK[old.role] < ROLE_RANK[ctx.role]) return;
+    this.store.set(k, { tenant: ctx.tenant, role: ctx.role, response, at: now, expires: now + this.ttl });
+    const keys = this.store.keys(PREFIX);
+    if (keys.length > this.max) this.evict(keys, now);
+  }
+
+  /** Over the cap: drop expired entries, then the oldest, down to 90 % of the cap. */
+  private evict(keys: string[], now: number): void {
+    const live: [string, number][] = [];
+    for (const k of keys) {
+      const e = this.store.get<Entry>(k);
+      if (e === undefined || e.expires <= now) this.store.delete(k);
+      else live.push([k, e.at]);
+    }
+    live.sort((a, b) => a[1] - b[1]);
+    for (const [k] of live.slice(0, Math.max(0, live.length - Math.floor(this.max * 0.9)))) this.store.delete(k);
   }
 
   clear(tenant?: string): void {
-    if (tenant === undefined) this.entries.clear();
-    else for (const [k, e] of this.entries) if (e.tenant === tenant) this.entries.delete(k);
+    for (const k of this.store.keys(PREFIX)) {
+      if (tenant === undefined || this.store.get<Entry>(k)?.tenant === tenant) this.store.delete(k);
+    }
   }
 }
 

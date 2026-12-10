@@ -12,10 +12,13 @@
  *   uas tdd "<feature>" --test "<cmd>"        failing test → implement → verify (SE-009)
  *   uas replay <runId> [--run]                rebuild a run from its trace, no side effects (RT-014)
  *
- * The local CLI user owns the machine, so `--override` counts as an admin
- * override; it needs a reason and is audited.
+ * On a personal machine the CLI user owns it, so `--override` counts as an
+ * admin override (it needs a reason and is audited). On a machine that follows
+ * an org policy (`orgPolicy.publicKey` set) the CLI user is not an org admin:
+ * the override is refused, and an org admin merges through the server instead.
  */
 import { join } from 'node:path';
+import { ReviewBlocked } from '../../../engineering/review.js';
 import { readTrace } from '../../../infrastructure/observability/tracer.js';
 import { DEFAULT_MODEL } from '../../../intelligence/providers/router.js';
 import type { UasRuntime } from '../../../runtime/factory.js';
@@ -30,13 +33,22 @@ import type { CliContext, Command, ParsedArgs } from '../index.js';
 
 const actorName = (): string => process.env.USER ?? process.env.USERNAME ?? 'cli';
 
-/** A runner with no tools: reviewers and verifiers only read the prompt. */
+/** Tools a reviewer may use: look at the code, never change it. */
+const REVIEW_TOOLS = new Set(['read', 'search', 'grep']);
+
+/**
+ * Reviewers and verifiers read the code around the diff (through the normal
+ * policy + sandbox path) but cannot write, edit, or run commands.
+ */
 function readOnlyRunner(runtime: UasRuntime, model: string): SubAgentRunner {
   const executor: Executor = {
-    definitions: () => [],
-    execute: async () => ({ ok: false, output: '', error: 'no tools in review' }),
+    definitions: () => runtime.executor.definitions().filter((d) => REVIEW_TOOLS.has(d.name)),
+    execute: async (name, input, signal) =>
+      REVIEW_TOOLS.has(name)
+        ? runtime.executor.execute(name, input, signal)
+        : { ok: false, output: '', error: `${name} is not allowed in review (read-only)` },
   };
-  return agentLoopRunner({ provider: runtime.engine, executor, model, maxIterations: 2 });
+  return agentLoopRunner({ provider: runtime.engine, executor, model, maxIterations: 8 });
 }
 
 export const codeReviewCommand: Command = {
@@ -172,11 +184,24 @@ export const worktreeCommand: Command = {
         return 0;
       }
       const reason = flagString(args, 'override');
-      const sha = await runtime.worktrees.merge(id, {
-        gate: runtime.reviewGate,
-        actor: actorName(),
-        ...(reason !== undefined ? { override: { actor: actorName(), role: 'admin', reason } } : {}),
-      });
+      const managed = ctx.config.orgPolicy.publicKey !== undefined;
+      const sha = await runtime.worktrees
+        .merge(id, {
+          gate: runtime.reviewGate,
+          actor: actorName(),
+          ...(reason !== undefined
+            ? { override: { actor: actorName(), role: managed ? 'developer' : 'admin', reason } }
+            : {}),
+        })
+        .catch((err: unknown) => {
+          if (reason !== undefined && managed && err instanceof ReviewBlocked) {
+            ctx.err(
+              'This machine follows an org policy, so a local --override is not an admin override. ' +
+                `Ask an org admin to merge it: POST /api/v1/admin/worktrees/${id}/merge with {"override":"<reason>"}.`
+            );
+          }
+          throw err;
+        });
       ctx.out(`Merged ${id} (${sha.slice(0, 12)}).`);
       return 0;
     } catch (err) {

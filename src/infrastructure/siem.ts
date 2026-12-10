@@ -11,7 +11,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
 import { hostname } from 'node:os';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import type { AuditEntry, AuditLog } from '../security/audit-log.js';
 import type { AlertCenter } from '../security/alerts.js';
@@ -97,7 +97,7 @@ export function formatEvent(event: SecurityEvent, format: SiemTarget['format'], 
   return `<${pri}>1 ${event.timestamp} ${hostname() || '-'} uas ${process.pid} ${msgid} - ${JSON.stringify(event)}`;
 }
 
-type Send = (line: string) => Promise<void>;
+type Send = ((line: string) => Promise<void>) & { close?: () => void };
 
 function transportFor(target: SiemTarget, fetchFn: typeof fetch): Send {
   switch (target.transport) {
@@ -122,14 +122,34 @@ function transportFor(target: SiemTarget, fetchFn: typeof fetch): Send {
         });
     }
     case 'tcp': {
+      // One connection, kept open and reused; opened again after the collector drops it.
       const { host = '127.0.0.1', port = 514 } = target;
-      // ponytail: one connection per event; keep a pooled socket if event volume gets high.
-      return (line) =>
-        new Promise((resolve, reject) => {
-          const socket = connect({ host, port }, () => socket.end(`${line}\n`, () => resolve()));
-          socket.setTimeout(5000, () => socket.destroy(new Error('siem tcp timeout')));
-          socket.on('error', reject);
-        });
+      let open: Promise<Socket> | undefined;
+      const socket = (): Promise<Socket> =>
+        (open ??= new Promise<Socket>((resolve, reject) => {
+          const s = connect({ host, port }, () => {
+            s.setTimeout(0);
+            resolve(s);
+          });
+          s.setTimeout(5000, () => s.destroy(new Error('siem tcp timeout')));
+          s.on('error', reject);
+          s.on('close', () => (open = undefined));
+          s.unref(); // an idle export connection does not keep the process alive
+        }));
+      const write = async (line: string): Promise<void> => {
+        const s = await socket();
+        await new Promise<void>((resolve, reject) => s.write(`${line}\n`, (err) => (err ? reject(err) : resolve())));
+      };
+      const send = (async (line) => {
+        try {
+          await write(line);
+        } catch {
+          open = undefined; // the kept connection broke: one new connection, one retry
+          await write(line);
+        }
+      }) as Send;
+      send.close = () => void open?.then((s) => s.end()).catch(() => undefined);
+      return send;
     }
     case 'http': {
       const url = target.url;
@@ -166,9 +186,18 @@ export class SiemExporter {
     this.version = options.version ?? '0.1.0';
   }
 
-  /** Export every new audit entry. Returns a function that stops it. */
+  /** Export every new audit entry. Returns a function that stops it (and closes connections). */
   watch(audit: AuditLog): () => void {
-    return audit.subscribe((entry) => void this.export(entry));
+    const stop = audit.subscribe((entry) => void this.export(entry));
+    return () => {
+      stop();
+      this.close();
+    };
+  }
+
+  /** Close kept connections (TCP). */
+  close(): void {
+    for (const t of this.targets) t.send.close?.();
   }
 
   /** Send one entry to every target that wants it. Resolves when all sends settle. */

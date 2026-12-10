@@ -383,14 +383,14 @@ export class PolicyEngine {
 
   /**
    * Swap in a newly merged policy (e.g. a new org policy, SG-017) without a
-   * restart. Resource usage so far is kept; earlier approvals are cleared (asked again); resource limits
-   * stay as started (ponytail: re-read limits too if org policies start setting budgets).
+   * restart. Resource usage so far is kept against the new limits; earlier approvals are cleared (asked again).
    */
   reload(policy: EffectivePolicy): void {
     this.policy = policy;
     this.layers = policy.layers.map((l) => ({ name: l.name, engine: new PermissionEngine(l.rules) }));
     this.gates = new SecurityGates({}, policy.protectedConfigs, policy.gatedOps);
     this.delegation = policy.delegation;
+    this.budget.setLimits(policy.resourceLimits);
   }
 
   /** The merged policy this engine enforces (read-only view for the dashboard). */

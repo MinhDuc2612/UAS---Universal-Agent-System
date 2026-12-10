@@ -41,8 +41,6 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '.uas', 'dist', 'build', 'cov
 const MIN_LINE = 12;
 /** Read at most this much of a classified file for leak checks. */
 const MAX_BYTES = 256 * 1024;
-/** How long the list of rule-matched files is reused before the tree is walked again. */
-const SCAN_TTL_MS = 30_000;
 
 export interface ClassifierOptions {
   readonly root: string;
@@ -61,7 +59,8 @@ export class FileClassifier {
   private readonly path: string;
   private readonly audit: AuditLog | undefined;
   private readonly confidentialToCloud: boolean;
-  private scan: { at: number; files: string[] } | undefined;
+  /** Directory listings by path, reused while the directory's mtime is unchanged. */
+  private readonly dirs = new Map<string, { mtimeMs: number; files: string[]; dirs: string[] }>();
   private readonly lineCache = new Map<string, { mtimeMs: number; lines: string[] }>();
 
   constructor(options: ClassifierOptions) {
@@ -105,7 +104,6 @@ export class FileClassifier {
     const next = { ...file, files };
     mkdirSync(join(this.root, '.uas'), { recursive: true });
     writePrivate(this.path, `${JSON.stringify(next, null, 2)}\n`);
-    this.scan = undefined;
     this.audit?.record({
       ...(actor !== undefined ? { actor } : {}),
       action: 'classification.change',
@@ -162,27 +160,44 @@ export class FileClassifier {
     return lines;
   }
 
-  // ponytail: whole-tree walk cached for 30 s; switch to a file watcher if repos get huge.
+  /**
+   * Every project file, fresh on each call. A directory is read again only when
+   * its mtime changed (a file was added, removed, or renamed in it); unchanged
+   * directories reuse their listing, so a new secret file is seen at once.
+   */
   private walk(): string[] {
-    if (this.scan !== undefined && Date.now() - this.scan.at < SCAN_TTL_MS) return this.scan.files;
     const files: string[] = [];
+    const seen = new Set<string>();
     const visit = (dir: string): void => {
-      let entries;
+      let mtimeMs: number;
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        mtimeMs = statSync(dir).mtimeMs;
       } catch {
+        this.dirs.delete(dir);
         return;
       }
-      for (const e of entries) {
-        if (e.isDirectory()) {
-          if (!SKIP_DIRS.has(e.name)) visit(join(dir, e.name));
-        } else if (e.isFile()) {
-          files.push(relative(this.root, join(dir, e.name)).replace(/\\/g, '/'));
+      seen.add(dir);
+      let listing = this.dirs.get(dir);
+      if (listing?.mtimeMs !== mtimeMs) {
+        listing = { mtimeMs, files: [], dirs: [] };
+        try {
+          for (const e of readdirSync(dir, { withFileTypes: true })) {
+            if (e.isDirectory()) {
+              if (!SKIP_DIRS.has(e.name)) listing.dirs.push(join(dir, e.name));
+            } else if (e.isFile()) {
+              listing.files.push(relative(this.root, join(dir, e.name)).replace(/\\/g, '/'));
+            }
+          }
+        } catch {
+          return;
         }
+        this.dirs.set(dir, listing);
       }
+      files.push(...listing.files);
+      for (const sub of listing.dirs) visit(sub);
     };
     visit(this.root);
-    this.scan = { at: Date.now(), files };
+    for (const dir of this.dirs.keys()) if (!seen.has(dir)) this.dirs.delete(dir);
     return files;
   }
 
@@ -201,7 +216,7 @@ export class FileClassifier {
 /**
  * Classifiers of the runtimes in this process. The model fetch is built before
  * a runtime knows its project, so the outbound check asks every active one.
- * ponytail: process-wide set; a server with many projects checks them all (safe: more restrictive).
+ * That is also the safe choice: a secret of project B quoted from project A is still a leak.
  */
 const active = new Set<FileClassifier>();
 

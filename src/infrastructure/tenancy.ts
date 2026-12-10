@@ -9,9 +9,11 @@
  *   its concurrent requests are capped per tenant. Over the cap = refused.
  * Every refusal and change is audited (tenant.*).
  *
- * ponytail: VRAM/memory caps are admission control (the model's declared
- * size is counted when it loads), not hardware partitioning. For hard
- * isolation run one engine process per tenant, or use GPU partitioning (MIG).
+ * VRAM/memory: the declared size admits a model; after each call the engine's
+ * real reading (Ollama `/api/ps`) replaces a smaller declared size, and a tenant
+ * then over its cap is refused and the model unloaded. This is accounting on a
+ * shared engine, not hardware partitioning: for hard isolation run one engine
+ * per tenant (`endpoint`), or use GPU partitioning (MIG).
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -66,6 +68,8 @@ export class TenantRegistry {
       root: string;
       audit?: AuditLog | undefined;
       defaults?: TenantLimits;
+      /** Reads real model sizes from the engine (see `ollamaMeter`). */
+      meter?: ModelMeter;
     }
   ) {}
 
@@ -175,10 +179,42 @@ export class TenantRegistry {
     if (n >= this.limits(tenant).maxConcurrent) this.deny(tenant, id, `concurrency limit: ${n} running`);
     this.running.set(tenant, n + 1);
     try {
-      return await fn(m);
+      const out = await fn(m);
+      await this.checkRealSize(tenant, m);
+      return out;
     } finally {
       this.running.set(tenant, (this.running.get(tenant) ?? 1) - 1);
     }
+  }
+
+  /**
+   * After a call the model is loaded, so its engine can say how big it really is.
+   * A real size above the declared one replaces it; if the tenant is then over
+   * its cap, the model is refused from now on and unloaded (own models only:
+   * a shared model may serve other tenants).
+   */
+  private async checkRealSize(tenant: string, m: TenantModel): Promise<void> {
+    const real = await this.o.meter?.measure(m).catch(() => undefined);
+    if (real === undefined || (real.vramMb <= m.vramMb && real.memoryMb <= m.memoryMb)) return;
+    const fixed: TenantModel = {
+      ...m,
+      vramMb: Math.max(m.vramMb, real.vramMb),
+      memoryMb: Math.max(m.memoryMb, real.memoryMb),
+    };
+    this.o.storage.set(`tenant/model/${m.id}`, fixed);
+    this.log(tenant, 'tenant.model.measure', m.id, 'ok', {
+      declared: { vramMb: m.vramMb, memoryMb: m.memoryMb },
+      measured: real,
+    });
+    const u = this.usage(tenant);
+    const lim = this.limits(tenant);
+    if (u.vramMb <= lim.vramMb && u.memoryMb <= lim.memoryMb) return;
+    this.loaded.get(tenant)?.delete(m.id);
+    this.log(tenant, 'tenant.limit', m.id, 'denied', {
+      tenant,
+      reason: `measured size over limit: ${u.vramMb}/${lim.vramMb} MB VRAM, ${u.memoryMb}/${lim.memoryMb} MB memory`,
+    });
+    if (m.tenant === tenant && !m.shared) await this.o.meter?.unload(m).catch(() => undefined);
   }
 
   // ── per-tenant data ──────────────────────────────────────────────────────
@@ -244,6 +280,47 @@ function checkEndpoint(url: string): string {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new TenantError('endpoint must be http(s)', 400);
   return u.href.replace(/\/$/, '');
+}
+
+/** Reads a loaded model's real size from its engine, and unloads it. */
+export interface ModelMeter {
+  measure(model: TenantModel): Promise<{ vramMb: number; memoryMb: number } | undefined>;
+  unload(model: TenantModel): Promise<void>;
+}
+
+/**
+ * Ollama meter: `/api/ps` gives each loaded model's `size` and `size_vram`
+ * (bytes); `keep_alive: 0` unloads. Another engine (no `/api/ps`) gives no
+ * reading, and the declared size stays in force.
+ */
+export function ollamaMeter(endpoint: () => string | undefined): ModelMeter {
+  const base = (m: TenantModel): string | undefined => (m.endpoint ?? endpoint())?.replace(/\/v1$/, '');
+  const MB = 1_048_576;
+  return {
+    async measure(m) {
+      const b = base(m);
+      if (b === undefined) return undefined;
+      const res = await fetch(`${b}/api/ps`);
+      if (!res.ok) return undefined;
+      const { models = [] } = (await res.json()) as {
+        models?: { name?: string; model?: string; size?: number; size_vram?: number }[];
+      };
+      const p = models.find((x) => [x.name, x.model].some((n) => n === m.name || n === `${m.name}:latest`));
+      if (p?.size === undefined) return undefined;
+      const vram = p.size_vram ?? 0;
+      return { vramMb: Math.ceil(vram / MB), memoryMb: Math.ceil((p.size - vram) / MB) };
+    },
+    async unload(m) {
+      const b = base(m);
+      if (b === undefined) return;
+      const res = await fetch(`${b}/api/generate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: m.name, keep_alive: 0 }),
+      });
+      await res.body?.cancel();
+    },
+  };
 }
 
 export function openAiForwarder(endpoint: () => string | undefined): ModelForwarder {

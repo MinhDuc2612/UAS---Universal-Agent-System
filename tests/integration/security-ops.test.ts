@@ -147,6 +147,7 @@ describe('IF-013 SIEM export', () => {
     });
     await siem.export(entry({ action: 'tool.call', outcome: 'ok' })); // file + tcp filter it out; udp gets it
     await siem.export(blocked);
+    siem.close();
     await tcpDone;
     udp.close();
     expect(
@@ -157,6 +158,37 @@ describe('IF-013 SIEM export', () => {
     ).toEqual(['dlp.decision']);
     expect(await udpGot).toMatch(/^<86>1 .* uas \d+ tool\.call /);
     expect(tcpData).toMatch(/^CEF:0\|UAS\|UAS\|.*\|dlp\.decision\|.*\|8\|/);
+  });
+
+  it('TCP keeps one connection for many events and reconnects after the collector drops it', async () => {
+    const conns: import('node:net').Socket[] = [];
+    let got = '';
+    const srv = createServer((s) => {
+      conns.push(s);
+      s.on('data', (d) => (got += d.toString()));
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as { port: number }).port;
+    const siem = new SiemExporter({ targets: [{ format: 'json', transport: 'tcp', host: '127.0.0.1', port }] });
+    const lines = (): number => got.trim().split('\n').filter(Boolean).length;
+    const until = async (ok: () => boolean): Promise<void> => {
+      for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+    };
+    try {
+      for (let i = 0; i < 3; i++) await siem.export(blocked);
+      await until(() => lines() === 3);
+      expect(conns).toHaveLength(1);
+      conns[0]!.destroy(); // the collector restarts
+      await new Promise((r) => setTimeout(r, 50));
+      await siem.export(blocked);
+      await until(() => lines() === 4);
+      expect(lines()).toBe(4);
+      expect(conns).toHaveLength(2);
+    } finally {
+      siem.close();
+      for (const c of conns) c.destroy();
+      await new Promise((r) => srv.close(() => r(undefined)));
+    }
   });
 
   it('an export failure raises one alert (then stays quiet for a minute)', async () => {
@@ -258,6 +290,16 @@ describe('SG-017 org policy distribution', () => {
       audit: new AuditLog({ dir: join(root, 'audit') }),
       killSwitch: new KillSwitch({ dir: home }),
     });
+    // A second project on the same server (as `serve --server` makes per workspace).
+    mkdirSync(join(root, 'ws'), { recursive: true });
+    const wsRuntime = createRuntime({
+      provider: mockProvider({ responses: [] }),
+      cwd: join(root, 'ws'),
+      storage,
+      config: runtime.config,
+      audit: runtime.audit,
+      killSwitch: new KillSwitch({ dir: home }),
+    });
     const identity = new IdentityStore({ storage, audit: runtime.audit });
     const org = identity.createOrg('Acme');
     const admin = identity.createApiKey(identity.createUser({ name: 'a', role: 'admin', orgId: org.id }).id).key;
@@ -265,7 +307,7 @@ describe('SG-017 org policy distribution', () => {
     const server = new UasApiServer({ runtime, identity });
     const base = server.baseUrl(await server.listen());
     try {
-      const bundle = signOrgPolicy(orgRules, 5, keys.privateKey);
+      const bundle = signOrgPolicy({ ...orgRules, resourceLimits: { maxCostUsd: 2 } }, 5, keys.privateKey);
       const auth = (k: string) => ({ authorization: `Bearer ${k}`, 'content-type': 'application/json' });
       expect(runtime.policy.effective.mode).toBe('permissive');
       const devPost = await fetch(`${base}/api/v1/admin/org-policy`, {
@@ -281,6 +323,9 @@ describe('SG-017 org policy distribution', () => {
       });
       expect(post.status).toBe(201);
       expect(runtime.policy.effective.mode).toBe('standard'); // applied without restart
+      expect(wsRuntime.policy.effective.mode).toBe('standard'); // other projects too
+      expect(runtime.usage().limits.maxCostUsd).toBe(2); // budget limits too
+      expect(wsRuntime.usage().limits.maxCostUsd).toBe(2);
 
       const { pullOrgPolicy } = await import('../../src/security/org-policy.js');
       const memberHome = join(root, 'member-home');
@@ -294,6 +339,7 @@ describe('SG-017 org policy distribution', () => {
     } finally {
       await server.close();
       runtime.close();
+      wsRuntime.close();
     }
   });
 });

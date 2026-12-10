@@ -7,7 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
-import { openAiForwarder, TenantError, TenantRegistry, type TenantModel } from '../../src/infrastructure/tenancy.js';
+import {
+  ollamaMeter,
+  openAiForwarder,
+  TenantError,
+  TenantRegistry,
+  type TenantModel,
+} from '../../src/infrastructure/tenancy.js';
 import { UasConfigSchema } from '../../src/infrastructure/config/index.js';
 import type { ChatRequest } from '../../src/intelligence/providers/interface.js';
 import { TeamCache, withTeamCache, type CacheContext } from '../../src/intelligence/team-cache.js';
@@ -52,6 +58,30 @@ describe('IN-018 permission-aware team cache', () => {
     ctx = { tenant: 'globex', role: 'admin' };
     await cached.chat(req('q'));
     expect(calls).toBe(3); // other tenant: never shared
+  });
+
+  it('keeps entries in storage: a restart or a second process sees them; over the cap the oldest go', async () => {
+    const path = join(root, 'cache.db');
+    let calls = 0;
+    const engine = { chat: async () => (calls++, textResponse(`answer ${calls}`)) };
+    const ctx = (): CacheContext => ({ tenant: 'acme', role: 'developer' });
+    const first = createStorage({ backend: 'sqlite', sqlitePath: path });
+    await withTeamCache(engine, new TeamCache({ storage: first }), ctx).chat(req('q'));
+    first.close();
+    const second = createStorage({ backend: 'sqlite', sqlitePath: path }); // the restarted server
+    const cache = new TeamCache({ storage: second, maxEntries: 10 });
+    expect((await withTeamCache(engine, cache, ctx).chat(req('q'))).content).toEqual(textResponse('answer 1').content);
+    expect(calls).toBe(1);
+    cache.clear();
+    let t = 0;
+    const timed = new TeamCache({ storage: second, maxEntries: 10, now: () => ++t });
+    for (let i = 0; i < 11; i++) timed.set(ctx(), req(`q${i}`), textResponse(`a${i}`));
+    expect(second.keys('team-cache/').length).toBe(9); // cut back to 90 % of the cap
+    expect(timed.get(ctx(), req('q10'))).toBeDefined(); // newest kept
+    expect(timed.get(ctx(), req('q0'))).toBeUndefined(); // oldest gone
+    timed.clear('acme');
+    expect(second.keys('team-cache/')).toEqual([]);
+    second.close();
   });
 
   it('skips sampled requests and errors', async () => {
@@ -229,6 +259,51 @@ describe('IF-014 per-tenant model server', () => {
       await expect(forward({ name: 'x' } as TenantModel, {})).rejects.toThrow(/No model server/);
     } finally {
       engine.close();
+    }
+  });
+});
+
+describe('IF-014 real model size from the engine', () => {
+  it('replaces a too-small declared size with the Ollama reading; over the cap = refused + unloaded', async () => {
+    const unloads: unknown[] = [];
+    const ollama = createServer((rq, rs) => {
+      let raw = '';
+      rq.on('data', (d) => (raw += d));
+      rq.on('end', () => {
+        rs.setHeader('content-type', 'application/json');
+        if (rq.url === '/api/ps') {
+          const size = 3000 * 1_048_576;
+          rs.end(JSON.stringify({ models: [{ name: 'big:latest', model: 'big:latest', size, size_vram: size }] }));
+          return;
+        }
+        if (rq.url === '/api/generate') unloads.push(JSON.parse(raw));
+        rs.end(JSON.stringify({ choices: [{ message: { content: 'hi' } }] }));
+      });
+    });
+    await new Promise<void>((r) => ollama.listen(0, '127.0.0.1', r));
+    const v1 = `http://127.0.0.1:${(ollama.address() as { port: number }).port}/v1`;
+    const audit = new AuditLog({ dir: join(root, 'audit') });
+    const reg = new TenantRegistry({
+      storage: createStorage({ backend: 'memory' }),
+      root: join(root, 'tenants'),
+      audit,
+      meter: ollamaMeter(() => v1),
+    });
+    reg.setLimits('acme', { vramMb: 1000 }, 'op');
+    const m = reg.registerModel('acme', { name: 'big', vramMb: 100, memoryMb: 0 }, 'admin'); // under-declared
+    const forward = openAiForwarder(() => v1);
+    try {
+      await reg.run('acme', m.id, (x) => forward(x, { messages: [] })); // the loading call itself completes
+      expect(reg.model('acme', m.id).vramMb).toBe(3000);
+      expect(unloads).toEqual([{ model: 'big', keep_alive: 0 }]);
+      await expect(reg.run('acme', m.id, (x) => forward(x, { messages: [] }))).rejects.toThrow(
+        /VRAM limit: 3000 > 1000/
+      );
+      expect(audit.query({ action: 'tenant.model.measure' })[0]).toMatchObject({
+        context: { declared: { vramMb: 100 }, measured: { vramMb: 3000, memoryMb: 0 } },
+      });
+    } finally {
+      ollama.close();
     }
   });
 });

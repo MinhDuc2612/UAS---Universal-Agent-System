@@ -22,6 +22,7 @@
  * `SandboxBackend.run` so the policy (scoping, escape detection, default-deny)
  * is fully testable without a Docker daemon or a macOS host.
  */
+import { randomUUID } from 'node:crypto';
 import { readdirSync, realpathSync, existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
@@ -31,6 +32,16 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
  * other secrets never reach a sandboxed process. Only a `PATH` baseline and
  * the caller's explicit vars are provided.
  */
+/** The docker CLI's own settings: which daemon and context it talks to. */
+const DOCKER_CLI_ENV = [
+  'HOME',
+  'DOCKER_HOST',
+  'DOCKER_CONFIG',
+  'DOCKER_CONTEXT',
+  'DOCKER_CERT_PATH',
+  'DOCKER_TLS_VERIFY',
+];
+
 export function minimalEnv(extra?: Record<string, string>): Record<string, string> {
   return { PATH: process.env.PATH ?? '/usr/bin:/bin', ...(extra ?? {}) };
 }
@@ -127,11 +138,12 @@ export class DockerSandbox implements SandboxBackend {
   }
 
   /** Build the `docker run` argv for a command. Exposed for testing. */
-  buildCommand(command: string, options: RunOptions & { root: string }): string[] {
+  buildCommand(command: string, options: RunOptions & { root: string; name?: string }): string[] {
     const root = resolve(options.root);
     const cwd = options.cwd ? resolve(root, options.cwd) : root;
     const argv = [
       'run',
+      ...(options.name !== undefined ? ['--name', options.name] : []),
       '--rm',
       '--init',
       '--network',
@@ -170,19 +182,28 @@ export class DockerSandbox implements SandboxBackend {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
     const execFileAsync = promisify(execFile);
-    const argv = this.buildCommand(command, options);
+    // A known name, so a timed-out or aborted run can remove its container:
+    // killing the docker CLI alone leaves the container running.
+    const name = `uas-sandbox-${randomUUID()}`;
+    const argv = this.buildCommand(command, { ...options, name });
+    // Only the docker CLI's own settings (which daemon, which context); the
+    // container environment is set via `-e` flags (minimal, secret-free).
+    const env = minimalEnv(
+      Object.fromEntries(DOCKER_CLI_ENV.flatMap((k) => (process.env[k] !== undefined ? [[k, process.env[k]!]] : [])))
+    );
     try {
       const { stdout, stderr } = await execFileAsync('docker', argv, {
-        // Only the docker CLI's own environment is needed here; the container
-        // environment is set via `-e` flags (minimal, secret-free).
-        env: minimalEnv(),
+        env,
         timeout: options.timeoutMs,
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
         maxBuffer: 10 * 1024 * 1024,
       });
       return { stdout, stderr, exitCode: 0 };
     } catch (error) {
-      const err = error as { stdout?: string; stderr?: string; code?: number };
+      const err = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
+      if (err.killed === true || err.code === 'ABORT_ERR') {
+        await execFileAsync('docker', ['rm', '-f', name], { env, timeout: 30_000 }).catch(() => undefined);
+      }
       return {
         stdout: err.stdout ?? '',
         stderr: err.stderr ?? String(error),

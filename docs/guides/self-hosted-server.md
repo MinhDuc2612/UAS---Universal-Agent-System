@@ -13,6 +13,8 @@ The kill switch, the org policy, and data retention act on the whole server. Wit
 
 Set `UAS_API_KEY` before you start the server. Without it, the key is new on every start.
 
+A high-risk change made by an agent waits on its branch until a second model approves it, or an admin overrides with a reason. On a machine that follows an org policy, the local `uas worktree merge <id> --override <reason>` does not count as an admin override. An org admin merges it through the server: `POST /api/v1/admin/worktrees/<id>/merge` with `{"override": "<reason>"}`.
+
 ## Worker queue and restarts
 
 Tasks sent to `/api/v1/workers/tasks` are saved in the server database. After a restart:
@@ -24,7 +26,9 @@ Tasks sent to `/api/v1/workers/tasks` are saved in the server database. After a 
 
 ## One model server per org (GPU isolation)
 
-Tenant limits (`vramMb`, `memoryMb`) are admission control: UAS counts the size you declare for each model. UAS does not split the GPU itself. For orgs that must not share a GPU, give each org its own engine on its own GPU.
+Tenant limits (`vramMb`, `memoryMb`) count the size of each loaded model. First UAS uses the size you declare. After each call, UAS asks Ollama (`/api/ps`) how big the model really is. If the real size is bigger, UAS uses it from then on. If the org is then over its limit, UAS refuses the model and unloads it.
+
+UAS does not split the GPU itself. Other engines give no size reading, so only the declared size counts there. For orgs that must not share a GPU, give each org its own engine on its own GPU.
 
 1. Start one Ollama per GPU, each on its own port and model folder:
 
