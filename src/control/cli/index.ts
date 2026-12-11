@@ -33,6 +33,26 @@ import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { serveCommand } from './commands/serve.js';
 import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
+import { adminCommand, secretsCommand } from './commands/admin.js';
+import {
+  classifyCommand,
+  killCommand,
+  licenseScanCommand,
+  policyCommand,
+  reportCommand,
+  retentionCommand,
+} from './commands/governance.js';
+import {
+  artifactsCommand,
+  codeReviewCommand,
+  replayCommand,
+  tddCommand,
+  provenanceCommand,
+  reviewCommand,
+  rollbackCommand,
+  worktreeCommand,
+} from './commands/engineering.js';
+import { envCommand, opsCommand, updateCommand, workerCommand } from './commands/ops.js';
 
 /** Parsed CLI arguments: positional words + named flags. */
 export interface ParsedArgs {
@@ -196,7 +216,27 @@ export function createCli(): UasCli {
     .register(serveCommand)
     .register(backupCommand)
     .register(restoreCommand)
-    .register(syncCommand);
+    .register(syncCommand)
+    .register(adminCommand)
+    .register(secretsCommand)
+    .register(killCommand)
+    .register(classifyCommand)
+    .register(policyCommand)
+    .register(reportCommand)
+    .register(retentionCommand)
+    .register(licenseScanCommand)
+    .register(worktreeCommand)
+    .register(provenanceCommand)
+    .register(artifactsCommand)
+    .register(reviewCommand)
+    .register(rollbackCommand)
+    .register(codeReviewCommand)
+    .register(tddCommand)
+    .register(replayCommand)
+    .register(workerCommand)
+    .register(envCommand)
+    .register(opsCommand)
+    .register(updateCommand);
 }
 
 /** The default working directory for a CLI invocation. */

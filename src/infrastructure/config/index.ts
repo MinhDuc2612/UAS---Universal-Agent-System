@@ -25,6 +25,21 @@ const secureUrl = z
     message: 'must be https:// (or http:// to localhost)',
   });
 
+/** UAS server roles (SG-018); mirrors `ROLES` in security/identity.ts (config stays dependency-free). */
+const ROLE_NAMES = ['viewer', 'service-account', 'developer', 'admin'] as const;
+
+/** Paths where any change counts as high-risk (SG-023). */
+const DEFAULT_HIGH_RISK_PATHS = [
+  '**/auth/**',
+  '**/security/**',
+  '**/*.pem',
+  '**/Dockerfile',
+  '.github/workflows/**',
+  '**/migrations/**',
+  'package.json',
+  'package-lock.json',
+];
+
 export const UasConfigSchema = z.object({
   homeDir: z.string().default('~/.uas'),
   storage: z
@@ -127,6 +142,140 @@ export const UasConfigSchema = z.object({
       })
     )
     .default({}),
+  /** IF-007: active environment profile; `config.<profile>.json` layers over `config.json`. Env: UAS_PROFILE. */
+  profile: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,31}$/)
+    .optional(),
+  /** IF-011 server mode: SSO (SG-018) and the org new SSO users join. Client secret: $UAS_OIDC_CLIENT_SECRET. */
+  server: z
+    .object({
+      orgId: z.string().optional(),
+      oidc: z
+        .object({
+          issuer: secureUrl,
+          clientId: z.string().min(1),
+          redirectUri: z.string().url(),
+          scopes: z.array(z.string()).optional(),
+          roleClaim: z.string().optional(),
+          roleMap: z.record(z.string(), z.enum(ROLE_NAMES)).optional(),
+          defaultRole: z.enum(ROLE_NAMES).optional(),
+        })
+        .optional(),
+      saml: z
+        .object({
+          entryPoint: secureUrl,
+          idpCert: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+          idpIssuer: z.string().optional(),
+          issuer: z.string().min(1),
+          callbackUrl: secureUrl,
+          roleAttribute: z.string().optional(),
+          roleMap: z.record(z.string(), z.enum(ROLE_NAMES)).optional(),
+          defaultRole: z.enum(ROLE_NAMES).optional(),
+          wantAssertionsSigned: z.boolean().optional(),
+          wantAuthnResponseSigned: z.boolean().optional(),
+        })
+        .optional(),
+      /** IF-014: engines the server starts, one per org, each on its own GPU(s). */
+      engines: z
+        .array(
+          z.object({
+            orgId: z.string().min(1),
+            gpus: z.array(z.string().regex(/^(\d+|(GPU|MIG)-[\w/-]+)$/, 'use an index or a UUID from `nvidia-smi -L`')),
+            port: z.number().int().min(1).max(65535),
+            command: z
+              .string()
+              .min(1)
+              // The GPU pin and the stop signal reach the `docker` command, not the container.
+              .refine(
+                (c) => !/(^|\/)(docker|podman|nerdctl)$/.test(c),
+                'start the engine program itself, not a container'
+              )
+              .optional(),
+            args: z.array(z.string()).optional(),
+            modelsDir: z.string().min(1).optional(),
+            env: z.record(z.string(), z.string()).optional(),
+          })
+        )
+        .superRefine((engines, ctx) => {
+          const seen = new Set<string>();
+          for (const e of engines) {
+            for (const use of [`org ${e.orgId}`, `port ${e.port}`, ...e.gpus.map((g) => `GPU ${g}`)]) {
+              if (seen.has(use)) ctx.addIssue({ code: 'custom', message: `${use} is used twice` });
+              seen.add(use);
+            }
+          }
+          if (
+            engines.some((e) => e.gpus.some((g) => /^\d/.test(g))) &&
+            engines.some((e) => e.gpus.some((g) => /^\D/.test(g)))
+          ) {
+            ctx.addIssue({
+              code: 'custom',
+              message: 'use GPU numbers or UUIDs, not both: they can name the same card',
+            });
+          }
+        })
+        .optional(),
+    })
+    .default({}),
+  /** SG-017: where the org policy bundle comes from and the key it must be signed with (PEM). */
+  orgPolicy: z.object({ url: z.string().optional(), publicKey: z.string().optional() }).default({}),
+  /** SG-015: where security alerts go. */
+  alerts: z
+    .object({
+      channels: z
+        .array(
+          z.object({
+            type: z.enum(['stderr', 'file', 'webhook']),
+            path: z.string().optional(),
+            url: secureUrl.optional(),
+          })
+        )
+        .default([{ type: 'stderr' }]),
+    })
+    .default({ channels: [{ type: 'stderr' }] }),
+  /** IF-013: SIEM / security-log export targets. `events` = action prefixes to send (default: all). */
+  siem: z
+    .array(
+      z.object({
+        format: z.enum(['json', 'cef', 'syslog']),
+        transport: z.enum(['file', 'udp', 'tcp', 'http']),
+        path: z.string().optional(),
+        host: z.string().optional(),
+        port: z.number().int().min(1).max(65535).optional(),
+        url: secureUrl.optional(),
+        events: z.array(z.string()).optional(),
+      })
+    )
+    .default([]),
+  /** IN-018: share model responses inside a tenant, by role (off by default). */
+  cache: z
+    .object({ team: z.boolean().default(false), ttlSeconds: z.number().int().positive().default(3600) })
+    .default({ team: false, ttlSeconds: 3600 }),
+  /** SG-007: keep traces, sessions, audit entries, and artifacts this many days (absent = forever). */
+  retention: z
+    .object({
+      traceDays: z.number().int().positive().optional(),
+      sessionDays: z.number().int().positive().optional(),
+      auditDays: z.number().int().positive().optional(),
+      artifactDays: z.number().int().positive().optional(),
+    })
+    .default({}),
+  /** SG-023: second-model review of high-risk changes. */
+  review: z
+    .object({
+      /** Reviewer models; the first one that differs from the generating model is used. */
+      models: z.array(z.string()).default([]),
+      /** A diff with more changed lines than this is high-risk. */
+      maxLines: z.number().int().positive().default(400),
+      /** Paths that make any change high-risk (globs). */
+      paths: z.array(z.string()).default(DEFAULT_HIGH_RISK_PATHS),
+    })
+    .default({ models: [], maxLines: 400, paths: DEFAULT_HIGH_RISK_PATHS }),
+  /** IF-012: the Ed25519 public key (PEM) offline update files must be signed with. */
+  updates: z.object({ publicKey: z.string().optional() }).default({}),
+  /** SG-013: may `confidential` files go to a cloud model? (`secret` never may.) */
+  classification: z.object({ confidentialToCloud: z.boolean().default(false) }).default({ confidentialToCloud: false }),
 });
 
 export type UasConfig = z.infer<typeof UasConfigSchema>;
@@ -204,9 +353,16 @@ export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
   const env = options.env ?? process.env;
   const globalDir = options.globalDir ?? join(homedir(), '.uas');
 
+  const global = readJsonFile(join(globalDir, 'config.json')) ?? {};
+  // IF-007 env profiles: UAS_PROFILE (or "profile" in config.json) adds config.<profile>.json.
+  const profile = env.UAS_PROFILE ?? (typeof global['profile'] === 'string' ? global['profile'] : undefined);
+  if (profile !== undefined && !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profile)) {
+    throw new ConfigError(`Invalid profile "${profile}": use lowercase letters, digits, _ and -`);
+  }
   const layers: Array<Record<string, unknown>> = [
     {},
-    readJsonFile(join(globalDir, 'config.json')) ?? {},
+    global,
+    ...(profile !== undefined ? [{ ...(readJsonFile(join(globalDir, `config.${profile}.json`)) ?? {}), profile }] : []),
     projectLayer(join(cwd, '.uas', 'config.json')),
     (options.session ?? {}) as Record<string, unknown>,
   ];

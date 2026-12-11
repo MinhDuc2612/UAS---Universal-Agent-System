@@ -88,6 +88,8 @@ export interface AgentResult {
   sessionId?: UasId | undefined;
   /** The task id used (when a lifecycle was driven). */
   taskId?: UasId | undefined;
+  /** RT-008: what happened to the run's isolated worktree (when `worktree: true`). */
+  worktree?: { id: string; branch: string; merged: boolean; commit?: string; blocked?: string } | undefined;
 }
 
 function extractText(content: readonly ContentBlock[]): string {
@@ -218,7 +220,7 @@ export class AgentLoop {
         for (const call of toolCalls) {
           const result = this.aborted()
             ? { ok: false, output: '', error: 'Cancelled' }
-            : await executor.execute(call.name, call.input);
+            : await untilAborted(executor.execute(call.name, call.input, this.options.signal), this.options.signal);
           resultBlocks.push({
             type: 'toolResult',
             toolCallId: call.id,
@@ -303,4 +305,30 @@ export class AgentLoop {
     if (params.error !== undefined) result.error = params.error;
     return result;
   }
+}
+
+/**
+ * SG-016: an aborted run must not wait for a tool that ignores the signal.
+ * The tool result becomes "Cancelled" at once; a cooperative tool (bash) is
+ * also killed through the same signal.
+ */
+function untilAborted(
+  work: Promise<{ ok: boolean; output: string; error?: string }>,
+  signal: AbortSignal | undefined
+): Promise<{ ok: boolean; output: string; error?: string }> {
+  if (signal === undefined) return work;
+  return new Promise((resolveResult, rejectResult) => {
+    const onAbort = (): void => resolveResult({ ok: false, output: '', error: 'Cancelled' });
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (r) => {
+        signal.removeEventListener('abort', onAbort);
+        resolveResult(r);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        rejectResult(err);
+      }
+    );
+  });
 }

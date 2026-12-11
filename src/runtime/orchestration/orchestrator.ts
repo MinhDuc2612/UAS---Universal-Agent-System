@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import type { UasId } from '../../types/index.js';
 import type { StorageBackend } from '../storage/index.js';
 import type { InferenceEngine } from '../agent-loop.js';
-import type { ToolExecutor } from '../tool-executor.js';
+import type { Executor } from '../tool-executor.js';
 import { ContextManager } from '../context-manager.js';
 import { AgentLoop } from '../agent-loop.js';
 import { fanOut } from './fan-out.js';
@@ -174,7 +174,7 @@ export interface AgentLoopRunnerOptions {
   /** The inference engine (provider or router). */
   readonly provider: InferenceEngine;
   /** The tool executor (RT-002) — shared across subagents. */
-  readonly executor: ToolExecutor;
+  readonly executor: Executor;
   /** The model id to request. */
   readonly model: UasId;
   /** Context budget per subagent (defaults to the dev profile). */

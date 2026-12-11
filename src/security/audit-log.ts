@@ -19,7 +19,7 @@
  * requirements (SG-011 DLP, IN-017 residency, SG-010 spending, IF-013 SIEM
  * export, SG-019 compliance reports) build on.
  */
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ensureLocalDir, scrubSecrets } from '../infrastructure/observability/scrub.js';
 
@@ -100,6 +100,7 @@ export class AuditLog {
   private readonly filePath: string;
   private readonly actor: string | undefined;
   private readonly entries: AuditEntry[];
+  private readonly listeners = new Set<(entry: AuditEntry) => void>();
   private seq: number;
 
   constructor(options: AuditLogOptions = {}) {
@@ -107,7 +108,7 @@ export class AuditLog {
     // The folder is made on the first write, so opening the log leaves no trace.
     this.filePath = join(options.dir ?? defaultAuditDir(), 'audit.jsonl');
     this.entries = this.load();
-    this.seq = this.entries.length;
+    this.seq = this.entries.at(-1)?.seq ?? 0; // pruned logs keep counting up
   }
 
   /** The path of the audit log file on disk. */
@@ -143,7 +144,22 @@ export class AuditLog {
     this.entries.push(recorded);
     ensureLocalDir(dirname(this.filePath));
     appendFileSync(this.filePath, `${JSON.stringify(recorded)}\n`, 'utf8');
+    // Listeners (SG-015 alerts, IF-013 SIEM) see the entry after it is on disk.
+    // A failing listener must never stop the audit trail.
+    for (const listener of this.listeners) {
+      try {
+        listener(recorded);
+      } catch {
+        // ignored: the entry is already recorded
+      }
+    }
     return recorded;
+  }
+
+  /** Follow new entries as they are recorded. Returns an unsubscribe function. */
+  subscribe(listener: (entry: AuditEntry) => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
   }
 
   /**
@@ -179,6 +195,22 @@ export class AuditLog {
       if (filter.target !== undefined && (e.target === undefined || !inList(e.target, filter.target))) return false;
       return true;
     });
+  }
+
+  /**
+   * SG-007 retention: drop entries older than `before` (ISO time) from the log
+   * file and memory. Kept entries keep their `seq`. The caller records a
+   * `retention.purge` entry so the cut itself stays on record.
+   */
+  prune(before: string): number {
+    const keep = this.entries.filter((e) => e.ts >= before);
+    const removed = this.entries.length - keep.length;
+    if (removed === 0) return 0;
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, keep.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
+    renameSync(tmp, this.filePath);
+    this.entries.splice(0, this.entries.length, ...keep);
+    return removed;
   }
 
   private load(): AuditEntry[] {

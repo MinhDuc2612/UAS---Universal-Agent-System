@@ -36,28 +36,33 @@ describe('OllamaEngine (LMH-006)', () => {
     expect(models.every((m) => m.loaded === false)).toBe(true);
   });
 
-  it('load() POSTs /api/load with the model name', async () => {
+  it('load() POSTs /api/generate with no prompt and keep_alive -1', async () => {
     const { fetch, calls } = mockFetch([jsonResponse({})]);
     const engine = new OllamaEngine({ fetch });
     await engine.load('llama3.1:8b');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/api/load');
-    expect(callBody(calls[0]!)).toEqual({ name: 'llama3.1:8b' });
+    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/api/generate');
+    expect(callBody(calls[0]!)).toEqual({ model: 'llama3.1:8b', keep_alive: -1, stream: false });
   });
 
   it('load() sends num_ctx when a context length is set', async () => {
     const { fetch, calls } = mockFetch([jsonResponse({})]);
     const engine = new OllamaEngine({ fetch });
     await engine.load('llama3.1:8b', { contextLength: 4096 });
-    expect(callBody(calls[0]!)).toEqual({ name: 'llama3.1:8b', options: { num_ctx: 4096 } });
+    expect(callBody(calls[0]!)).toEqual({
+      model: 'llama3.1:8b',
+      keep_alive: -1,
+      stream: false,
+      options: { num_ctx: 4096 },
+    });
   });
 
-  it('unload() POSTs /api/unload', async () => {
+  it('unload() POSTs /api/generate with keep_alive 0', async () => {
     const { fetch, calls } = mockFetch([jsonResponse({})]);
     const engine = new OllamaEngine({ fetch });
     await engine.unload('llama3.1:8b');
-    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/api/unload');
-    expect(callBody(calls[0]!)).toEqual({ name: 'llama3.1:8b' });
+    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/api/generate');
+    expect(callBody(calls[0]!)).toEqual({ model: 'llama3.1:8b', keep_alive: 0, stream: false });
   });
 
   it('status() returns the live loaded models from /api/ps', async () => {

@@ -46,6 +46,7 @@ import {
   type BudgetUsage,
 } from '../infrastructure/resource-cost/budget.js';
 import type { AuditLog } from './audit-log.js';
+import { CLASSIFICATION_LEVELS } from './classification.js';
 import { DEFAULT_GATED_OPS, DEFAULT_PROTECTED_CONFIGS, SecurityGates, type GovernanceRecord } from './gates.js';
 import {
   PermissionEngine,
@@ -74,7 +75,13 @@ const PermissionRuleSchema = z.object({
   match: z.string().optional(),
   actions: z.array(z.string()).optional(),
   requiresApproval: z.boolean().optional(),
+  /** SG-013: only files at these classification levels. */
+  classification: z.array(z.enum(CLASSIFICATION_LEVELS)).optional(),
 });
+
+/** SE-011 execution modes, least to most restrictive. */
+export const EXEC_MODES = ['permissive', 'standard', 'strict'] as const;
+export type ExecMode = (typeof EXEC_MODES)[number];
 
 /** IF-008 quota limits as they appear in a policy file. */
 const BudgetLimitsSchema = z.object({
@@ -107,6 +114,12 @@ export const PolicyFileSchema = z.object({
   gatedOps: z.array(z.string()).optional(),
   /** Delegation constraints. */
   delegation: DelegationPolicySchema.optional(),
+  /**
+   * SE-011 execution mode. permissive = rules only; standard = every command
+   * needs approval; strict = commands and file writes/deletes need approval,
+   * no network, short sandbox timeout, no env passthrough.
+   */
+  mode: z.enum(EXEC_MODES).optional(),
 });
 
 export type PolicyFile = z.infer<typeof PolicyFileSchema>;
@@ -132,6 +145,8 @@ export interface EffectivePolicy {
   readonly gatedOps: readonly string[];
   /** Merged delegation constraints (tightest wins). */
   readonly delegation: DelegationPolicy;
+  /** SE-011: the most restrictive execution mode of any layer (default permissive). */
+  readonly mode: ExecMode;
 }
 
 /** The result of a central permission evaluation (most-restrictive-wins). */
@@ -169,6 +184,8 @@ export interface OperationContext {
 }
 
 /** The rank of a permission decision (higher = more restrictive). */
+const modeKey = (op: Operation): string => `${op.kind}\u0000${op.action ?? ''}\u0000${op.target}`;
+
 const DECISION_RANK: Record<PermissionDecision, number> = {
   allow: 0,
   'approval-required': 1,
@@ -188,6 +205,7 @@ function toPermissionRule(rule: z.infer<typeof PermissionRuleSchema>): Permissio
     ...(rule.match !== undefined ? { match: rule.match } : {}),
     ...(rule.actions !== undefined ? { actions: rule.actions } : {}),
     ...(rule.requiresApproval !== undefined ? { requiresApproval: rule.requiresApproval } : {}),
+    ...(rule.classification !== undefined ? { classification: rule.classification } : {}),
   };
 }
 
@@ -293,7 +311,15 @@ export function mergePolicies(layers: readonly PolicyLayer[]): EffectivePolicy {
     ...(inheritPermissions !== undefined ? { inheritPermissions } : {}),
   };
 
+  // SE-011: most restrictive mode wins (a project can tighten, never loosen).
+  let mode: ExecMode = 'permissive';
+  for (const layer of layers) {
+    const m = layer.policy.mode;
+    if (m !== undefined && EXEC_MODES.indexOf(m) > EXEC_MODES.indexOf(mode)) mode = m;
+  }
+
   return {
+    mode,
     layers: permissionLayers,
     resourceLimits: {
       ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
@@ -321,6 +347,8 @@ export interface PolicyEngineOptions {
   readonly audit?: AuditLog;
   /** The actor recorded on audit entries, when known. */
   readonly actor?: string;
+  /** SG-013: a file's classification level, so rules can match on it. */
+  readonly classify?: (path: string) => string;
 }
 
 /**
@@ -329,13 +357,16 @@ export interface PolicyEngineOptions {
  * and delegation constraints, and records denials to the SG-012 audit log.
  */
 export class PolicyEngine {
-  private readonly policy: EffectivePolicy;
-  private readonly layers: readonly { readonly name: string; readonly engine: PermissionEngine }[];
+  private policy: EffectivePolicy;
+  private layers: readonly { readonly name: string; readonly engine: PermissionEngine }[];
   private readonly budget: ResourceBudget;
-  private readonly gates: SecurityGates;
-  private readonly delegation: DelegationPolicy;
+  private gates: SecurityGates;
+  private delegation: DelegationPolicy;
   private readonly audit: AuditLog | undefined;
   private readonly actor: string | undefined;
+  private readonly classify: ((path: string) => string) | undefined;
+  /** SE-011: ops an approver allowed for the run ("always"); the mode gate skips them. */
+  private readonly modeApprovals = new Set<string>();
   /** Per-agent delegation state. */
   private readonly delegations = new Map<string, { depth: number; subAgents: number }>();
 
@@ -347,6 +378,19 @@ export class PolicyEngine {
     this.delegation = options.policy.delegation;
     this.audit = options.audit;
     this.actor = options.actor;
+    this.classify = options.classify;
+  }
+
+  /**
+   * Swap in a newly merged policy (e.g. a new org policy, SG-017) without a
+   * restart. Resource usage so far is kept against the new limits; earlier approvals are cleared (asked again).
+   */
+  reload(policy: EffectivePolicy): void {
+    this.policy = policy;
+    this.layers = policy.layers.map((l) => ({ name: l.name, engine: new PermissionEngine(l.rules) }));
+    this.gates = new SecurityGates({}, policy.protectedConfigs, policy.gatedOps);
+    this.delegation = policy.delegation;
+    this.budget.setLimits(policy.resourceLimits);
   }
 
   /** The merged policy this engine enforces (read-only view for the dashboard). */
@@ -373,7 +417,12 @@ export class PolicyEngine {
    * Evaluate an operation against every policy layer and return the
    * most-restrictive decision (`deny` > `approval-required` > `allow`).
    */
-  evaluate(op: Operation): PolicyPermissionResult {
+  evaluate(operation: Operation): PolicyPermissionResult {
+    // SG-013: rules may match on a file's classification level.
+    const op =
+      operation.kind === 'file' && operation.classification === undefined && this.classify !== undefined
+        ? { ...operation, classification: this.classify(operation.target) }
+        : operation;
     let best: { rank: number; result: PermissionResult; layer: string } | undefined;
     for (const { name, engine } of this.layers) {
       const result = engine.evaluate(op);
@@ -386,6 +435,8 @@ export class PolicyEngine {
     if (!best) {
       return { decision: 'deny', reason: `Default-deny: no policy rule for ${op.kind} "${op.target}".` };
     }
+    const gated = best.result.decision === 'allow' ? this.modeGate(op) : undefined;
+    if (gated !== undefined) return gated;
     // SG-008: a write to a protected config file (.env, package.json, CI
     // workflows, ...) needs an explicit approval even when the rules allow it.
     if (best.result.decision === 'allow' && op.kind === 'file' && op.action === 'write') {
@@ -393,6 +444,23 @@ export class PolicyEngine {
       if (!gate.allowed) return { decision: 'approval-required', reason: gate.reason, layer: 'gates' };
     }
     return { ...best.result, layer: best.layer };
+  }
+
+  /** SE-011: what the execution mode adds on top of an allow. */
+  private modeGate(op: Operation): PolicyPermissionResult | undefined {
+    const mode = this.policy.mode;
+    if (mode === 'permissive') return undefined;
+    if (mode === 'strict' && op.kind === 'network') {
+      return { decision: 'deny', reason: 'Execution mode "strict": no network access', layer: 'mode' };
+    }
+    const writes = op.kind === 'file' && (op.action === 'write' || op.action === 'delete');
+    if (op.kind !== 'command' && !(mode === 'strict' && writes)) return undefined;
+    if (this.modeApprovals.has(modeKey(op))) return undefined;
+    return {
+      decision: 'approval-required',
+      reason: `Execution mode "${mode}": ${op.kind} ${op.action ?? ''} "${op.target}" needs approval`,
+      layer: 'mode',
+    };
   }
 
   /** Convenience: `true` only when the operation is fully allowed. */
@@ -403,6 +471,7 @@ export class PolicyEngine {
   /** Grant an explicit approval for a specific operation (all layers). */
   approve(kind: Operation['kind'], target: string, action?: string, reason?: string): void {
     for (const { engine } of this.layers) engine.approve(kind, target, action);
+    this.modeApprovals.add(modeKey({ kind, target, ...(action !== undefined ? { action } : {}) }));
     if (kind === 'file' && action === 'write') this.gates.approve('config', target, reason ?? 'approved', this.actor);
     this.audit?.recordAction('approval.decision', {
       ...(this.actor !== undefined ? { actor: this.actor } : {}),
@@ -415,6 +484,7 @@ export class PolicyEngine {
   /** Revoke a previously granted approval (all layers). */
   revoke(kind: Operation['kind'], target: string, action?: string): void {
     for (const { engine } of this.layers) engine.revoke(kind, target, action);
+    this.modeApprovals.delete(modeKey({ kind, target, ...(action !== undefined ? { action } : {}) }));
     if (kind === 'file' && action === 'write') this.gates.revoke('config', target);
   }
 
@@ -573,6 +643,7 @@ export function createPolicyEngine(
     layers?: readonly PolicyLayer[];
     audit?: AuditLog;
     actor?: string;
+    classify?: (path: string) => string;
   } = {}
 ): PolicyEngine {
   const { user, project } = loadPolicyFiles({
@@ -587,5 +658,6 @@ export function createPolicyEngine(
     policy: mergePolicies(layers),
     ...(options.audit !== undefined ? { audit: options.audit } : {}),
     ...(options.actor !== undefined ? { actor: options.actor } : {}),
+    ...(options.classify !== undefined ? { classify: options.classify } : {}),
   });
 }

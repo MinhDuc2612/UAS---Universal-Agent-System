@@ -32,7 +32,8 @@ export interface ToolResult {
  */
 export interface Executor {
   definitions(): ToolDefinition[];
-  execute(name: string, input: Record<string, unknown>): Promise<ToolResult>;
+  /** `signal`: the run's abort signal; a long tool stops when it fires (SG-016). */
+  execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult>;
 }
 
 /** The shared context a tool executes against. */
@@ -47,6 +48,8 @@ export interface ToolContext {
    * on one file (e.g. `.env`) would not stop `grep` from reading it.
    */
   canRead?: (relPath: string) => boolean;
+  /** The run's abort signal (kill switch, cancel): long tools stop when it fires. */
+  signal?: AbortSignal;
 }
 
 /** A single tool: schema + implementation. */
@@ -215,6 +218,7 @@ const bashTool: Tool = {
       const result = await ctx.sandbox.run(command, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
       });
       const parts = [
         `exit ${result.exitCode}`,
@@ -382,7 +386,7 @@ export class ToolExecutor {
    * Execute a tool by name. Enforces permissions (SG-001) before running.
    * Never throws for policy denials — returns a `ToolResult` with `ok: false`.
    */
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const tool = this.tools.get(name);
     if (tool === undefined) {
       return { ok: false, output: '', error: `Unknown tool: ${name}` };
@@ -402,7 +406,7 @@ export class ToolExecutor {
       this.permissions.approve(op.kind, op.target, op.action);
       if (answer === 'once') this.permissions.revoke(op.kind, op.target, op.action);
     }
-    return tool.execute(input, this.ctx);
+    return tool.execute(input, signal !== undefined ? { ...this.ctx, signal } : this.ctx);
   }
 }
 
@@ -420,9 +424,9 @@ export class ToolSubsetExecutor implements Executor {
     return this.inner.definitions().filter((d) => this.allowed.includes(d.name));
   }
 
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     if (!this.allowed.includes(name))
       return { ok: false, output: '', error: `Tool "${name}" is not available to this agent` };
-    return this.inner.execute(name, input);
+    return this.inner.execute(name, input, signal);
   }
 }

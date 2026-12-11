@@ -222,6 +222,34 @@ input:focus-visible,
   margin-bottom: 16px;
 }
 
+/* ---- Sign-in page (server mode with SSO) ---- */
+.card.sign-in {
+  max-width: 380px;
+  margin: 12vh auto 0;
+}
+
+.sign-in h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.sign-in p {
+  margin: 0 0 16px;
+  color: var(--dim);
+}
+
+.sign-in .error {
+  color: var(--text);
+}
+
+.sign-in a.btn {
+  display: block;
+  margin-top: 8px;
+  padding: 10px 12px;
+  text-align: center;
+  text-decoration: none;
+}
+
 .card h2 {
   margin: 0 0 12px;
   font-size: 13px;

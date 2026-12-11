@@ -11,7 +11,7 @@
  * `buildProviderRouter` constructs a real `ModelRouter` from layered config for
  * production use.
  */
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { BudgetLimits, BudgetUsage } from '../infrastructure/resource-cost/budget.js';
 import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
@@ -27,7 +27,8 @@ import type { PermissionRule } from '../security/permissions.js';
 import { AuditLog, defaultAuditDir } from '../security/audit-log.js';
 import { createPolicyEngine, PolicyFileSchema, type PolicyEngine } from '../security/policy-engine.js';
 import { DlpFilter } from '../security/dlp.js';
-import { isLocalDestination, ResidencyGuard, residencyFetch, urlOrigin } from '../security/residency.js';
+import { isLocalDestination, ResidencyGuard, urlOrigin } from '../security/residency.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RunObserver } from '../infrastructure/observability/observer.js';
 import { TracingExecutor } from '../infrastructure/observability/tracing-executor.js';
 import type { FetchFn } from '../intelligence/providers/http.js';
@@ -36,6 +37,16 @@ import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai
 import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
 import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
+import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
+import { KillSwitch } from '../security/kill-switch.js';
+import { AlertCenter, alertChannels } from '../security/alerts.js';
+import { orgPolicyLayer } from '../security/org-policy.js';
+import { scanLicenses } from '../security/license-scan.js';
+import { ArtifactStore } from '../engineering/artifacts.js';
+import { GitOps, WorktreeManager } from '../engineering/git.js';
+import { provenanceFor, recordProvenance } from '../engineering/provenance.js';
+import { ReviewGate } from '../engineering/review.js';
+import { SiemExporter } from '../infrastructure/siem.js';
 import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
 import {
   AnthropicAdapter,
@@ -47,11 +58,14 @@ import {
 } from '../intelligence/providers/index.js';
 import { DEFAULT_MODEL } from '../intelligence/providers/router.js';
 import { ModelHub, OllamaEngine } from '../intelligence/model-hub/index.js';
+import { TeamCache, withTeamCache } from '../intelligence/team-cache.js';
+import type { Role } from '../security/identity.js';
 import { formatBytes, DEFAULT_FIT_OVERHEAD } from '../intelligence/model-hub/hardware.js';
 import { lowEndProfile, pickModel, type LowEndProfile } from '../intelligence/model-hub/low-end.js';
 import { KnowledgeBase } from '../intelligence/knowledge/index.js';
 import { PromptManager } from '../intelligence/prompts/index.js';
 import { createCompatibilityEngine, type CompatibilityEngine } from '../interop/compatibility.js';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { HooksEngine } from '../infrastructure/hooks/index.js';
 import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
@@ -117,6 +131,17 @@ export interface RunTaskOptions {
   readonly skills?: readonly string[] | undefined;
   /** Imported rule packs to apply to the system prompt (SE-004), e.g. `ecc:common`. */
   readonly rules?: readonly string[] | undefined;
+  /** Who started the run (server mode: the signed-in user id); recorded on audit entries. */
+  readonly actor?: string | undefined;
+  /** IF-014/IN-018: the caller's tenant (org id) and role, for tenant-scoped caching. */
+  readonly tenant?: string | undefined;
+  readonly role?: Role | undefined;
+  /**
+   * RT-008: run in an isolated git worktree. On completion the work is
+   * committed (with provenance trailers), reviewed when high-risk (SG-023),
+   * merged back, and the worktree removed. Ignored outside a git repo.
+   */
+  readonly worktree?: boolean | undefined;
 }
 
 /** Options for running an imported workflow (SE-006). */
@@ -143,6 +168,24 @@ export interface UasRuntime {
   readonly agents: AgentStore;
   /** The permission/policy engine every tool call goes through (SG-004). */
   readonly policy: PolicyEngine;
+  /** The append-only audit log (SG-012) every governed action is recorded in. */
+  readonly audit: AuditLog;
+  /** SG-016: the machine-wide emergency stop every run registers with. */
+  readonly killSwitch: KillSwitch;
+  /** SG-013: this project's file classification. */
+  readonly classifier: FileClassifier;
+  /** SG-015: security alerts (forbidden transmissions, export failures). */
+  readonly alerts: AlertCenter;
+  /** SE-008: git operations on the project repo. */
+  readonly git: GitOps;
+  /** RT-008: per-agent worktrees. */
+  readonly worktrees: WorktreeManager;
+  /** SE-008: versioned artifacts (reports, patches, diagrams). */
+  readonly artifacts: ArtifactStore;
+  /** SG-023: second-model review for high-risk changes. */
+  readonly reviewGate: ReviewGate;
+  /** IN-018: the permission-aware team cache (config `cache.team`), if on. */
+  readonly teamCache: TeamCache | undefined;
   /** Run a task headless through the agent loop. */
   runTask(options: RunTaskOptions): Promise<AgentResult>;
   /** All registered provider ids (in router fallback order). */
@@ -150,7 +193,24 @@ export interface UasRuntime {
   /** All models across registered providers. */
   listModels(): Promise<readonly ModelInfo[]>;
   /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
-  usage(): { readonly used: BudgetUsage; readonly limits: BudgetLimits };
+  usage(): {
+    readonly used: BudgetUsage;
+    readonly limits: BudgetLimits;
+    /** CC-012: spend per actor since the runtime started. */
+    readonly byActor: readonly {
+      actor: string;
+      calls: number;
+      inputTokens: number;
+      outputTokens: number;
+      costUsd: number;
+    }[];
+  };
+  /**
+   * Re-read policy files (user, project, org) into the running policy engines (SG-017).
+   * The org policy is one file for the machine, so this reloads every live runtime in
+   * the process (a server's workspace runtimes too), not only this one.
+   */
+  reloadPolicy(): void;
   /** The Local Model Hub (IN-010): manage local models across engines. */
   readonly modelHub: ModelHub;
   /** The knowledge base (IN-011): ingest + hybrid search + RAG over local docs. */
@@ -198,6 +258,8 @@ export interface RuntimeOptions {
   readonly audit?: AuditLog;
   /** Asks the user about approval-required tool calls (e.g. a write to package.json). None → denied. */
   readonly approver?: Approver;
+  /** SG-016 kill switch. Defaults to the one in the UAS home dir. */
+  readonly killSwitch?: KillSwitch;
 }
 
 /**
@@ -230,13 +292,20 @@ export function runtimePolicy(
   cwd: string,
   config: UasConfig,
   rules: readonly PermissionRule[],
-  audit?: AuditLog
+  audit?: AuditLog,
+  classify?: (path: string) => string
 ): PolicyEngine {
+  // SG-017: the signed org policy (when installed) is one more layer; most restrictive wins.
+  const org = orgPolicyLayer(resolveHomeDir(config), config.orgPolicy.publicKey);
   return createPolicyEngine({
     cwd,
     globalDir: resolveHomeDir(config),
-    layers: [{ name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) }],
+    layers: [
+      ...(org !== undefined ? [org] : []),
+      { name: 'runtime', policy: PolicyFileSchema.parse({ permissions: rules }) },
+    ],
     ...(audit !== undefined ? { audit } : {}),
+    ...(classify !== undefined ? { classify } : {}),
   });
 }
 
@@ -246,9 +315,26 @@ export function runtimePolicy(
  * machine goes through the DLP filter first.
  */
 export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: FetchFn = fetch): FetchFn {
-  return residencyFetch(residency, async (url, init) => {
+  return async (url, init) => {
+    // The user of the run making this call (SG-015 alerts name who tried to send data).
+    const actor = runContext.getStore()?.actor;
+    const who = actor !== undefined ? { actor } : {};
+    const decision = residency.checkOutbound(url, who);
+    if (!decision.allowed) throw { code: 'unknown', message: decision.reason, retryable: false };
     if (init?.body === undefined || isLocalDestination(url)) return inner(url, init);
-    const result = dlp.checkOutbound(JSON.parse(init.body), { destination: urlOrigin(url) ?? url });
+    const body: unknown = JSON.parse(init.body);
+    // SG-013: text from a secret (or confidential) file never leaves the machine.
+    const leaks = classifiedLeaks(body, urlOrigin(url) ?? url, actor);
+    if (leaks.length > 0) {
+      throw {
+        code: 'unknown',
+        retryable: false,
+        message:
+          `Blocked a call to ${urlOrigin(url) ?? url}: the conversation quotes classified files ` +
+          `(${leaks.map((l) => `${l.path}: ${l.level}`).join(', ')}). Use a local model for this work.`,
+      };
+    }
+    const result = dlp.checkOutbound(body, { destination: urlOrigin(url) ?? url, ...who });
     if (result.blocked) {
       const kinds = [...new Set(result.findings.map((f) => f.category).filter((c) => dlp.actionFor(c) === 'block'))];
       throw {
@@ -260,8 +346,55 @@ export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: F
       };
     }
     return inner(url, result.decision === 'redact' ? { ...init, body: JSON.stringify(result.value) } : init);
-  });
+  };
 }
+
+/** One alert center + SIEM export per audit log (workspace runtimes share the server's log). */
+const watchers = new WeakMap<AuditLog, { alerts: AlertCenter; users: number; stop: () => void }>();
+
+function securityWatchers(audit: AuditLog, config: UasConfig, cwd: string): { alerts: AlertCenter; stop: () => void } {
+  let w = watchers.get(audit);
+  if (w === undefined) {
+    const alerts = new AlertCenter({
+      audit,
+      channels: alertChannels(config.alerts.channels, join(cwd, '.uas', 'alerts.jsonl')),
+    });
+    const stopAlerts = alerts.watch();
+    const stopSiem =
+      config.siem.length > 0 ? new SiemExporter({ targets: config.siem, alerts }).watch(audit) : () => undefined;
+    w = {
+      alerts,
+      users: 0,
+      stop: () => {
+        stopAlerts();
+        stopSiem();
+      },
+    };
+    watchers.set(audit, w);
+  }
+  const entry = w;
+  entry.users += 1;
+  let stopped = false;
+  return {
+    alerts: entry.alerts,
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      entry.users -= 1;
+      if (entry.users === 0) {
+        entry.stop();
+        watchers.delete(audit);
+      }
+    },
+  };
+}
+
+/** Who a run acts for, visible to the model fetch deep below the agent loop. */
+export const runContext = new AsyncLocalStorage<{
+  readonly actor?: string;
+  readonly tenant?: string;
+  readonly role?: Role;
+}>();
 
 /**
  * IF-008: refuse a model call once a `resourceLimits` limit from policy.json
@@ -269,7 +402,10 @@ export function guardedFetch(residency: ResidencyGuard, dlp: DlpFilter, inner: F
  * router's price table (local and unpriced models cost 0). The budget lives as
  * long as the runtime: one `uas run`, or the life of a server.
  */
-function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceEngine {
+/** CC-012 cost report rows: spend per actor (server mode: user id; local runs: "local"). */
+export type SpendByActor = Map<string, { calls: number; inputTokens: number; outputTokens: number; costUsd: number }>;
+
+function withBudget(provider: InferenceEngine, policy: PolicyEngine, byActor?: SpendByActor): InferenceEngine {
   const spent = (): number => (provider instanceof ModelRouter ? provider.totalCostUsd() : 0);
   let counted = spent();
   return {
@@ -284,11 +420,23 @@ function withBudget(provider: InferenceEngine, policy: PolicyEngine): InferenceE
         outputTokens: response.usage.outputTokens,
         costUsd: total - counted,
       });
+      if (byActor) {
+        const who = runContext.getStore()?.actor ?? 'local';
+        const row = byActor.get(who) ?? { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        row.calls += 1;
+        row.inputTokens += response.usage.inputTokens;
+        row.outputTokens += response.usage.outputTokens;
+        row.costUsd += total - counted;
+        byActor.set(who, row);
+      }
       counted = total;
       return response;
     },
   };
 }
+
+/** SE-011 strict mode: longest a sandboxed command may run. */
+const STRICT_TIMEOUT_MS = 60_000;
 
 const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   anthropic: ANTHROPIC_URL,
@@ -495,6 +643,9 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
  * Compose the core runtime. The inference engine is required; everything else
  * is built from config + cwd when not supplied.
  */
+/** Policy reloaders of the live runtimes in this process (see `reloadPolicy`). */
+const liveReloaders = new Set<() => void>();
+
 export function createRuntime(options: RuntimeOptions): UasRuntime {
   const cwd = resolve(options.cwd ?? process.cwd());
   const config = options.config ?? loadConfig({ cwd });
@@ -508,16 +659,47 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     });
 
   const audit = options.audit ?? new AuditLog({ dir: defaultAuditDir(cwd) });
-  const policy = runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit);
-  const provider = withBudget(options.provider, policy);
-  const executor =
-    options.executor ??
+  const classifier = new FileClassifier({
+    root: cwd,
+    audit,
+    confidentialToCloud: config.classification.confidentialToCloud,
+  });
+  const unregisterClassifier = registerClassifier(classifier);
+  const killSwitch = options.killSwitch ?? new KillSwitch({ dir: resolveHomeDir(config), audit });
+  const { alerts, stop: stopWatching } = securityWatchers(audit, config, cwd);
+  const buildPolicy = (): PolicyEngine =>
+    runtimePolicy(cwd, config, options.permissions ?? openLocalPolicy(), audit, (p) => classifier.levelOf(p));
+  const policy = buildPolicy();
+  const reloadOwnPolicy = (): void => policy.reload(buildPolicy().effective);
+  liveReloaders.add(reloadOwnPolicy);
+  // SE-011 strict mode: short command timeout, no environment passthrough.
+  const strict = policy.effective.mode === 'strict';
+  // IN-018: team cache outside the budget, so a hit costs nothing. Local runs share one tenant.
+  const teamCache = config.cache.team ? new TeamCache({ ttlMs: config.cache.ttlSeconds * 1000, storage }) : undefined;
+  const spendByActor: SpendByActor = new Map();
+  const budgeted = withBudget(options.provider, policy, spendByActor);
+  const provider = teamCache
+    ? withTeamCache(budgeted, teamCache, () => {
+        const c = runContext.getStore();
+        return { tenant: c?.tenant ?? 'local', role: c?.role ?? (c?.tenant === undefined ? 'admin' : 'viewer') };
+      })
+    : budgeted;
+  const makeExecutor = (root: string): ToolExecutor =>
     new ToolExecutor({
-      root: cwd,
-      sandbox: new Sandbox({ root: cwd, ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}) }),
+      root,
+      sandbox: new Sandbox({
+        root,
+        ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}),
+        ...(strict ? { maxTimeoutMs: STRICT_TIMEOUT_MS, noEnv: true } : {}),
+      }),
       permissions: policy,
       ...(options.approver !== undefined ? { approver: options.approver } : {}),
     });
+  const executor = options.executor ?? makeExecutor(cwd);
+  const repo = new GitOps(cwd, audit);
+  const worktrees = new WorktreeManager(repo, audit);
+  const artifacts = new ArtifactStore(cwd, audit);
+  const reviewGate = new ReviewGate({ config: config.review, provider, audit });
 
   const sessions = new SessionStore(storage);
   const tasks = new TaskStore(storage);
@@ -624,6 +806,180 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     return content;
   };
 
+  /** One agent run (the kill switch wrapper is in `runtime.runTask`). */
+  async function runOnce(runOptions: RunTaskOptions, signal: AbortSignal): Promise<AgentResult> {
+    // Only touch the (async) import when ECC is configured: no extra await on the plain path.
+    const inherited = usesContent ? await loadInherited() : undefined;
+    const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
+    const imported =
+      runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
+        ? inherited.agent(runOptions.agent)
+        : undefined;
+    if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
+      throw new Error(`Unknown agent "${runOptions.agent}"`);
+    }
+    const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
+    const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
+    const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
+    const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
+
+    // System prompt: the agent's own, else the configured one, else the
+    // profile's (an imported ECC context replaces the built-in, SE-007); then
+    // imported rule packs (SE-004) and skills (SE-003).
+    const extras: string[] = [];
+    if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
+      const content = await needInherited();
+      if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
+      for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
+    }
+    const basePrompt =
+      saved?.systemPrompt ??
+      imported?.systemPrompt ??
+      options.context?.systemPrompt ??
+      inherited?.context(profile) ??
+      CONTEXT_PROFILES[profile].systemPrompt;
+    const contextCap = lowEnd.maxContextTokens;
+    const maxTokens =
+      options.context?.maxTokens ??
+      (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
+    const context = new ContextManager({
+      ...options.context,
+      profile,
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
+      systemPrompt: [basePrompt, ...extras].join('\n\n'),
+      beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
+    });
+    // Continuing a session: seed the model context with its prior turns so
+    // the conversation carries over (CLI chat, API, editor sessions).
+    let resumed = false;
+    if (runOptions.sessionId !== undefined) {
+      const prior = sessions.getSession(runOptions.sessionId);
+      if (prior !== undefined && prior.messages.length > 0) {
+        context.setMessages([...prior.messages]);
+        resumed = true;
+      }
+    }
+    currentSession = runOptions.sessionId;
+    if (!resumed && hooks.countFor('SessionStart') > 0) {
+      await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
+    }
+    const submit =
+      hooks.countFor('UserPromptSubmit') > 0
+        ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
+        : undefined;
+    if (submit?.aborted === true) {
+      const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
+      throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
+    }
+    // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
+    // RT-008: an isolated worktree when asked (and the project is a git repo).
+    const wt =
+      runOptions.worktree === true && (await repo.isRepo())
+        ? await worktrees.create(`${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`)
+        : undefined;
+    const root = wt?.path ?? cwd;
+    const base = runOptions.executor ?? (wt ? makeExecutor(wt.path) : executor);
+    const subset = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
+    // SG-021/SG-020: note the files this run writes (license scan + provenance after the run).
+    const written = new Set<string>();
+    const scoped: Executor = {
+      definitions: () => subset.definitions(),
+      async execute(name, input, sig) {
+        const r = await subset.execute(name, input, sig);
+        const path = input['path'];
+        if (r.ok && (name === 'write' || name === 'edit') && typeof path === 'string') {
+          written.add(relative(root, resolve(root, path)));
+        }
+        return r;
+      },
+    };
+    // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
+    const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
+    const loop = new AgentLoop({
+      provider,
+      executor: new TracingExecutor({
+        executor: new HookedExecutor(scoped, hooks),
+        tracer: observer.tracer,
+        risk: observer.risk,
+        audit,
+        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
+      }),
+      context,
+      model,
+      session: sessions,
+      task: lifecycle,
+      ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
+      ...(maxIterations !== undefined ? { maxIterations } : {}),
+      signal,
+      onIteration: (info: IterationInfo) => {
+        observer.iteration({
+          iteration: info.iteration,
+          toolCalls: info.toolCalls,
+          inputTokens: info.usage.inputTokens,
+          outputTokens: info.usage.outputTokens,
+          text: info.text,
+        });
+        runOptions.onEvent?.({
+          type: 'iteration',
+          iteration: info.iteration,
+          toolCalls: info.toolCalls,
+          text: info.text,
+        });
+      },
+    });
+    // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
+    observer.start(runOptions.task.slice(0, 200));
+    let result: AgentResult;
+    try {
+      const ctx = {
+        ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
+        ...(runOptions.tenant !== undefined ? { tenant: runOptions.tenant } : {}),
+        ...(runOptions.role !== undefined ? { role: runOptions.role } : {}),
+      };
+      result = await runContext.run(ctx, () => loop.run(runOptions.task));
+    } catch (err) {
+      observer.end(false, String(err));
+      throw err;
+    }
+    observer.end(result.ok, result.error);
+    const who = runOptions.actor !== undefined ? { actor: runOptions.actor } : {};
+    const agentName = runOptions.agent ?? 'uas';
+    const prov = provenanceFor(model, agentName, result.sessionId ?? '', runOptions.task);
+    let merged = wt === undefined;
+    if (wt) {
+      const subject = `uas(${agentName}): ${runOptions.task.split('\n')[0]!.slice(0, 60)}`;
+      const commit = await worktrees.commit(wt, subject, prov);
+      if (commit === undefined) {
+        await worktrees.remove(wt.id);
+        result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: false } };
+      } else {
+        artifacts.save(`patch-${agentName.replace(/[^A-Za-z0-9._-]/g, '-')}`, await repo.diff('HEAD', wt.branch), {
+          kind: 'patch',
+          ...(result.sessionId !== undefined ? { session: result.sessionId } : {}),
+          ...who,
+        });
+        try {
+          await worktrees.merge(wt.id, { gate: reviewGate, generator: model, ...who });
+          merged = true;
+          result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: true, commit } };
+        } catch (err) {
+          // Blocked by review or a conflict: the worktree + branch stay for a human.
+          const blocked = err instanceof Error ? err.message : String(err);
+          result = { ...result, worktree: { id: wt.id, branch: wt.branch, merged: false, commit, blocked } };
+        }
+      }
+    }
+    if (written.size > 0) {
+      // SG-020: which model/agent/session/prompt wrote each file.
+      recordProvenance(cwd, [...written], prov, audit, runOptions.actor);
+      // SG-021: generated code is license-scanned; findings go to the audit log + .uas/license-scans.jsonl.
+      scanLicenses(merged ? cwd : root, { files: [...written], audit, dependencies: false, ...who });
+    }
+    if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
+    runOptions.onEvent?.({ type: 'result', result });
+    return result;
+  }
+
   const runtime: UasRuntime = {
     config,
     cwd,
@@ -635,6 +991,15 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     memory,
     agents,
     policy,
+    audit,
+    killSwitch,
+    classifier,
+    alerts,
+    git: repo,
+    worktrees,
+    artifacts,
+    reviewGate,
+    teamCache,
     modelHub,
     knowledge,
     prompts,
@@ -645,117 +1010,13 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     plugins,
     lowEnd,
     async runTask(runOptions) {
-      // Only touch the (async) import when ECC is configured: no extra await on the plain path.
-      const inherited = usesContent ? await loadInherited() : undefined;
-      const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
-      const imported =
-        runOptions.agent !== undefined && saved === undefined && inherited?.has('agent', runOptions.agent) === true
-          ? inherited.agent(runOptions.agent)
-          : undefined;
-      if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
-        throw new Error(`Unknown agent "${runOptions.agent}"`);
-      }
-      const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
-      const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
-      const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
-      const profile = runOptions.profile ?? saved?.profile ?? options.context?.profile ?? 'dev';
-
-      // System prompt: the agent's own, else the configured one, else the
-      // profile's (an imported ECC context replaces the built-in, SE-007); then
-      // imported rule packs (SE-004) and skills (SE-003).
-      const extras: string[] = [];
-      if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
-        const content = await needInherited();
-        if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
-        for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
-      }
-      const basePrompt =
-        saved?.systemPrompt ??
-        imported?.systemPrompt ??
-        options.context?.systemPrompt ??
-        inherited?.context(profile) ??
-        CONTEXT_PROFILES[profile].systemPrompt;
-      const contextCap = lowEnd.maxContextTokens;
-      const maxTokens =
-        options.context?.maxTokens ??
-        (contextCap !== undefined ? Math.min(CONTEXT_PROFILES[profile].maxTokens, contextCap) : undefined);
-      const context = new ContextManager({
-        ...options.context,
-        profile,
-        ...(maxTokens !== undefined ? { maxTokens } : {}),
-        systemPrompt: [basePrompt, ...extras].join('\n\n'),
-        beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
-      });
-      // Continuing a session: seed the model context with its prior turns so
-      // the conversation carries over (CLI chat, API, editor sessions).
-      let resumed = false;
-      if (runOptions.sessionId !== undefined) {
-        const prior = sessions.getSession(runOptions.sessionId);
-        if (prior !== undefined && prior.messages.length > 0) {
-          context.setMessages([...prior.messages]);
-          resumed = true;
-        }
-      }
-      currentSession = runOptions.sessionId;
-      if (!resumed && hooks.countFor('SessionStart') > 0) {
-        await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
-      }
-      const submit =
-        hooks.countFor('UserPromptSubmit') > 0
-          ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
-          : undefined;
-      if (submit?.aborted === true) {
-        const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
-        throw new Error(`Blocked by a UserPromptSubmit hook: ${reason}`);
-      }
-      // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
-      const base = runOptions.executor ?? executor;
-      const scoped = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
-      // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
-      const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
-      const loop = new AgentLoop({
-        provider,
-        executor: new TracingExecutor({
-          executor: new HookedExecutor(scoped, hooks),
-          tracer: observer.tracer,
-          risk: observer.risk,
-          audit,
-        }),
-        context,
-        model,
-        session: sessions,
-        task: lifecycle,
-        ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
-        ...(maxIterations !== undefined ? { maxIterations } : {}),
-        ...(runOptions.signal !== undefined ? { signal: runOptions.signal } : {}),
-        onIteration: (info: IterationInfo) => {
-          observer.iteration({
-            iteration: info.iteration,
-            toolCalls: info.toolCalls,
-            inputTokens: info.usage.inputTokens,
-            outputTokens: info.usage.outputTokens,
-          });
-          runOptions.onEvent?.({
-            type: 'iteration',
-            iteration: info.iteration,
-            toolCalls: info.toolCalls,
-            text: info.text,
-          });
-        },
-      });
-      // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
-      observer.start(runOptions.task.slice(0, 200));
-      let result: AgentResult;
+      // SG-016: refuse while the kill switch is engaged; register so engage aborts this run.
+      const run = killSwitch.track(runOptions.signal);
       try {
-        result = await loop.run(runOptions.task);
-      } catch (err) {
-        observer.end(false, String(err));
-        throw err;
+        return await runOnce(runOptions, run.signal);
+      } finally {
+        run.done();
       }
-      observer.end(result.ok, result.error);
-      if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
-      runOptions.onEvent?.({ type: 'result', result });
-      return result;
     },
     async runWorkflow(ref, args, workflow = {}) {
       const content = await needInherited();
@@ -789,11 +1050,21 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       if ('listModels' in p) return (p as ProviderAdapter).listModels();
       return [];
     },
+    reloadPolicy() {
+      for (const reload of liveReloaders) reload();
+    },
     usage() {
-      return { used: policy.resourceUsage, limits: policy.resourceLimits };
+      return {
+        used: policy.resourceUsage,
+        limits: policy.resourceLimits,
+        byActor: [...spendByActor].map(([actor, r]) => ({ actor, ...r })),
+      };
     },
     close() {
       void hooks.emit('SessionEnd', {});
+      unregisterClassifier();
+      liveReloaders.delete(reloadOwnPolicy);
+      stopWatching();
       storage.close();
     },
   };

@@ -213,4 +213,43 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     expect(screen.getByText('Reconnect')).toBeInTheDocument();
   });
+
+  /** A server that refuses the key and offers these sign-in methods. */
+  const refusing = (methods: string[]): void => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) return new Response('{"status":"ok"}');
+        if (url.endsWith('/auth/methods')) return new Response(JSON.stringify({ methods }));
+        return new Response('{"error":"Unauthorized"}', { status: 401 });
+      })
+    );
+  };
+
+  it('offers the company sign-in when the server refuses the key', async () => {
+    refusing(['saml']);
+    render(<App />);
+    const link = await screen.findByRole('link', { name: 'Sign in with your company account' });
+    expect(link).toHaveAttribute('href', '/auth/saml/login');
+    expect(screen.queryByRole('navigation')).toBeNull(); // no views without a login
+  });
+
+  it('names the methods when there are two, and says why the last sign-in failed', async () => {
+    window.history.replaceState(null, '', '/#sign-in=expired');
+    refusing(['saml', 'oidc']);
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'Sign in with SAML' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in with OpenID Connect' })).toHaveAttribute('href', '/auth/login');
+    expect(screen.getByRole('alert')).toHaveTextContent('took too long');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('keeps the normal page when the server has no company sign-in', async () => {
+    refusing([]);
+    render(<App />);
+    expect(await screen.findAllByText(/open the dashboard link/)).not.toHaveLength(0);
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Sign in/ })).toBeNull();
+  });
 });

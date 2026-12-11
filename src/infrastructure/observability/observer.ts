@@ -105,12 +105,15 @@ export class RunObserver {
     readonly toolCalls: readonly string[];
     readonly inputTokens: number;
     readonly outputTokens: number;
+    /** The model text of this turn (RT-014 replay). */
+    readonly text?: string;
   }): void {
     this.tracer.record('iteration', {
       iteration: info.iteration,
       toolCalls: [...info.toolCalls],
       inputTokens: info.inputTokens,
       outputTokens: info.outputTokens,
+      ...(info.text !== undefined ? { text: info.text.slice(0, 4000) } : {}),
     });
   }
 

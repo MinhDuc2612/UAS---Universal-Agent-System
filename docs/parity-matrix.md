@@ -10,6 +10,8 @@
 >
 > **Phase 4 note (2026-12-09)**: SE-001–SE-007 done — inherited content now **runs** in the runtime (agents, commands, skills, rules, hooks, workflows, contexts), proven against the snapshot in `tests/parity/inherited.test.ts`. The EC-006 scan still gates use: 11 capabilities (1 agent, 10 skills) fail it and stay blocked until the user lists them in `ecc.reviewed`. ECC hooks run only with `ecc.hooks: true`.
 
+> **Phase 5 note (2026-12-10)**: server mode + infrastructure done (SG-005–SG-007, SG-013, SG-015–SG-021, SG-023, SE-008–SE-011, RT-008, RT-010, RT-011, RT-014, IF-005–IF-007, IF-011–IF-014, IN-018, CC-012). Rows above move to ✅ with their integration tests. VRAM/memory tenant caps use the real size read from the engine; for hard isolation UAS runs one engine per org, pinned to its own GPU (`server.engines`). The server checks that pin while it runs, stops an engine that cannot unload when its memory is needed, and leaves no engine behind after `kill -9`. Where no size can be read (an engine on another machine that is not Ollama, an AMD card), only the server operator can set it. SSO works with OIDC and native SAML 2.0, with sign-in and sign-out in the dashboard. Not run yet: the GPU check on a real NVIDIA card (none here). The worker queue and the team cache are kept in storage and survive restarts. Setup: `docs/guides/self-hosted-server.md`. With several orgs, only the server operator changes the kill switch, org policy, and retention.
+
 > **ID sync (2026-12-09)**: §3–§9 Req IDs re-synced to the current UASplan registry (they still used first-draft numbers). `— (no UAS req)` marks an ECC feature no UAS requirement covers yet.
 
 ---
@@ -55,7 +57,7 @@
 | Coordination | `scripts/coordination-inventory.js` | RT-009 | `src/runtime/orchestration/` | ✅ | `tests/unit/runtime/orchestrator.test.ts` |
 | Subscription sign-in | — | IN-015 | `src/intelligence/providers/subscription.ts` | ✅ | `tests/unit/provider-subscription.test.ts` |
 | Low-end hardware mode | — | IN-019 | `src/intelligence/model-hub/low-end.ts` | ✅ | `tests/unit/model-hub/low-end.test.ts` |
-| Replay | — | RT-014 | `src/runtime/replay.ts` | ⬜ | `tests/unit/runtime/replay.test.ts` |
+| Replay | — | RT-014 | `src/runtime/orchestration/replay.ts` + `uas replay` | ✅ | `tests/integration/orchestration-p5.test.ts` |
 
 ---
 
@@ -86,8 +88,8 @@
 | Sandbox | `docker/` | SG-002 | `src/security/sandbox.ts` | ✅ | `tests/unit/sandbox.test.ts` |
 | Secret rejection (vault) | — | SG-003 | `src/runtime/memory/secret-scanner.ts` | ✅ | `tests/unit/memory.test.ts` |
 | Central policy engine (permissions, delegation, resource limits, approvals) | — | SG-004 | `src/security/policy-engine.ts` | ✅ | `tests/unit/security/policy-engine.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
-| Identity | — | SG-006 | `src/security/identity.ts` | ⬜ | `tests/unit/security/identity.test.ts` |
-| Compliance | — | SG-007 | `src/security/compliance.ts` | ⬜ | `tests/unit/security/compliance.test.ts` |
+| Identity | — | SG-006 | `src/security/identity.ts` + `src/interop/api/admin.ts` | ✅ | `tests/integration/control/server-mode.test.ts` + `tests/integration/tenancy.test.ts` (org scoping) |
+| Compliance | — | SG-007 | `src/security/compliance.ts` | ✅ | `tests/integration/compliance.test.ts` |
 | Gates | `scripts/release-approval-gate.js` | SG-008 | `src/security/gates.ts` | ✅ | `tests/unit/gates.test.ts` |
 | Complete audit log (every agent action) | — | SG-012 | `src/security/audit-log.ts` | ✅ | `tests/unit/security/audit-log.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Local privacy filter + DLP (before any cloud call) | — | SG-011 | `src/security/dlp.ts` | ✅ | `tests/unit/security/dlp.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
@@ -103,8 +105,8 @@
 | Config system | `config/` | IF-001 | `src/infrastructure/config/` | ✅ | `tests/unit/config.test.ts` |
 | Observability | `scripts/observability-readiness.js` | IF-002 | `src/infrastructure/observability/` | ✅ | `tests/unit/observability/*.test.ts` + `tests/integration/observability.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Notifications | — | IF-004 | `src/infrastructure/notifications/` | ⬜ | `tests/unit/infrastructure/notifications.test.ts` |
-| Distributed infra | — | IF-005 | `src/infrastructure/distributed/` | ⬜ | — |
-| Environment | — | IF-006 | `src/infrastructure/environment/` | ⬜ | `tests/unit/infrastructure/environment.test.ts` |
+| Distributed infra | — | IF-005 | `src/infrastructure/distributed/index.ts` + `uas worker` | ✅ | `tests/integration/infra.test.ts` |
+| Environment | — | IF-006 | `src/infrastructure/environment/index.ts` + `uas env` | ✅ | `tests/integration/infra.test.ts` |
 | Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
 | Offline sync | — | IF-009 | `src/infrastructure/offline-sync/` | ✅ | `tests/integration/offline.test.ts` + `tests/offline/offline-guarantee.test.ts` |
 
@@ -162,10 +164,10 @@
 
 | ECC Feature | ECC Location | UAS Req ID | UAS Location | Status | Test |
 | ------------------ | --------------------------------- | ---------- | ------------------------------ | ------ | ------------------------------------------ |
-| Artifacts | `examples/` | SE-008 | — | ⬜ | `tests/unit/engineering/artifacts.test.ts` |
-| Git integration | `scripts/codex-git-hooks/` | SE-008 | — | ⬜ | `tests/unit/engineering/git.test.ts` |
-| TDD | `tests/` (646 upstream tests) | SE-009 | inherited `tdd-workflow` skill (scan-blocked until listed in `ecc.reviewed`); native SE-009 not built | ⚠️ | `tests/parity/inherited.test.ts` |
-| Code review | `scripts/astra-review.js` | SE-010 | inherited `code-review` command + `orch-review` workflow; native SE-010 not built | ⚠️ | `tests/parity/inherited.test.ts` |
+| Artifacts | `examples/` | SE-008 | `src/engineering/artifacts.ts` + `uas artifacts` | ✅ | `tests/integration/engineering.test.ts` |
+| Git integration | `scripts/codex-git-hooks/` | SE-008 | `src/engineering/git.ts` (+ RT-008 worktrees) | ✅ | `tests/integration/engineering.test.ts` |
+| TDD | `tests/` (646 upstream tests) | SE-009 | native `src/runtime/orchestration/tdd.ts` + `uas tdd`; inherited `tdd-workflow` skill still scan-blocked until listed in `ecc.reviewed` | ✅ | `tests/integration/orchestration-p5.test.ts` + `tests/parity/inherited.test.ts` |
+| Code review | `scripts/astra-review.js` | SE-010 | native `src/runtime/orchestration/code-review.ts` + `uas code-review`; inherited `code-review` command + `orch-review` workflow | ✅ | `tests/integration/orchestration-p5.test.ts` + `tests/parity/inherited.test.ts` |
 | Plan-PRD pattern | `docs/PLAN-PRD-PATTERN.md` | SE-002 | inherited `plan-prd` command (`uas ecc command plan-prd`) | ✅ | `tests/parity/inherited.test.ts` |
 | Skill development | `docs/SKILL-DEVELOPMENT-GUIDE.md` | SE-002 | inherited `skill-create` command (`uas ecc command skill-create`) | ✅ | `tests/parity/inherited.test.ts` |
 | Token optimization | `docs/token-optimization.md` | SE-003 | inherited `token-budget-advisor` skill | ✅ | `tests/parity/inherited.test.ts` |

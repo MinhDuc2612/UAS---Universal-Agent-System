@@ -1,4 +1,14 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
@@ -78,6 +88,29 @@ describe('sandbox (SG-002)', () => {
     expect(argv).toContain(`${root}:${root}:rw`);
     expect(argv.join(' ')).toContain('--cap-drop ALL --security-opt no-new-privileges --pids-limit 256');
     expect(argv[argv.length - 1]).toBe('echo hi');
+  });
+
+  it('DockerSandbox removes its container when the run is aborted', async () => {
+    // Fake docker CLI: logs its args; `run` hangs like a long container.
+    const bin = join(root, 'bin');
+    const log = join(root, 'docker.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "$@" >> '${log}'\n[ "$1" = run ] && exec sleep 30\nexit 0\n`);
+    chmodSync(join(bin, 'docker'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path ?? ''}`;
+    try {
+      const abort = new AbortController();
+      const started = setInterval(() => existsSync(log) && (clearInterval(started), abort.abort()), 20);
+      const result = await new DockerSandbox('img').run('sleep 30', { root, signal: abort.signal });
+      expect(result.exitCode).not.toBe(0);
+      const [run, rm] = readFileSync(log, 'utf8').trim().split('\n');
+      const name = /--name (uas-sandbox-[0-9a-f-]+)/.exec(run!)?.[1];
+      expect(name).toBeDefined();
+      expect(rm).toBe(`rm -f ${name}`);
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   it('SeatbeltSandbox builds a confining profile (darwin only)', () => {

@@ -31,3 +31,27 @@ export type {
   SubAgentResult,
   SubAgentRunner,
 } from './types.js';
+export { reconstruct, replay, type Reconstruction, type ReplayResult, type ReplayStep } from './replay.js';
+export {
+  adversarialVerify,
+  dedupe,
+  parseFindings,
+  reviewPipeline,
+  DEFAULT_DIMENSIONS,
+  type CodeReviewResult,
+  type Finding,
+  type VerifiedFinding,
+} from './code-review.js';
+export { tddLoop, type TddPhase, type TddResult, type TestRun } from './tdd.js';
+export {
+  Mailbox,
+  acceptHandoff,
+  checkContract,
+  createHandoff,
+  delegate,
+  handOff,
+  CoordinationError,
+  type AgentMessage,
+  type DelegationContract,
+  type Handoff,
+} from './coordination.js';

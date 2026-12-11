@@ -23,6 +23,8 @@ export interface TracingExecutorOptions {
   readonly risk?: RiskLedger;
   /** SG-012: each tool call is also an audit entry (long inputs shortened). */
   readonly audit?: AuditLog;
+  /** Who started the run (server mode: the signed-in user), recorded on each audit entry. */
+  readonly actor?: string;
 }
 
 /**
@@ -33,12 +35,14 @@ export class TracingExecutor {
   private readonly tracer: Tracer;
   private readonly risk: RiskLedger | undefined;
   private readonly audit: AuditLog | undefined;
+  private readonly actor: string | undefined;
 
   constructor(options: TracingExecutorOptions) {
     this.executor = options.executor;
     this.tracer = options.tracer;
     this.risk = options.risk;
     this.audit = options.audit;
+    this.actor = options.actor;
   }
 
   /** Tool names (delegates to the wrapped executor). */
@@ -55,15 +59,17 @@ export class TracingExecutor {
    * Execute a tool, tracing the call and result. The wrapped executor's
    * permission + sandbox boundary is fully preserved.
    */
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     this.tracer.record('tool.call', { tool: name, input });
-    const result = await this.executor.execute(name, input);
+    const result = await this.executor.execute(name, input, signal);
     this.tracer.record('tool.result', {
       tool: name,
       ok: result.ok,
+      output: result.output.slice(0, 4000), // RT-014: replay reuses it instead of re-running the tool
       ...(result.error !== undefined ? { error: result.error } : {}),
     });
     this.audit?.recordAction('tool.call', {
+      ...(this.actor !== undefined ? { actor: this.actor } : {}),
       target: name,
       outcome: result.ok ? 'ok' : 'error',
       context: {

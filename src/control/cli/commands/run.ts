@@ -2,12 +2,13 @@
  * UAS — `uas run` command (CC-001).
  *
  * Run a task headless: `uas run "task" [--model <id>] [--session <id>]
- * [--max-iterations <n>]`. Builds a runtime from config (or uses an injected
+ * [--max-iterations <n>] [--worktree]`. `--worktree` runs in an isolated git
+ * worktree and merges back when done (RT-008). Builds a runtime from config (or uses an injected
  * one), runs the agent loop, and prints the result. Exit code 0 on success,
  * 1 on failure.
  */
 import type { AgentResult } from '../../../runtime/agent-loop.js';
-import { askOnTerminal, flagString, runtimeFor } from '../index.js';
+import { askOnTerminal, flagBool, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
 
 function printResult(ctx: CliContext, result: AgentResult): void {
@@ -18,6 +19,13 @@ function printResult(ctx: CliContext, result: AgentResult): void {
   );
   if (result.sessionId !== undefined) ctx.out(`session: ${result.sessionId}`);
   if (result.error !== undefined) ctx.out(`error: ${result.error}`);
+  const wt = result.worktree;
+  if (wt)
+    ctx.out(
+      wt.merged
+        ? `worktree ${wt.id}: merged (${wt.commit ?? 'no changes'})`
+        : `worktree ${wt.id}: kept on ${wt.branch}${wt.blocked ? ` (${wt.blocked})` : ''}`
+    );
 }
 
 const PROFILES = ['dev', 'research', 'review'];
@@ -55,6 +63,7 @@ export const runCommand: Command = {
         ...(rules !== undefined ? { rules } : {}),
         ...(flagString(args, 'model') !== undefined ? { model: flagString(args, 'model') } : {}),
         ...(flagString(args, 'session') !== undefined ? { sessionId: flagString(args, 'session') } : {}),
+        ...(flagBool(args, 'worktree') ? { worktree: true } : {}),
         ...(flagString(args, 'max-iterations') !== undefined
           ? { maxIterations: Number(flagString(args, 'max-iterations')) }
           : {}),

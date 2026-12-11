@@ -35,9 +35,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
-import { providerEndpoint, type UasRuntime } from '../../runtime/factory.js';
+import { providerEndpoint, resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
 import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
 import { runDoctorChecks } from '../../runtime/doctor.js';
@@ -51,8 +51,39 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { ZodError } from 'zod';
+import {
+  IdentityError,
+  can,
+  requiredPermission,
+  type IdentityStore,
+  type Principal,
+  type Role,
+  type SessionAccess,
+  type User,
+  type Workspace,
+} from '../../security/identity.js';
+import type { OidcClient, PendingLogin } from '../../security/oidc.js';
+import type { SamlSso } from '../../security/saml.js';
+import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
+import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
+import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
+import {
+  engineMeter,
+  openAiForwarder,
+  TenantRegistry,
+  tenantRoute,
+  type ModelForwarder,
+} from '../../infrastructure/tenancy.js';
 
 export interface ApiServerOptions {
+  /** IF-005: the worker pool (default: a new in-memory pool). */
+  readonly workers?: WorkerPool;
+  /** IF-014: tenant registry for the shared model server (default: under the runtime's home dir). */
+  readonly tenants?: TenantRegistry;
+  /** IF-014: engines the server runs for single orgs, each on its own GPU. */
+  readonly engines?: TenantEngines;
+  /** IF-014: how tenant chats reach the model server (default: the model hub's OpenAI endpoint). */
+  readonly forwardModel?: ModelForwarder;
   /** The composed runtime to serve. */
   readonly runtime: UasRuntime;
   /** Bind host. Defaults to `127.0.0.1` (localhost). */
@@ -73,6 +104,72 @@ export interface ApiServerOptions {
   readonly approvals?: ApprovalQueue;
   /** Dir of the global `config.json` the routing editor writes (CC-005). Default `~/.uas`. */
   readonly configDir?: string;
+  /**
+   * Server mode (IF-011): multi-user sign-in (SG-006). Callers authenticate
+   * with their own API key or SSO login token; roles are enforced on every
+   * route (SG-018). `apiKey`, when also set, is a bootstrap admin key.
+   */
+  readonly identity?: IdentityStore;
+  /** SSO over OIDC (SG-018): `/auth/login` → IdP → `/auth/callback`. New users join `orgId`. */
+  readonly oidc?: { readonly client: OidcClient; readonly orgId: string };
+  /** SSO over SAML 2.0 (SG-018): `/auth/saml/login` → IdP → `/auth/saml/acs`. New users join `orgId`. */
+  readonly saml?: { readonly sso: SamlSso; readonly orgId: string };
+  /** A runtime rooted at a shared workspace's project dir (same storage); default: the main runtime. */
+  readonly workspaceRuntime?: (workspace: Workspace) => UasRuntime;
+  /** More admin routes (kill switch, org policy, ...), tried after the built-in ones. */
+  readonly adminHandlers?: readonly AdminHandler[];
+}
+
+/** The caller in local mode (one key, one user): full access, like the CLI. */
+const LOCAL_ADMIN: User = {
+  id: 'local',
+  name: 'Local user',
+  kind: 'human',
+  role: 'admin',
+  orgId: '',
+  disabled: false,
+  createdAt: '',
+};
+/** The caller holding the server's bootstrap key in server mode. */
+const BOOTSTRAP_ADMIN: User = { ...LOCAL_ADMIN, id: 'bootstrap-admin', name: 'Server key', kind: 'service' };
+/** How long an SSO login may take between /auth/login and the callback. */
+const LOGIN_TTL_MS = 10 * 60_000;
+/**
+ * The browser that starts an SSO login gets this cookie, and only that browser may
+ * finish it. Without it, an attacker could finish their own login in a victim's
+ * browser (login CSRF) and collect what the victim then does in that account.
+ */
+/** How long running requests may still take when the server stops. */
+const CLOSE_GRACE_MS = 3000;
+
+const SSO_COOKIE = 'uas_sso_';
+
+/** One cookie per login, so two tabs can sign in at the same time. */
+function ssoCookie(login: string, attributes: string, maxAgeS = LOGIN_TTL_MS / 1000): string {
+  return `${SSO_COOKIE}${login}=1; Path=/auth; HttpOnly; Max-Age=${maxAgeS}; ${attributes}`;
+}
+
+/** Does the request carry the cookie of this login? */
+function hasSsoCookie(req: IncomingMessage, login: string): boolean {
+  return login !== '' && (req.headers.cookie ?? '').split(/;\s*/).includes(`${SSO_COOKIE}${login}=1`);
+}
+
+/** Lax: the OIDC provider sends the browser back with a top-level GET, which carries Lax cookies. */
+const oidcCookie = (https: boolean): string => `SameSite=Lax${https ? '; Secure' : ''}`;
+/** The SAML IdP sends it back with a cross-site POST: only a None cookie travels, and None needs https. */
+const samlCookie = (https: boolean): string => (https ? 'SameSite=None; Secure' : 'SameSite=Lax');
+
+/** A failed sign-in: back to the dashboard's sign-in page for a person, JSON for a program. */
+function refuseSso(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  why: 'expired' | 'disabled' | 'failed',
+  error: string
+): void {
+  if (!(req.headers.accept ?? '').includes('text/html')) return sendJson(res, status, { error });
+  res.writeHead(302, { location: `/#sign-in=${why}` });
+  res.end();
 }
 
 const execFileAsync = promisify(execFile);
@@ -224,8 +321,8 @@ function hostnameOf(hostHeader: string): string {
   }
 }
 
-/** Read and parse a JSON object request body (max `MAX_BODY_BYTES`). */
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** Read a request body (max `MAX_BODY_BYTES`). */
+function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolvePromise, rejectPromise) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -238,21 +335,25 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
       }
       chunks.push(c);
     });
-    req.on('end', () => {
-      if (chunks.length === 0) return resolvePromise({});
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch (err) {
-        return rejectPromise(new HttpError(400, `Invalid JSON body: ${String(err)}`));
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return rejectPromise(new HttpError(400, 'JSON body must be an object'));
-      }
-      resolvePromise(parsed as Record<string, unknown>);
-    });
+    req.on('end', () => resolvePromise(Buffer.concat(chunks)));
     req.on('error', rejectPromise);
   });
+}
+
+/** Read and parse a JSON object request body. */
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readBody(req);
+  if (raw.length === 0) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (err) {
+    throw new HttpError(400, `Invalid JSON body: ${String(err)}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new HttpError(400, 'JSON body must be an object');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function intParam(value: unknown): number | undefined {
@@ -292,9 +393,41 @@ export class UasApiServer {
   private readonly approvals: ApprovalQueue | undefined;
   private readonly configDir: string;
   private readonly workflows: WorkflowManager;
+  private readonly identity: IdentityStore | undefined;
+  private readonly oidc: ApiServerOptions['oidc'];
+  private readonly saml: ApiServerOptions['saml'];
+  private readonly workspaceRuntime: ((workspace: Workspace) => UasRuntime) | undefined;
+  private readonly adminHandlers: readonly AdminHandler[];
+  /** IF-005: remote workers and their task queue. */
+  readonly workers: WorkerPool;
+  /** IF-014: per-tenant models, limits, and data on the shared model server. */
+  readonly tenants: TenantRegistry;
+  private readonly forwardModel: ModelForwarder;
+  /** SSO logins between /auth/login and /auth/callback, by `state`. */
+  private readonly pendingLogins = new Map<string, { pending: PendingLogin; expires: number }>();
 
   constructor(options: ApiServerOptions) {
     this.runtime = options.runtime;
+    this.identity = options.identity;
+    this.oidc = options.oidc;
+    this.saml = options.saml;
+    this.workspaceRuntime = options.workspaceRuntime;
+    this.workers =
+      options.workers ?? new WorkerPool({ audit: options.runtime.audit, storage: options.runtime.storage });
+    this.tenants =
+      options.tenants ??
+      new TenantRegistry({
+        storage: options.runtime.storage,
+        root: join(resolveHomeDir(options.runtime.config), 'tenants'),
+        audit: options.runtime.audit,
+        engines: options.engines,
+        meter: engineMeter(
+          () => options.runtime.modelHub.endpoint(),
+          (port) => options.engines?.pid(port)
+        ),
+      });
+    this.forwardModel = options.forwardModel ?? openAiForwarder(() => options.runtime.modelHub.endpoint());
+    this.adminHandlers = options.adminHandlers ?? [];
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
     // Approvals asked by a workflow's tasks name the workflow, so "stop" on one stops it.
@@ -325,7 +458,7 @@ export class UasApiServer {
     this.staticDir = options.staticDir;
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err) => {
-        const status = err instanceof HttpError ? err.status : 500;
+        const status = err instanceof HttpError || err instanceof IdentityError ? err.status : 500;
         if (!res.headersSent) sendJson(res, status, { error: err instanceof Error ? err.message : String(err) });
         else res.end();
       });
@@ -335,7 +468,7 @@ export class UasApiServer {
   /** Start listening. Resolves with the bound port. */
   async listen(): Promise<number> {
     // Anyone on the network could run agents on this machine: never without a key.
-    if (!LOOPBACK.has(this.host) && this.apiKey === undefined) {
+    if (!LOOPBACK.has(this.host) && this.apiKey === undefined && this.identity === undefined) {
       throw new Error(`Refusing to listen on ${this.host} without an apiKey (only loopback may run keyless)`);
     }
     await new Promise<void>((resolvePromise, rejectPromise) => {
@@ -353,7 +486,10 @@ export class UasApiServer {
     for (const task of this.tasks.values()) {
       for (const listener of task.listeners) listener({ type: 'done' });
     }
+    // Browsers hold spare connections that never send a request: alone, `close` waits a minute for them.
+    const force = setTimeout(() => this.server.closeAllConnections(), CLOSE_GRACE_MS);
     await new Promise<void>((resolvePromise) => this.server.close(() => resolvePromise()));
+    clearTimeout(force);
   }
 
   /** The base URL once listening (e.g. `http://127.0.0.1:5123`). */
@@ -362,14 +498,140 @@ export class UasApiServer {
     return `http://${this.host}:${p}`;
   }
 
-  private authorized(req: IncomingMessage, path: string): boolean {
-    if (this.apiKey === undefined) return true;
-    // Only the API needs the key: /health and the dashboard files hold no data,
-    // and a browser cannot send a header when it opens the dashboard page.
-    if (!path.startsWith('/api/')) return true;
-    const given = Buffer.from(req.headers['authorization'] ?? '');
-    const expected = Buffer.from(`Bearer ${this.apiKey}`);
-    return given.length === expected.length && timingSafeEqual(given, expected);
+  /**
+   * Who is calling. Local mode: the one key (or none, on loopback) = full
+   * access. Server mode: the server key = bootstrap admin, else a user's own
+   * API key or SSO login token. Unknown → undefined (401).
+   */
+  private principalFor(req: IncomingMessage): Principal | undefined {
+    if (this.apiKey === undefined && this.identity === undefined) return { user: LOCAL_ADMIN, via: 'bootstrap' };
+    const header = req.headers['authorization'] ?? '';
+    if (this.apiKey !== undefined) {
+      const given = Buffer.from(header);
+      const expected = Buffer.from(`Bearer ${this.apiKey}`);
+      if (given.length === expected.length && timingSafeEqual(given, expected)) {
+        return { user: this.identity !== undefined ? BOOTSTRAP_ADMIN : LOCAL_ADMIN, via: 'bootstrap' };
+      }
+    }
+    if (this.identity === undefined || !header.startsWith('Bearer ')) return undefined;
+    return this.identity.authenticate(header.slice(7));
+  }
+
+  /** The runtime for a task: the workspace's own project when it has one (shared projects). */
+  private runtimeFor(workspaceId: string | undefined): UasRuntime {
+    if (workspaceId === undefined || this.workspaceRuntime === undefined) return this.runtime;
+    const ws = this.identity?.workspace(workspaceId);
+    return ws?.projectDir !== undefined ? this.workspaceRuntime(ws) : this.runtime;
+  }
+
+  /** Collaborative sessions (SG-006): who may read or continue a session. Local mode: everyone. */
+  private canUseSession(principal: Principal, metadata: Record<string, unknown> | undefined): boolean {
+    if (this.identity === undefined || principal.via === 'bootstrap') return true;
+    return this.identity.canAccessSession(principal.user, metadata as SessionAccess | undefined);
+  }
+
+  /** SSO: GET /auth/login (redirect to the IdP) and GET /auth/callback (back from it). */
+  private async handleSso(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> {
+    if (this.oidc === undefined || this.identity === undefined) {
+      return sendJson(res, 404, { error: 'SSO is not configured on this server' });
+    }
+    const now = Date.now();
+    for (const [state, p] of this.pendingLogins) if (p.expires < now) this.pendingLogins.delete(state);
+    if (path === '/auth/login') {
+      try {
+        const { url: target, pending } = await this.oidc.client.start();
+        this.pendingLogins.set(pending.state, { pending, expires: now + LOGIN_TTL_MS });
+        const cookie = ssoCookie(pending.state, oidcCookie(this.oidc.client.https));
+        res.writeHead(302, { location: target, 'set-cookie': cookie });
+        res.end();
+      } catch (err) {
+        this.ssoFailed(req, res, 502, err); // the provider does not answer
+      }
+      return;
+    }
+    const state = url.searchParams.get('state') ?? '';
+    const code = url.searchParams.get('code') ?? '';
+    const entry = hasSsoCookie(req, state) ? this.pendingLogins.get(state) : undefined;
+    if (entry !== undefined) this.pendingLogins.delete(state);
+    if (entry === undefined)
+      return refuseSso(req, res, 400, 'expired', 'Unknown or expired login; start again at /auth/login');
+    const { client, orgId } = this.oidc;
+    const used = ssoCookie(state, oidcCookie(client.https), 0);
+    return this.finishSso(req, res, this.identity, orgId, used, async () => {
+      // The person pressed "Deny", or the provider refused: it sends `error` in place of a code.
+      if (code === '') throw new Error((url.searchParams.get('error') ?? 'no code').slice(0, 200));
+      const claims = await client.finish(code, entry.pending);
+      return {
+        who: {
+          issuer: claims.iss,
+          subject: claims.sub,
+          ...(typeof claims.name === 'string' ? { name: claims.name } : {}),
+          ...(typeof claims.email === 'string' ? { email: claims.email } : {}),
+        },
+        role: client.roleFor(claims),
+      };
+    });
+  }
+
+  /**
+   * SSO over SAML: GET /auth/saml/login (redirect to the IdP), POST /auth/saml/acs
+   * (the IdP's signed response, sent by the browser), GET /auth/saml/metadata (SP
+   * metadata for the IdP admin).
+   */
+  private async handleSaml(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (this.saml === undefined || this.identity === undefined) {
+      return sendJson(res, 404, { error: 'SAML is not configured on this server' });
+    }
+    const { sso, orgId } = this.saml;
+    if (path === '/auth/saml/metadata') {
+      res.writeHead(200, { 'content-type': 'application/samlmetadata+xml' });
+      res.end(sso.metadata());
+      return;
+    }
+    if (path === '/auth/saml/login') {
+      const relay = randomBytes(16).toString('base64url');
+      const target = await sso.start(relay);
+      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(relay, samlCookie(sso.https)) });
+      res.end();
+      return;
+    }
+    const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString('utf8')));
+    const relay = form['RelayState'] ?? '';
+    if (!hasSsoCookie(req, relay) || form['SAMLResponse'] === undefined)
+      return refuseSso(req, res, 400, 'expired', 'Unknown or expired login; start again at /auth/saml/login');
+    return this.finishSso(req, res, this.identity, orgId, ssoCookie(relay, samlCookie(sso.https), 0), async () => {
+      const who = await sso.finish(form);
+      return { who, role: sso.roleFor(who.groups) };
+    });
+  }
+
+  private ssoFailed(req: IncomingMessage, res: ServerResponse, status: number, err: unknown): void {
+    this.runtime.audit.record({ action: 'login', target: 'sso', outcome: 'failed', context: { error: String(err) } });
+    const why = err instanceof Error ? err.message : String(err);
+    refuseSso(req, res, status, 'failed', `SSO sign-in failed: ${why}`);
+  }
+
+  /** Both SSO protocols end here: verified identity → UAS user → login token → dashboard. */
+  private async finishSso(
+    req: IncomingMessage,
+    res: ServerResponse,
+    identity: IdentityStore,
+    orgId: string,
+    usedCookie: string,
+    verify: () => Promise<{ who: { issuer: string; subject: string; name?: string; email?: string }; role: Role }>
+  ): Promise<void> {
+    let token: string;
+    try {
+      const { who, role } = await verify();
+      const user = identity.ssoUser(who, orgId, role);
+      if (user.disabled) return refuseSso(req, res, 403, 'disabled', 'This account is disabled');
+      token = identity.createLogin(user.id);
+    } catch (err) {
+      return this.ssoFailed(req, res, 401, err);
+    }
+    // The fragment never reaches a server log; the dashboard reads it like the local key.
+    res.writeHead(302, { location: `/#token=${encodeURIComponent(token)}`, 'set-cookie': usedCookie });
+    res.end();
   }
 
   /**
@@ -380,7 +642,7 @@ export class UasApiServer {
    */
   private refuseBrowserAttack(req: IncomingMessage, method: string): HttpError | undefined {
     const host = req.headers.host ?? '';
-    if (this.apiKey === undefined && !LOOPBACK.has(hostnameOf(host))) {
+    if (this.apiKey === undefined && this.identity === undefined && !LOOPBACK.has(hostnameOf(host))) {
       return new HttpError(403, `Host "${host}" is not allowed`);
     }
     const origin = req.headers.origin;
@@ -406,15 +668,92 @@ export class UasApiServer {
     const path = url.pathname;
     const method = req.method ?? 'GET';
 
+    // The IdP's response is a cross-site form POST by design, so the Origin/JSON guard
+    // cannot apply; the XML signature, the request id, and the login cookie protect it.
+    if (path === '/auth/saml/acs' && method === 'POST') return this.handleSaml(req, res, path);
+
     const refused = this.refuseBrowserAttack(req, method);
     if (refused !== undefined) return sendJson(res, refused.status, { error: refused.message });
 
-    if (!this.authorized(req, path)) {
-      return sendJson(res, 401, { error: 'Unauthorized' });
-    }
-
     if (path === '/health') {
       return sendJson(res, 200, { status: 'ok', uptime: process.uptime() });
+    }
+    // Which sign-in buttons the dashboard shows. Public: the caller has no credential yet.
+    if (path === '/auth/methods' && method === 'GET') {
+      const on = { saml: this.saml, oidc: this.oidc };
+      const methods = this.identity === undefined ? [] : (['saml', 'oidc'] as const).filter((m) => on[m] !== undefined);
+      return sendJson(res, 200, { methods });
+    }
+    if ((path === '/auth/login' || path === '/auth/callback') && method === 'GET') {
+      return this.handleSso(req, res, path, url);
+    }
+    if ((path === '/auth/saml/login' || path === '/auth/saml/metadata') && method === 'GET') {
+      return this.handleSaml(req, res, path);
+    }
+    // Only the API needs a credential: the dashboard files hold no data, and a
+    // browser cannot send a header when it opens the dashboard page.
+    if (!path.startsWith('/api/')) {
+      if (this.staticDir !== undefined && method === 'GET' && this.serveStatic(res, path)) return;
+      return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
+    }
+
+    const principal = this.principalFor(req);
+    if (principal === undefined) return sendJson(res, 401, { error: 'Unauthorized' });
+    // SG-018: every route needs a permission the caller's role grants.
+    const needed = requiredPermission(method, path);
+    if (!can(principal.user.role, needed)) {
+      this.runtime.audit.record({
+        actor: principal.user.id,
+        action: 'access.denied',
+        target: `${method} ${path}`,
+        outcome: 'denied',
+        context: { role: principal.user.role, needed },
+      });
+      return sendJson(res, 403, { error: `Your role (${principal.user.role}) cannot ${needed} here` });
+    }
+
+    // Sign out: ends an SSO login. An API key stays valid until an admin revokes it.
+    if (path === '/api/v1/logout' && method === 'POST') {
+      this.identity?.revokeLogin((req.headers['authorization'] ?? '').slice('Bearer '.length));
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // IF-005: worker pool + task queue (RBAC `run`; a worker acts only for the user who registered it).
+    // IF-014: tenant-scoped models on the shared model server; admins manage only their own org.
+    if (path.startsWith('/api/v1/tenant/') || path.startsWith('/api/v1/admin/tenants/')) {
+      const reply = await tenantRoute(
+        method,
+        path,
+        principal.user,
+        () => readJsonBody(req),
+        this.tenants,
+        this.forwardModel
+      );
+      if (reply) return sendJson(res, reply.status, reply.body);
+    }
+
+    if (path === '/api/v1/workers' || path.startsWith('/api/v1/workers/')) {
+      const reply = await workerRoute(method, path, principal.user.id, () => readJsonBody(req), this.workers);
+      return reply
+        ? sendJson(res, reply.status, reply.body)
+        : sendJson(res, 404, { error: `Not found: ${method} ${path}` });
+    }
+
+    if (path === '/api/v1/me' || path === '/api/v1/org/policy' || path.startsWith('/api/v1/admin/')) {
+      const ctx: AdminContext = {
+        runtime: this.runtime,
+        principal,
+        ...(this.identity !== undefined ? { identity: this.identity } : {}),
+        body: () => readJsonBody(req),
+      };
+      const reply = (await adminRoute(method, path, url, ctx)) ?? (await this.extraAdmin(method, path, url, ctx));
+      if (reply?.raw !== undefined) {
+        res.writeHead(reply.status, { 'content-type': reply.raw.type, 'content-length': reply.raw.data.length });
+        res.end(reply.raw.data);
+        return;
+      }
+      if (reply !== undefined) return sendJson(res, reply.status, reply.body);
+      return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }
 
     if (path === '/api/v1/status') {
@@ -518,20 +857,28 @@ export class UasApiServer {
     }
 
     if (path === '/api/v1/sessions' && method === 'GET') {
-      const sessions = this.runtime.sessions.listSessions().map((s) => ({
-        id: s.id,
-        createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
-        model: s.model,
-        messageCount: s.messages.length,
-      }));
+      const sessions = this.runtime.sessions
+        .listSessions()
+        .filter((s) => this.canUseSession(principal, s.metadata))
+        .map((s) => ({
+          id: s.id,
+          createdAt: s.createdAt,
+          updatedAt: s.updatedAt,
+          model: s.model,
+          messageCount: s.messages.length,
+          ...(s.metadata?.['owner'] !== undefined ? { owner: s.metadata['owner'] } : {}),
+          ...(s.metadata?.['workspaceId'] !== undefined ? { workspaceId: s.metadata['workspaceId'] } : {}),
+        }));
       return sendJson(res, 200, { sessions });
     }
 
     const sessionMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)$/);
     if (sessionMatch && method === 'GET') {
       const session = this.runtime.sessions.getSession(decodeURIComponent(sessionMatch[1]!));
-      if (session === undefined) return sendJson(res, 404, { error: 'Session not found' });
+      // Someone else's session reads as missing (no hint that it exists).
+      if (session === undefined || !this.canUseSession(principal, session.metadata)) {
+        return sendJson(res, 404, { error: 'Session not found' });
+      }
       return sendJson(res, 200, { session });
     }
 
@@ -540,13 +887,46 @@ export class UasApiServer {
       const task = typeof body['task'] === 'string' ? (body['task'] as string) : '';
       if (task === '') return sendJson(res, 400, { error: '`task` is required' });
       const model = typeof body['model'] === 'string' ? (body['model'] as string) : undefined;
-      const sessionId = typeof body['sessionId'] === 'string' ? (body['sessionId'] as string) : undefined;
+      let sessionId = typeof body['sessionId'] === 'string' ? (body['sessionId'] as string) : undefined;
       const agent = typeof body['agent'] === 'string' && body['agent'] !== '' ? (body['agent'] as string) : undefined;
+      const workspaceId =
+        typeof body['workspaceId'] === 'string' && body['workspaceId'] !== '' ? body['workspaceId'] : undefined;
       if (agent !== undefined && this.runtime.agents.get(agent) === undefined) {
         return sendJson(res, 400, { error: `Unknown agent "${agent}"` });
       }
-      const active = this.startTask(task, model, sessionId, agent);
-      return sendJson(res, 202, { taskId: active.id, stream: `/api/v1/tasks/${active.id}/stream` });
+      if (this.identity !== undefined && principal.via !== 'bootstrap') {
+        // Server mode: continue only a session you may use; run in a workspace only with a role that may run there.
+        if (sessionId !== undefined) {
+          const prior = this.runtime.sessions.getSession(sessionId);
+          if (prior === undefined || !this.canUseSession(principal, prior.metadata)) {
+            return sendJson(res, 404, { error: 'Session not found' });
+          }
+        }
+        if (workspaceId !== undefined) {
+          const role = this.identity.workspaceRole(principal.user, workspaceId);
+          if (role === undefined || !can(role, 'run')) {
+            return sendJson(res, 403, { error: `You cannot run tasks in workspace "${workspaceId}"` });
+          }
+        }
+        // A new session is owned by the caller and shared with the workspace's members.
+        sessionId ??= this.runtime.sessions.createSession({
+          ...(model !== undefined ? { model } : {}),
+          metadata: { owner: principal.user.id, ...(workspaceId !== undefined ? { workspaceId } : {}) },
+        }).id;
+      }
+      const sessionWorkspace =
+        sessionId !== undefined ? this.runtime.sessions.getSession(sessionId)?.metadata?.['workspaceId'] : undefined;
+      const active = this.startTask(task, model, sessionId, agent, {
+        actor: principal.user.id,
+        tenant: principal.user.orgId,
+        role: principal.user.role,
+        runtime: this.runtimeFor(workspaceId ?? (typeof sessionWorkspace === 'string' ? sessionWorkspace : undefined)),
+      });
+      return sendJson(res, 202, {
+        taskId: active.id,
+        stream: `/api/v1/tasks/${active.id}/stream`,
+        ...(sessionId !== undefined ? { sessionId } : {}),
+      });
     }
 
     const streamMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stream$/);
@@ -662,7 +1042,14 @@ export class UasApiServer {
     }
     const sessionDelete = path.match(/^\/api\/v1\/sessions\/([^/]+)$/);
     if (sessionDelete && method === 'DELETE') {
-      return this.runtime.sessions.deleteSession(decodeURIComponent(sessionDelete[1]!))
+      const id = decodeURIComponent(sessionDelete[1]!);
+      const meta = this.runtime.sessions.getSession(id)?.metadata;
+      // Only the owner (or an admin) deletes a shared session; members may read and continue it.
+      const owner = meta?.['owner'];
+      if (this.identity !== undefined && principal.user.role !== 'admin' && owner !== principal.user.id) {
+        return sendJson(res, 404, { error: 'Session not found' });
+      }
+      return this.runtime.sessions.deleteSession(id)
         ? sendJson(res, 200, { ok: true })
         : sendJson(res, 404, { error: 'Session not found' });
     }
@@ -782,13 +1169,7 @@ export class UasApiServer {
       return sendJson(res, 200, { blocked: report.blocked, findings: report.findings });
     }
 
-    // Static files (the built dashboard, M10). Only GET, only when a static
-    // directory is configured, and only for non-API paths (an unknown API
-    // path is a JSON 404, never the SPA page).
-    if (this.staticDir !== undefined && method === 'GET' && !path.startsWith('/api/')) {
-      if (this.serveStatic(res, path)) return;
-    }
-
+    // An unknown API path is a JSON 404, never the dashboard page.
     return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
   }
 
@@ -823,18 +1204,32 @@ export class UasApiServer {
     return true;
   }
 
+  /** Admin routes other subsystems registered (kill switch, org policy, ...). */
+  private async extraAdmin(method: string, path: string, url: URL, ctx: AdminContext) {
+    for (const handler of this.adminHandlers) {
+      const reply = await handler(method, path, url, ctx);
+      if (reply !== undefined) return reply;
+    }
+    return undefined;
+  }
+
   private startTask(
     task: string,
     model: string | undefined,
     sessionId: string | undefined,
-    agent?: string
+    agent?: string,
+    on: { readonly actor?: string; readonly tenant?: string; readonly role?: Role; readonly runtime?: UasRuntime } = {}
   ): ActiveTask {
     const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const abort = new AbortController();
+    const runtime = on.runtime ?? this.runtime;
     const run = (): Promise<AgentResult> =>
-      this.runtime.runTask({
+      runtime.runTask({
         task,
         signal: abort.signal,
+        ...(on.actor !== undefined ? { actor: on.actor } : {}),
+        ...(on.tenant !== undefined ? { tenant: on.tenant } : {}),
+        ...(on.role !== undefined ? { role: on.role } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(agent !== undefined ? { agent } : {}),
