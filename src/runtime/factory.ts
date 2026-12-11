@@ -74,6 +74,7 @@ import { createEccAdapter } from '../ecosystem/adapters/ecc.js';
 import { importCapabilities } from '../ecosystem/importer.js';
 import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
 import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
+import { CapabilityStore } from '../ecosystem/lifecycle.js';
 import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
 import { PluginHost } from '../interop/plugins/index.js';
 import { KeychainTokenStore, type TokenStore } from '../security/token-store.js';
@@ -223,7 +224,9 @@ export interface UasRuntime {
   readonly engine: InferenceEngine;
   /** Lifecycle hooks (IF-003), fired around runs and tool calls. Plugins and ECC hooks register here. */
   readonly hooks: HooksEngine;
-  /** Imported ECC content (SE-001–SE-007), loaded on first use from `ecc.root`. Undefined when not set. */
+  /** Installed capability sources (EC-008, EC-012): install, update, approve, roll back. */
+  readonly capabilities: CapabilityStore;
+  /** Imported content (SE-001–SE-007), loaded on first use from `ecc.root` and installed sources. Undefined when there is none. */
   inherited(): Promise<InheritedContent | undefined>;
   /** Run an imported workflow (SE-006) with `args`. Resolves to what the workflow returns. */
   runWorkflow(ref: string, args: unknown, options?: WorkflowRunOptions): Promise<unknown>;
@@ -761,6 +764,15 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
 
   // One registry for imported content: ECC (SE-001–SE-007) and plugin content (IP-011).
   const contentRegistry = new CapabilityRegistry();
+  const contentOptions = { licenseApproved: config.ecc.licenseApproved, reviewed: config.ecc.reviewed };
+  // EC-008/EC-012: sources from `uas capability install`, and the signature check for all sources.
+  const capabilities = new CapabilityStore({
+    ...contentOptions,
+    homeDir: resolveHomeDir(config),
+    uasVersion: UAS_VERSION,
+    trustedKeys: config.capabilities.trustedKeys,
+    audit,
+  });
   const router = options.provider instanceof ModelRouter ? options.provider : undefined;
   const plugins = new PluginHost({
     dirs: [join(resolveHomeDir(config), 'plugins'), ...config.plugins.dirs.map(expandHome)],
@@ -769,10 +781,11 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     hooks,
     registry: contentRegistry,
     cwd,
+    quarantineReason: (dir) => capabilities.quarantineReason(dir),
     ...(router !== undefined ? { registerProvider: (adapter: ProviderAdapter) => void router.register(adapter) } : {}),
     log: (line) => process.stderr.write(`${line}\n`),
   });
-  const usesContent = config.ecc.root !== undefined || config.plugins.enabled.length > 0;
+  const usesContent = config.ecc.root !== undefined || config.plugins.enabled.length > 0 || capabilities.hasSources;
 
   // Loaded once on first use (the ECC import reads ~500 files).
   let inheritedLoad: Promise<InheritedContent | undefined> | undefined;
@@ -780,19 +793,21 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     inheritedLoad ??= (async () => {
       if (!usesContent) return undefined;
       await plugins.load();
-      const content = new InheritedContent(contentRegistry, {
-        licenseApproved: config.ecc.licenseApproved,
-        reviewed: config.ecc.reviewed,
-      });
-      const root = config.ecc.root;
-      if (root !== undefined) {
-        const eccRoot = expandHome(root);
+      const content = new InheritedContent(contentRegistry, contentOptions);
+      let eccRoot = config.ecc.root !== undefined ? expandHome(config.ecc.root) : undefined;
+      if (eccRoot !== undefined) {
         if (!existsSync(eccRoot)) throw new Error(`ECC root not found: ${eccRoot} (config "ecc.root")`);
-        await importCapabilities(createEccAdapter(), contentRegistry, eccRoot);
-        if (config.ecc.hooks) {
-          const eccHooks = content.list('hook').filter((c) => c.source === 'ecc'); // plugin hooks bind on plugin load
-          bindEccHooks(hooks, eccHooks, { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
-        }
+        const quarantine = capabilities.quarantineReason(eccRoot);
+        await importCapabilities(createEccAdapter(), contentRegistry, eccRoot, {
+          ...(quarantine !== undefined ? { quarantine } : {}),
+        });
+      }
+      // `ecc.root` wins over an installed `ecc`: two versions must not mix.
+      await capabilities.load(contentRegistry, eccRoot !== undefined ? ['ecc'] : []);
+      eccRoot ??= capabilities.dir('ecc');
+      if (config.ecc.hooks && eccRoot !== undefined) {
+        const eccHooks = content.list('hook').filter((c) => c.source === 'ecc'); // plugin hooks bind on plugin load
+        bindEccHooks(hooks, eccHooks, { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
       }
       return content;
     })();
@@ -801,7 +816,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const needInherited = async (): Promise<InheritedContent> => {
     const content = await loadInherited();
     if (content === undefined) {
-      throw new Error('No ECC content: set "ecc": { "root": "<path to an ECC checkout>" } in ~/.uas/config.json');
+      throw new Error(
+        'No ECC content: set "ecc": { "root": "<path to an ECC checkout>" } in ~/.uas/config.json, ' +
+          'or run: uas capability install ecc <folder>'
+      );
     }
     return content;
   };
@@ -818,6 +836,11 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     if (runOptions.agent !== undefined && saved === undefined && imported === undefined) {
       throw new Error(`Unknown agent "${runOptions.agent}"`);
     }
+    // EC-013: say which needed skills this run does not have.
+    const warnNotLoaded = (lines: readonly string[]): void => {
+      for (const line of lines) process.stderr.write(`needed skill not loaded: ${line}\n`);
+    };
+    warnNotLoaded(imported?.notLoaded ?? []);
     const requested = runOptions.model ?? saved?.model ?? DEFAULT_MODEL;
     const model = lowEnd.lowEnd ? await fitModel(requested) : requested; // no extra await off low-end
     const maxIterations = runOptions.maxIterations ?? saved?.maxIterations;
@@ -830,7 +853,11 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     if ((runOptions.rules?.length ?? 0) > 0 || (runOptions.skills?.length ?? 0) > 0) {
       const content = await needInherited();
       if (runOptions.rules !== undefined && runOptions.rules.length > 0) extras.push(content.rules(runOptions.rules));
-      for (const skill of runOptions.skills ?? []) extras.push(content.skill(skill));
+      if (runOptions.skills !== undefined && runOptions.skills.length > 0) {
+        const { text, notLoaded } = content.skills(runOptions.skills);
+        extras.push(text);
+        warnNotLoaded(notLoaded);
+      }
     }
     const basePrompt =
       saved?.systemPrompt ??
@@ -1007,6 +1034,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     engine: provider,
     hooks,
     inherited: loadInherited,
+    capabilities,
     plugins,
     lowEnd,
     async runTask(runOptions) {

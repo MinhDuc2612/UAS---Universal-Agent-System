@@ -6,6 +6,7 @@
  */
 export {
   MCP_PROTOCOL_VERSION,
+  MCP_PROTOCOL_VERSIONS,
   JSON_RPC,
   InMemoryTransportPair,
   RpcError,
@@ -20,5 +21,13 @@ export {
   type McpToolResult,
   type McpInitializeResult,
 } from './protocol.js';
-export { McpServer, createMcpServer, JsonRpcClient, type JsonRpcHandlers, type McpServerOptions } from './server.js';
+export {
+  McpServer,
+  createMcpServer,
+  JsonRpcClient,
+  type JsonRpcHandlers,
+  type McpCall,
+  type McpServerOptions,
+  type McpTools,
+} from './server.js';
 export { McpClient, createMcpClient, type McpClientOptions } from './client.js';

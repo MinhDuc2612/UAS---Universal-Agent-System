@@ -19,6 +19,7 @@
  */
 import type { CapabilityKind } from '../types/index.js';
 import type { Capability } from './adapters/interface.js';
+import { resolveDependencies } from './dependencies.js';
 import type { CapabilityRegistry } from './registry.js';
 import { assertActivatable } from './validation.js';
 
@@ -45,7 +46,15 @@ export interface InheritedAgent {
   readonly systemPrompt: string;
   /** UAS tools the agent may use. Undefined = every tool (the agent named none). */
   readonly tools?: readonly string[];
+  /** Skills that the agent needs but does not get, each with the reason. */
+  readonly notLoaded: readonly string[];
 }
+
+/**
+ * Most text that needed skills may add to one prompt (about 10,000 tokens).
+ * ponytail: one fixed limit; take it from the model's context size if it gets in the way.
+ */
+const MAX_NEEDED_CHARS = 40_000;
 
 interface MarkdownPayload {
   readonly frontmatter?: Record<string, unknown>;
@@ -111,16 +120,18 @@ export class InheritedContent {
     return cap !== undefined && this.usable(cap) === undefined;
   }
 
-  /** SE-001: an agent's run profile. */
+  /** SE-001: an agent's run profile. The skills that its header names are part of its prompt (EC-013). */
   agent(ref: string): InheritedAgent {
     const cap = this.find('agent', ref);
     const tools = uasTools((cap.payload as MarkdownPayload).frontmatter?.['tools']);
+    const { texts, notLoaded } = this.withNeeded([cap]);
     return {
       id: cap.id,
       name: cap.name,
       description: cap.description,
-      systemPrompt: bodyOf(cap),
+      systemPrompt: [bodyOf(cap), ...texts].join('\n\n'),
       ...(tools !== undefined ? { tools } : {}),
+      notLoaded,
     };
   }
 
@@ -133,6 +144,32 @@ export class InheritedContent {
   skill(ref: string): string {
     const cap = this.find('skill', ref);
     return `# Skill: ${cap.name}\n\n${bodyOf(cap)}`;
+  }
+
+  /** Skills with the skills that they need (EC-013), each one once. `notLoaded` says what is left out and why. */
+  skills(refs: readonly string[]): { readonly text: string; readonly notLoaded: readonly string[] } {
+    const asked = [...new Set(refs.map((ref) => this.find('skill', ref)))];
+    const { texts, notLoaded } = this.withNeeded(asked);
+    return { text: [...texts, ...asked.map((cap) => this.skill(cap.id))].join('\n\n'), notLoaded };
+  }
+
+  /** The text of the skills that `caps` need, without `caps` themselves. */
+  private withNeeded(caps: readonly Capability[]): { texts: string[]; notLoaded: string[] } {
+    const asked = new Set(caps.map((c) => c.id));
+    const { order, missing } = resolveDependencies(this.registry, [...asked]);
+    const texts: string[] = [];
+    const notLoaded = missing.map((m) => `${m.id} (${m.neededBy} needs it): it is not installed`);
+    let room = MAX_NEEDED_CHARS;
+    for (const cap of order) {
+      if (asked.has(cap.id) || cap.kind !== 'skill') continue;
+      const why = this.usable(cap);
+      const text = why === undefined ? this.skill(cap.id) : '';
+      if (why === undefined && text.length <= room) {
+        texts.push(text);
+        room -= text.length;
+      } else notLoaded.push(`${cap.id}: ${why ?? 'too long to add; ask for it by name to load it'}`);
+    }
+    return { texts, notLoaded };
   }
 
   /** SE-004: the text of one or more rule packs, ready to apply to the system prompt. */
@@ -162,7 +199,7 @@ export class InheritedContent {
   }
 
   /** Why a capability cannot be used, or undefined when it can. */
-  private usable(cap: Capability): string | undefined {
+  usable(cap: Capability): string | undefined {
     // A reviewed capability skips the scan verdict (the findings stay recorded); the license gate still runs.
     const scan = cap.provenance.securityScan;
     const checked =

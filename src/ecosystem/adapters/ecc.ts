@@ -22,6 +22,7 @@ import { basename, join, relative, sep } from 'node:path';
 import type { CapabilityKind, UasId } from '../../types/index.js';
 import type { Capability, CapabilityAdapter } from '../adapters/interface.js';
 import type { CapabilityProvenance, LicenseId } from '../provenance.js';
+import { declaredDependencies } from '../dependencies.js';
 import { parseFrontmatter } from '../frontmatter.js';
 import { validateCapability } from '../validation.js';
 import { detectLicense, extractCopyright, extractLicenseText } from '../license.js';
@@ -70,7 +71,7 @@ function sha256(content: string): string {
 }
 
 /** Resolve the git HEAD of a directory, or undefined when not a git repo. */
-function gitHead(rootDir: string): string | undefined {
+export function gitHead(rootDir: string): string | undefined {
   try {
     return execFileSync('git', ['--no-pager', 'rev-parse', 'HEAD'], {
       cwd: rootDir,
@@ -202,7 +203,7 @@ export class EccAdapter implements CapabilityAdapter {
       copyright,
       importedAt: new Date().toISOString(),
       importedBy: this.opts.importedBy,
-      dependencies: [],
+      dependencies: declaredDependencies(this.idFor(kind, name), this.id, frontmatter, body),
       contentHash: sha256(content),
     };
 

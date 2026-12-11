@@ -7,6 +7,7 @@
  *   - scalar:        `key: value`
  *   - nested object: `key:` followed by indented `sub: value` lines
  *   - list:          `key:` followed by indented `- item` lines
+ *   - long text:     `key: >` or `key: |` followed by indented lines
  *
  * Values are kept as strings (lists/objects where present). This is a
  * behavior-preserving read: it never rewrites the source.
@@ -81,6 +82,8 @@ export function parseFrontmatter(source: string): ParsedFrontmatter {
 
     if (block.length === 0) {
       data[scalar.key] = scalar.value;
+    } else if (/^[>|][+-]?$/.test(scalar.value)) {
+      data[scalar.key] = block.join(scalar.value.startsWith('>') ? ' ' : '\n');
     } else if (block.every((l) => l.startsWith('- '))) {
       data[scalar.key] = block.map((l) => stripQuotes(l.slice(2)));
     } else {

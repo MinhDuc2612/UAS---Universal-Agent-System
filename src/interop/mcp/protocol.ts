@@ -14,8 +14,14 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type { UasId } from '../../types/index.js';
 
-/** The MCP protocol version this implementation speaks. */
-export const MCP_PROTOCOL_VERSION = '2024-11-05';
+/**
+ * The MCP versions the server speaks, oldest first. 2025-03-26 is left out: only
+ * that version lets a client send several messages as one JSON array.
+ */
+export const MCP_PROTOCOL_VERSIONS = ['2024-11-05', '2025-06-18', '2025-11-25'] as const;
+
+/** The MCP version the client asks for. */
+export const MCP_PROTOCOL_VERSION = MCP_PROTOCOL_VERSIONS[0];
 
 /** JSON-RPC 2.0 error object. */
 export interface JsonRpcError {

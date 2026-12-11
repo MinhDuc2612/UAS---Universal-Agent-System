@@ -5,7 +5,8 @@
  * frontmatter + Markdown format the ECC skill adapter already reads. This
  * adapter is therefore SKILL.md-compatible: it discovers and imports any
  * `SKILL.md` under a source root, preserving provenance and running the
- * EC-006 security scan.
+ * EC-006 security scan. Other sources made of `SKILL.md` files can reuse it
+ * with `sourceId`, `name`, `sourceRepo` and `include`.
  *
  * Behavior-preserving (EC-007): reads the source and wraps it in a UAS
  * `Capability`; it never rewrites the original. Offline: reads only `rootDir`.
@@ -21,11 +22,18 @@ import { basename, join, relative, sep } from 'node:path';
 import type { UasId } from '../../types/index.js';
 import type { Capability, CapabilityAdapter } from '../adapters/interface.js';
 import type { CapabilityProvenance, LicenseId } from '../provenance.js';
+import { declaredDependencies } from '../dependencies.js';
 import { parseFrontmatter } from '../frontmatter.js';
 import { validateCapability } from '../validation.js';
 import { detectLicense, extractLicenseText, extractCopyright } from '../license.js';
 
 export interface SuperpowersAdapterOptions {
+  /** Source id: the adapter id and the start of each capability id. Default `superpowers`. */
+  readonly sourceId?: UasId;
+  /** Source name for people. Default `Superpowers`. */
+  readonly name?: string;
+  /** Which `SKILL.md` paths to import (relative, with `/`). Default: all. */
+  readonly include?: (path: string) => boolean;
   /** Source repo id recorded in provenance. Defaults to the Superpowers repo. */
   readonly sourceRepo?: UasId;
   /** Source version (commit). Defaults to git HEAD of `rootDir`, else `unknown`. */
@@ -52,14 +60,18 @@ function gitHead(rootDir: string): string | undefined {
 }
 
 export class SuperpowersAdapter implements CapabilityAdapter {
-  readonly id: UasId = 'superpowers';
-  readonly name = 'Superpowers';
+  readonly id: UasId;
+  readonly name: string;
 
   private readonly opts: { sourceRepo: UasId; sourceVersion: string | undefined; importedBy: string };
+  private readonly include: (path: string) => boolean;
   private versionCache: string | undefined;
   private licenseCache: { license: LicenseId; copyright: string } | undefined;
 
   constructor(options: SuperpowersAdapterOptions = {}) {
+    this.id = options.sourceId ?? 'superpowers';
+    this.name = options.name ?? 'Superpowers';
+    this.include = options.include ?? (() => true);
     this.opts = {
       sourceRepo: options.sourceRepo ?? 'github.com/obra/superpowers',
       sourceVersion: options.sourceVersion,
@@ -67,7 +79,7 @@ export class SuperpowersAdapter implements CapabilityAdapter {
     };
   }
 
-  /** All `SKILL.md` paths under the source root. */
+  /** All `SKILL.md` paths under the source root. Hidden folders and `node_modules` hold copies, not sources. */
   discoverPaths(rootDir: string): string[] {
     const out: string[] = [];
     const walk = (dir: string): void => {
@@ -78,13 +90,14 @@ export class SuperpowersAdapter implements CapabilityAdapter {
         return;
       }
       for (const entry of entries) {
+        if (entry.startsWith('.') || entry === 'node_modules') continue;
         const full = join(dir, entry);
         if (statSync(full).isDirectory()) walk(full);
         else if (entry === 'SKILL.md') out.push(relative(rootDir, full).split(sep).join('/'));
       }
     };
     walk(rootDir);
-    return out.sort();
+    return out.filter(this.include).sort();
   }
 
   async discover(rootDir: string): Promise<readonly Capability[]> {
@@ -115,7 +128,7 @@ export class SuperpowersAdapter implements CapabilityAdapter {
     const description =
       typeof frontmatter['description'] === 'string' && (frontmatter['description'] as string).length > 0
         ? (frontmatter['description'] as string)
-        : 'Superpowers skill';
+        : `${this.name} skill`;
 
     const { license, copyright } = this.licenseInfo(rootDir);
     const provenance: CapabilityProvenance = {
@@ -126,12 +139,12 @@ export class SuperpowersAdapter implements CapabilityAdapter {
       copyright,
       importedAt: new Date().toISOString(),
       importedBy: this.opts.importedBy,
-      dependencies: [],
+      dependencies: declaredDependencies(`${this.id}/skill/${name}`, this.id, frontmatter, body),
       contentHash: sha256(content),
     };
 
     const capability: Capability = {
-      id: `superpowers/skill/${name}`,
+      id: `${this.id}/skill/${name}`,
       name,
       kind: 'skill',
       source: this.id,
@@ -154,9 +167,9 @@ export class SuperpowersAdapter implements CapabilityAdapter {
     if (this.licenseCache) return this.licenseCache;
     const text = extractLicenseText(rootDir);
     if (text) {
-      this.licenseCache = { license: detectLicense(text), copyright: extractCopyright(text, 'Superpowers authors') };
+      this.licenseCache = { license: detectLicense(text), copyright: extractCopyright(text, `${this.name} authors`) };
     } else {
-      this.licenseCache = { license: 'Unknown', copyright: 'Superpowers authors' };
+      this.licenseCache = { license: 'Unknown', copyright: `${this.name} authors` };
     }
     return this.licenseCache;
   }

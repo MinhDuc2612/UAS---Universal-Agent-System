@@ -4,19 +4,26 @@
  * Exposes UAS tools to any MCP client. The server wraps an `Executor` (the
  * RT-002 tool executor) and serves the standard MCP methods:
  *
- *   initialize        — handshake (protocol version + capabilities)
- *   tools/list        — the executor's tool definitions
- *   tools/call        — run a tool by name, returning its `ToolResult`
+ *   initialize              — handshake (protocol version + capabilities)
+ *   tools/list              — the executor's tool definitions
+ *   tools/call              — run a tool by name, returning its `ToolResult`
+ *   notifications/cancelled — stop a running call
+ *
+ * A running tool can report progress, ask the user a question (elicitation, when
+ * the client supports it) and read the client's project folder (roots).
  *
  * Tool calls flow through the executor's permission + sandbox boundary, so an
  * MCP client cannot bypass UAS security. The transport is injectable, so the
  * same server works in-memory (tests), over stdio, or over any channel.
  */
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import type { UasId } from '../../types/index.js';
-import type { Executor, ToolResult } from '../../runtime/tool-executor.js';
+import type { ToolDefinition } from '../../intelligence/providers/interface.js';
+import type { ToolResult } from '../../runtime/tool-executor.js';
 import {
   JSON_RPC,
-  MCP_PROTOCOL_VERSION,
+  MCP_PROTOCOL_VERSIONS,
   RpcError,
   type JsonRpcMessage,
   type JsonRpcRequest,
@@ -26,117 +33,174 @@ import {
   type McpTransport,
 } from './protocol.js';
 
+/** What a running tool can do with the MCP client that called it. */
+export interface McpCall {
+  /** The client's name (`claude-code`, `codex-mcp-client`, ...). Not verified. */
+  readonly client: string;
+  /** Show what happens now. Does nothing when the client did not ask for progress. */
+  progress(message: string): void;
+  /** Ask the user to pick one choice; undefined = no answer. Absent when the client cannot ask. */
+  ask?(message: string, choices: readonly string[]): Promise<string | undefined>;
+  /** The project folder open in the client. Absent when the client does not tell. */
+  root?(): Promise<string | undefined>;
+}
+
+/** The tools to serve. Every `Executor` is one. */
+export interface McpTools {
+  definitions(): ToolDefinition[];
+  execute(name: string, input: Record<string, unknown>, signal: AbortSignal, call: McpCall): Promise<ToolResult>;
+}
+
 export interface McpServerOptions {
   /** The tool executor whose tools are exposed. */
-  readonly executor: Executor;
+  readonly executor: McpTools;
   /** Server name reported in `initialize`. */
   readonly name?: string;
   /** Server version reported in `initialize`. */
   readonly version?: string;
 }
 
-/**
- * The UAS MCP server.
- */
+/** Form answer schema of one question: pick one of the choices. */
+const choiceSchema = (choices: readonly string[]) => ({
+  type: 'object',
+  properties: { decision: { type: 'string', title: 'Decision', enum: choices } },
+  required: ['decision'],
+});
+
+const initializeSchema = z.object({
+  protocolVersion: z.string(),
+  clientInfo: z.looseObject({ name: z.string() }).optional(),
+  capabilities: z
+    .looseObject({ elicitation: z.record(z.string(), z.unknown()).optional(), roots: z.unknown().optional() })
+    .default({}),
+});
+const callSchema = z.object({
+  name: z.string(),
+  arguments: z.record(z.string(), z.unknown()).default({}),
+  _meta: z.looseObject({ progressToken: z.union([z.string(), z.number()]).optional() }).optional(),
+});
+const answerSchema = z.object({ action: z.literal('accept'), content: z.object({ decision: z.string() }) });
+const rootsSchema = z.object({ roots: z.array(z.looseObject({ uri: z.string() })) });
+
+/** The UAS MCP server. Serves every client that opens with an `initialize` handshake. */
 export class McpServer {
-  private readonly transport: McpTransport;
-  private readonly executor: Executor;
+  private readonly rpc: JsonRpcClient;
+  private readonly tools: McpTools;
   private readonly name: string;
   private readonly version: string;
+  private readonly running = new Map<UasId | number, AbortController>();
+  private client = { name: 'unknown', asks: false, roots: false };
 
   constructor(transport: McpTransport, options: McpServerOptions) {
-    this.transport = transport;
-    this.executor = options.executor;
+    this.tools = options.executor;
     this.name = options.name ?? 'uas';
     this.version = options.version ?? '0.1.0';
-    this.transport.onMessage((message) => {
-      void this.dispatch(message);
+    this.rpc = new JsonRpcClient(transport, {
+      request: (method, params, id) => this.handle(method, params, id),
+      notification: (method, params) => {
+        if (method !== 'notifications/cancelled') return;
+        const id = (params as { requestId?: UasId | number } | undefined)?.requestId;
+        if (id !== undefined) this.running.get(id)?.abort();
+      },
     });
   }
 
-  /**
-   * Call a method on a remote MCP server (client-side helper shared with the
-   * server for symmetry). Not used by the server itself.
-   */
-  private async dispatch(message: JsonRpcMessage): Promise<void> {
-    if (!this.isRequest(message)) {
-      // Notifications and responses need no reply from the server.
-      return;
+  private async handle(method: string, params: unknown, id: UasId | number): Promise<unknown> {
+    switch (method) {
+      case 'initialize':
+        return this.initialize(params);
+      case 'ping':
+        return {};
+      case 'tools/list':
+        return { tools: this.listTools() };
+      case 'tools/call':
+        return this.callTool(params, id);
+      default:
+        // Also the answer to `server/discover` (MCP 2026-07-28): such a client then falls back to `initialize`.
+        throw new RpcError(JSON_RPC.METHOD_NOT_FOUND, `Method not found: ${method}`);
     }
-    const request = message;
-    let result: unknown;
-    let error: { code: number; message: string } | undefined;
-    try {
-      switch (request.method) {
-        case 'initialize':
-          result = this.initialize();
-          break;
-        case 'tools/list':
-          result = { tools: this.listTools() };
-          break;
-        case 'tools/call': {
-          const params = request.params as { name?: unknown; arguments?: Record<string, unknown> } | undefined;
-          if (typeof params?.name !== 'string') {
-            error = { code: JSON_RPC.INVALID_PARAMS, message: 'tools/call needs params.name' };
-            break;
-          }
-          result = await this.callTool({
-            name: params.name,
-            ...(params.arguments ? { arguments: params.arguments } : {}),
-          });
-          break;
-        }
-        case 'notifications/initialized':
-        case 'ping':
-          result = {};
-          break;
-        default:
-          error = { code: JSON_RPC.METHOD_NOT_FOUND, message: `Method not found: ${request.method}` };
-      }
-    } catch (err) {
-      error = { code: JSON_RPC.INTERNAL_ERROR, message: String(err) };
-    }
-    const response: JsonRpcMessage = {
-      jsonrpc: '2.0',
-      id: request.id,
-      ...(result !== undefined ? { result } : {}),
-      ...(error !== undefined ? { error } : {}),
-    };
-    const sent = this.transport.send(response);
-    if (sent instanceof Promise) await sent;
   }
 
-  private initialize(): McpInitializeResult {
+  private initialize(params: unknown): McpInitializeResult {
+    const p = initializeSchema.safeParse(params);
+    if (!p.success) throw new RpcError(JSON_RPC.INVALID_PARAMS, `Invalid params: ${p.error.message}`);
+    const asks = p.data.capabilities.elicitation;
+    this.client = {
+      name: p.data.clientInfo?.name ?? 'unknown',
+      // `{}` means form questions (2025-06-18); later versions name the kinds they support.
+      asks: asks !== undefined && ('form' in asks || Object.keys(asks).length === 0),
+      roots: p.data.capabilities.roots !== undefined,
+    };
+    // The newest version we speak that is not newer than the client's.
+    const version = MCP_PROTOCOL_VERSIONS.filter((v) => v <= p.data.protocolVersion).at(-1) ?? MCP_PROTOCOL_VERSIONS[0];
     return {
-      protocolVersion: MCP_PROTOCOL_VERSION,
+      protocolVersion: version,
       serverInfo: { name: this.name, version: this.version },
       capabilities: { tools: { listChanged: false } },
     };
   }
 
   private listTools(): McpTool[] {
-    return this.executor.definitions().map((t) => ({
+    return this.tools.definitions().map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.parameters as unknown as Record<string, unknown>,
     }));
   }
 
-  private async callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<McpToolResult> {
-    const result: ToolResult = await this.executor.execute(params.name, params.arguments ?? {});
+  private async callTool(params: unknown, id: UasId | number): Promise<McpToolResult> {
+    const p = callSchema.safeParse(params);
+    if (!p.success) throw new RpcError(JSON_RPC.INVALID_PARAMS, `Invalid tools/call params: ${p.error.message}`);
+    const abort = new AbortController();
+    this.running.set(id, abort);
+    try {
+      const call = this.callContext(p.data._meta?.progressToken, abort.signal);
+      const result = await this.tools.execute(p.data.name, p.data.arguments, abort.signal, call);
+      return {
+        content: [{ type: 'text', text: result.ok ? result.output : `Error: ${result.error ?? 'unknown'}` }],
+        ...(result.ok ? {} : { isError: true }),
+      };
+    } finally {
+      this.running.delete(id);
+    }
+  }
+
+  private callContext(progressToken: string | number | undefined, signal: AbortSignal): McpCall {
+    let progress = 0;
     return {
-      content: [{ type: 'text', text: result.ok ? result.output : `Error: ${result.error ?? 'unknown'}` }],
-      ...(result.ok ? {} : { isError: true }),
+      client: this.client.name,
+      progress: (message) => {
+        if (progressToken === undefined || signal.aborted) return;
+        this.rpc.notify('notifications/progress', { progressToken, progress: ++progress, message });
+      },
+      ...(this.client.asks ? { ask: (message, choices) => this.ask(message, choices, signal) } : {}),
+      ...(this.client.roots ? { root: () => this.root() } : {}),
     };
   }
 
-  private isRequest(message: JsonRpcMessage): message is JsonRpcRequest {
-    return 'method' in message && 'id' in message;
+  /** One question to the user. Anything but a clear choice (decline, close, bad reply, cancelled call) is no answer. */
+  private async ask(message: string, choices: readonly string[], signal: AbortSignal): Promise<string | undefined> {
+    const cancelled = new Promise<undefined>((r) =>
+      signal.addEventListener('abort', () => r(undefined), { once: true })
+    );
+    const reply = this.rpc
+      .request('elicitation/create', { message, requestedSchema: choiceSchema(choices) })
+      .catch(() => undefined);
+    const answer = answerSchema.safeParse(await Promise.race([reply, cancelled]));
+    return answer.success && choices.includes(answer.data.content.decision) ? answer.data.content.decision : undefined;
   }
 
-  /** Close the transport. */
+  /** The client's first project folder. */
+  private async root(): Promise<string | undefined> {
+    const reply = rootsSchema.safeParse(await this.rpc.request('roots/list').catch(() => undefined));
+    const uri = reply.success ? reply.data.roots.find((r) => r.uri.startsWith('file://'))?.uri : undefined;
+    return uri === undefined ? undefined : fileURLToPath(uri);
+  }
+
+  /** Stop the running calls and close the transport. */
   close(): void {
-    this.transport.close();
+    for (const abort of this.running.values()) abort.abort();
+    this.rpc.close();
   }
 }
 
@@ -148,7 +212,7 @@ export function createMcpServer(transport: McpTransport, options: McpServerOptio
 /** Handlers for messages the peer *receives* (bidirectional JSON-RPC, e.g. ACP). */
 export interface JsonRpcHandlers {
   /** Serve an incoming request. Throw `RpcError` for a typed JSON-RPC error. */
-  readonly request?: (method: string, params: unknown) => Promise<unknown>;
+  readonly request?: (method: string, params: unknown, id: UasId | number) => Promise<unknown>;
   /** Handle an incoming notification. */
   readonly notification?: (method: string, params: unknown) => void;
 }
@@ -188,7 +252,7 @@ export class JsonRpcClient {
     try {
       if (this.handlers.request === undefined)
         throw new RpcError(JSON_RPC.METHOD_NOT_FOUND, `Method not found: ${request.method}`);
-      const result = await this.handlers.request(request.method, request.params);
+      const result = await this.handlers.request(request.method, request.params, request.id);
       response = { jsonrpc: '2.0', id: request.id, result: result ?? null };
     } catch (err) {
       const code = err instanceof RpcError ? err.code : JSON_RPC.INTERNAL_ERROR;

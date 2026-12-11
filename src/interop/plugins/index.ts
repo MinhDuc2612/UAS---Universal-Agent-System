@@ -117,6 +117,8 @@ export interface PluginHostOptions {
   readonly cwd: string;
   /** Adds a provider to the model router. None = plugins cannot add providers. */
   readonly registerProvider?: (adapter: ProviderAdapter) => void;
+  /** Why a plugin folder may not be used (EC-012: signature check), or undefined when it may. */
+  readonly quarantineReason?: (dir: string) => string | undefined;
   readonly log?: (line: string) => void;
 }
 
@@ -232,6 +234,10 @@ export class PluginHost {
 
   private async loadOne(dir: string, manifest: PluginManifest, added: Added): Promise<void> {
     const { uasVersion } = this.options;
+    const quarantine = this.options.quarantineReason?.(dir);
+    if (quarantine !== undefined) {
+      throw new Error(`in quarantine: ${quarantine}. If you trust these files, run: uas capability approve ${dir}`);
+    }
     if (manifest.minUasVersion !== undefined && compareVersions(uasVersion, manifest.minUasVersion) < 0) {
       throw new Error(`needs UAS ${manifest.minUasVersion} or newer (this is ${uasVersion})`);
     }

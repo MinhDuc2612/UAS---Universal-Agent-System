@@ -35,6 +35,7 @@ const ProvenanceSchema = z.object({
   dependencies: z.array(z.string()),
   contentHash: z.string().min(1),
   securityScan: SecurityScanSchema.exactOptional(),
+  quarantine: z.string().exactOptional(),
 });
 
 export const CapabilitySchema = z.object({

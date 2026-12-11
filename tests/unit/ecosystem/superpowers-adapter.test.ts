@@ -1,6 +1,8 @@
 /**
  * EC-010 — Superpowers adapter unit tests (synthetic fixture).
  */
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createSuperpowersAdapter } from '../../../src/ecosystem/adapters/superpowers.js';
 import { makeSuperpowersFixture } from './fixtures.js';
@@ -24,6 +26,20 @@ describe('SuperpowersAdapter', () => {
       expect(cap.provenance.sourceVersion).toBe(VERSION);
       expect(cap.provenance.securityScan?.status).toBe('passed');
     }
+  });
+
+  it('works for another source of SKILL.md files, without copies in hidden folders', async () => {
+    const { root } = makeSuperpowersFixture();
+    cpSync(join(root, 'skills'), join(root, '.copy/skills'), { recursive: true });
+    const other = createSuperpowersAdapter({
+      sourceId: 'other',
+      name: 'Other',
+      include: (path) => path.includes('testing'),
+    });
+    expect(other).toMatchObject({ id: 'other', name: 'Other' });
+    const caps = await other.discover(root);
+    expect(caps.map((c) => c.id)).toEqual(['other/skill/testing']);
+    expect(caps[0]?.source).toBe('other');
   });
 
   it('imports a single skill by path', async () => {

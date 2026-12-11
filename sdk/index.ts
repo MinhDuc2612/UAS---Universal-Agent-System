@@ -17,8 +17,10 @@ export type { SuperpowersAdapterOptions } from '../src/ecosystem/adapters/superp
 export { SuperpowersAdapter, createSuperpowersAdapter } from '../src/ecosystem/adapters/superpowers.js';
 export type { ImportOptions, ImportResult } from '../src/ecosystem/importer.js';
 export { importCapabilities, countByKind } from '../src/ecosystem/importer.js';
-export type { CapabilitySignature } from '../src/ecosystem/signing.js';
-export { signCapability, verifySignature } from '../src/ecosystem/signing.js';
+export type { CapabilitySignature, SourceSignature, SourceTrust } from '../src/ecosystem/signing.js';
+export { SIGNATURE_FILE, signCapability, signSource, verifySignature, verifySource } from '../src/ecosystem/signing.js';
+export type { MissingDependency, ResolvedDependencies } from '../src/ecosystem/dependencies.js';
+export { declaredDependencies, resolveDependencies } from '../src/ecosystem/dependencies.js';
 export { detectLicense, extractCopyright, extractLicenseText } from '../src/ecosystem/license.js';
 export { parseFrontmatter } from '../src/ecosystem/frontmatter.js';
 export type { CapabilityKind } from '../src/types/index.js';

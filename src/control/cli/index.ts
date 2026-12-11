@@ -27,10 +27,13 @@ import { promptsCommand } from './commands/prompts.js';
 import { compatCommand } from './commands/compat.js';
 import { eccCommand } from './commands/ecc.js';
 import { pluginsCommand } from './commands/plugins.js';
+import { capabilityCommand } from './commands/capability.js';
 import { authCommand } from './commands/auth.js';
 import type { TokenStore } from '../../security/token-store.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
+import { mcpCommand } from './commands/mcp.js';
+import { connectCommand } from './commands/connect.js';
 import { serveCommand } from './commands/serve.js';
 import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
 import { adminCommand, secretsCommand } from './commands/admin.js';
@@ -210,9 +213,12 @@ export function createCli(): UasCli {
     .register(compatCommand)
     .register(eccCommand)
     .register(pluginsCommand)
+    .register(capabilityCommand)
     .register(authCommand)
     .register(doctorCommand)
     .register(acpCommand)
+    .register(mcpCommand)
+    .register(connectCommand)
     .register(serveCommand)
     .register(backupCommand)
     .register(restoreCommand)
