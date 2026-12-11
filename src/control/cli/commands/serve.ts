@@ -30,6 +30,8 @@ import { pullOrgPolicy } from '../../../security/org-policy.js';
 import { applyRetention } from '../../../security/compliance.js';
 import { IdentityStore, type Workspace } from '../../../security/identity.js';
 import { OidcClient } from '../../../security/oidc.js';
+import { SamlSso } from '../../../security/saml.js';
+import { TenantEngines } from '../../../infrastructure/tenant-engines.js';
 
 /**
  * IF-011 server mode: multi-user identity (SG-006) + RBAC (SG-018) + SSO, and
@@ -67,25 +69,35 @@ export function serverModeOptions(
   runtime: UasRuntime,
   ctx: CliContext,
   approvals: ApprovalQueue
-): Pick<ApiServerOptions, 'identity' | 'oidc' | 'workspaceRuntime'> {
+): Pick<ApiServerOptions, 'identity' | 'oidc' | 'saml' | 'engines' | 'workspaceRuntime'> {
   const identity = new IdentityStore({ storage: runtime.storage, audit: runtime.audit });
   if (identity.orgs().length === 0) {
     ctx.err('Server mode: no users yet. Create the first admin: uas admin init --org <name> --admin <your name>');
   }
   const oidcConfig = ctx.config.server.oidc;
   const orgId = ctx.config.server.orgId ?? identity.orgs()[0]?.id;
+  const samlConfig = ctx.config.server.saml;
   let oidc: ApiServerOptions['oidc'];
-  if (oidcConfig !== undefined) {
+  let saml: ApiServerOptions['saml'];
+  if (oidcConfig !== undefined || samlConfig !== undefined) {
     if (orgId === undefined) {
       ctx.err('SSO is configured but no org exists yet: SSO stays off until `uas admin init` runs.');
     } else {
       const secret = process.env.UAS_OIDC_CLIENT_SECRET;
-      oidc = {
-        orgId,
-        client: new OidcClient({ ...oidcConfig, ...(secret ? { clientSecret: secret } : {}) }),
-      };
+      if (oidcConfig !== undefined) {
+        oidc = { orgId, client: new OidcClient({ ...oidcConfig, ...(secret ? { clientSecret: secret } : {}) }) };
+      }
+      if (samlConfig !== undefined) saml = { orgId, sso: new SamlSso(samlConfig) };
     }
   }
+  const engines = new TenantEngines(
+    (ctx.config.server.engines ?? []).filter((e) => {
+      const known = identity.org(e.orgId) !== undefined;
+      if (!known) ctx.err(`server.engines: no org "${e.orgId}"; its engine is not started.`);
+      return known;
+    }),
+    { audit: runtime.audit, log: (line) => ctx.err(line) }
+  );
   const perWorkspace = new Map<string, UasRuntime>();
   const workspaceRuntime = (ws: Workspace): UasRuntime => {
     const dir = ws.projectDir!;
@@ -103,7 +115,13 @@ export function serverModeOptions(
     }
     return rt;
   };
-  return { identity, workspaceRuntime, ...(oidc !== undefined ? { oidc } : {}) };
+  return {
+    identity,
+    engines,
+    workspaceRuntime,
+    ...(oidc !== undefined ? { oidc } : {}),
+    ...(saml !== undefined ? { saml } : {}),
+  };
 }
 
 /** Default dashboard static dir: `<repo>/dashboard/dist` (resolved from this compiled file). */
@@ -140,7 +158,9 @@ export const serveCommand: Command = {
       ctx.err(`dashboard build not found at ${staticDir} — serving API only (run: npm run build in dashboard/)`);
     }
 
-    const serverMode = flagBool(args, 'server') ? serverModeOptions(runtime, ctx, approvals) : {};
+    const serverMode: Partial<ApiServerOptions> = flagBool(args, 'server')
+      ? serverModeOptions(runtime, ctx, approvals)
+      : {};
     const server = new UasApiServer({
       runtime,
       host,
@@ -152,6 +172,7 @@ export const serveCommand: Command = {
     });
     try {
       const bound = await server.listen();
+      serverMode.engines?.start();
       const base = `http://${host}:${bound}`;
       ctx.out(`UAS API:        ${base}/api/v1   (header: Authorization: Bearer <key>)`);
       ctx.out(`UAS health:     ${base}/health`);
@@ -175,6 +196,7 @@ export const serveCommand: Command = {
       return 0;
     } finally {
       await server.close();
+      await serverMode.engines?.close();
       if (close) runtime.close();
     }
   },

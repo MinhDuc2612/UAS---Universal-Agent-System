@@ -11,6 +11,7 @@
 //  B1  OIDC sign-in against a real Keycloak (roles from Keycloak groups).
 //  B2  SAML through Keycloak as an OIDC broker, set up as in docs/guides/self-hosted-server.md
 //      (realm "corp" plays the company's SAML IdP; its signature is checked).
+//  B3  Native SAML: UAS itself is the service provider of realm "corp", no broker.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -117,9 +118,9 @@ const attr = (tag, n) => {
   const m = tag.match(new RegExp(`(?:^|\\s)${n}="([^"]*)"`, 'i'));
   return m ? decode(m[1]) : undefined;
 };
-async function browserLogin(username, password, { broker = false } = {}) {
+async function browserLogin(username, password, { broker = false, start = '/auth/login' } = {}) {
   const jar = new Map(); // `${host}|${path}|${name}` -> {host, path, name, value}
-  let url = `${BASE}/auth/login`;
+  let url = `${BASE}${start}`;
   let method = 'GET';
   let body;
   let followedBroker = false;
@@ -250,21 +251,17 @@ try {
   const org = (await api('/api/v1/admin/orgs', KEY, { method: 'POST', body: JSON.stringify({ name: 'Acme' }) })).json
     .org;
   await stopServer();
-  writeFileSync(
-    join(HOME, '.uas', 'config.json'),
-    JSON.stringify({
-      server: {
-        orgId: org.id,
-        oidc: {
-          issuer: `${KC}/realms/uas`,
-          clientId: 'uas',
-          redirectUri: `${BASE}/auth/callback`,
-          roleMap: { 'uas-admins': 'admin', engineers: 'developer' },
-          defaultRole: 'viewer',
-        },
-      },
-    })
-  );
+  const writeConfig = (sso) =>
+    writeFileSync(join(HOME, '.uas', 'config.json'), JSON.stringify({ server: { orgId: org.id, ...sso } }));
+  writeConfig({
+    oidc: {
+      issuer: `${KC}/realms/uas`,
+      clientId: 'uas',
+      redirectUri: `${BASE}/auth/callback`,
+      roleMap: { 'uas-admins': 'admin', engineers: 'developer' },
+      defaultRole: 'viewer',
+    },
+  });
   startServer({ UAS_OIDC_CLIENT_SECRET: SECRET });
   await waitUp();
 
@@ -403,6 +400,91 @@ try {
       `B2 SAML: ${name} signs in through corp SAML -> role ${u?.role ?? r.error} (want ${role}); SAML hops ${viaSaml ? 'seen' : 'missing'}`
     );
   }
+
+  // ---------- B3: native SAML, no broker ----------
+  const saml = {
+    entryPoint: `${KC}/realms/corp/protocol/saml`,
+    idpCert: cert,
+    idpIssuer: `${KC}/realms/corp`,
+    issuer: `${BASE}/auth/saml/metadata`,
+    callbackUrl: `${BASE}/auth/saml/acs`,
+    roleAttribute: 'memberOf',
+    roleMap: { 'uas-admins': 'admin' },
+  };
+  await kcAdmin();
+  await kc('POST', '/corp/clients', {
+    clientId: saml.issuer,
+    protocol: 'saml',
+    redirectUris: [saml.callbackUrl],
+    attributes: {
+      saml_assertion_consumer_url_post: saml.callbackUrl,
+      'saml.client.signature': 'false',
+      'saml.server.signature': 'true',
+      'saml.assertion.signature': 'true',
+      'saml.authnstatement': 'true',
+      'saml.force.post.binding': 'true',
+      saml_name_id_format: 'username',
+      'saml.force.name.id.format': 'true',
+    },
+    protocolMappers: [
+      {
+        name: 'memberOf',
+        protocol: 'saml',
+        protocolMapper: 'saml-group-membership-mapper',
+        config: {
+          'attribute.name': 'memberOf',
+          'attribute.nameformat': 'Basic',
+          'full.path': 'false',
+          single: 'false',
+        },
+      },
+      {
+        name: 'email',
+        protocol: 'saml',
+        protocolMapper: 'saml-user-property-mapper',
+        config: { 'attribute.name': 'email', 'attribute.nameformat': 'Basic', 'user.attribute': 'email' },
+      },
+    ],
+  });
+  const useSaml = async (config) => {
+    await stopServer();
+    writeConfig({ saml: config });
+    startServer();
+    await waitUp();
+  };
+  await useSaml(saml);
+  const native = { start: '/auth/saml/login' };
+  const ids = [];
+  for (const [name, role] of [
+    ['carol', 'admin'],
+    ['erin', 'viewer'],
+    ['carol', 'admin'],
+  ]) {
+    const r = await browserLogin(name, `${name}-pw`, native);
+    if (r.error) log('trail', r.trail.join(' -> '));
+    const u = r.token ? await me(r.token) : undefined;
+    ids.push(u?.id);
+    check(
+      u?.role === role &&
+        u?.orgId === org.id &&
+        u?.email === `${name}@example.com` &&
+        u?.sso?.issuer === `saml:${saml.idpIssuer}` &&
+        r.trail.some((t) => t === `POST ${new URL(BASE).host}/auth/saml/acs`) &&
+        !r.trail.some((t) => t.includes('/broker/')),
+      `B3 native SAML: ${name} signs in without a broker -> role ${u?.role ?? r.error} (want ${role}), ${u?.email}`
+    );
+  }
+  check(ids[0] !== undefined && ids[0] === ids[2], 'B3 native SAML: the second sign-in is the same user');
+  const metadata = await (await fetch(`${BASE}/auth/saml/metadata`)).text();
+  check(metadata.includes(saml.issuer) && metadata.includes(saml.callbackUrl), 'B3 native SAML: SP metadata is served');
+  // The same real response, checked with the certificate of another realm: must be refused.
+  const wrong = (await kc('GET', '/uas/keys')).keys.find((k) => k.algorithm === 'RS256' && k.certificate)?.certificate;
+  await useSaml({ ...saml, idpCert: wrong });
+  const refused = await browserLogin('carol', 'carol-pw', native);
+  check(
+    refused.token === undefined && /^HTTP 401/.test(refused.error ?? ''),
+    `B3 native SAML: a response signed by an unknown key is refused (${refused.error})`
+  );
 } catch (err) {
   failed = true;
   log('ERROR', err);

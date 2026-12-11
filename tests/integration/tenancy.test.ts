@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import {
-  ollamaMeter,
+  engineMeter,
   openAiForwarder,
   TenantError,
   TenantRegistry,
@@ -287,7 +287,7 @@ describe('IF-014 real model size from the engine', () => {
       storage: createStorage({ backend: 'memory' }),
       root: join(root, 'tenants'),
       audit,
-      meter: ollamaMeter(() => v1),
+      meter: engineMeter(() => v1),
     });
     reg.setLimits('acme', { vramMb: 1000 }, 'op');
     const m = reg.registerModel('acme', { name: 'big', vramMb: 100, memoryMb: 0 }, 'admin'); // under-declared

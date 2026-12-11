@@ -311,9 +311,11 @@ describe('SSO over OIDC (SG-018)', () => {
       expect(target.origin + target.pathname).toBe(`${issuer}/authorize`);
       expect(target.searchParams.get('code_challenge_method')).toBe('S256');
       nonce = target.searchParams.get('nonce')!;
-      const back = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, {
-        redirect: 'manual',
-      });
+      const callback = `${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`;
+      // Another browser (no login cookie) cannot finish this login (login CSRF), nor cancel it.
+      expect((await fetch(callback, { redirect: 'manual' })).status).toBe(400);
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const back = await fetch(callback, { redirect: 'manual', headers: { cookie } });
       expect(back.status).toBe(302);
       const token = decodeURIComponent(back.headers.get('location')!.split('#token=')[1]!);
       const me = await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${token}` } }).then(
@@ -326,9 +328,7 @@ describe('SSO over OIDC (SG-018)', () => {
         sso: { issuer, subject: 'user-42' },
       });
       // The state is single-use.
-      const replay = await fetch(`${base}/auth/callback?code=abc&state=${target.searchParams.get('state')}`, {
-        redirect: 'manual',
-      });
+      const replay = await fetch(callback, { redirect: 'manual', headers: { cookie } });
       expect(replay.status).toBe(400);
     } finally {
       await server.close();

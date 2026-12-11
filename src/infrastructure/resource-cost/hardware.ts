@@ -192,6 +192,52 @@ async function appleSilicon(run: RunTool): Promise<{ name: string; gpuLimitBytes
   return { name, ...known('gpuLimitBytes', limitMib ? limitMib * MIB : undefined) };
 }
 
+/**
+ * RAM (resident) and NVIDIA VRAM held by a process and everything it started:
+ * its descendants and its process group. Works for any engine, not only Ollama.
+ * Undefined when `ps` cannot say (the process is gone, or there is no `ps`).
+ */
+export async function processMemory(
+  pid: number,
+  run: RunTool = runTool
+): Promise<{ ramBytes: number; vramBytes: number } | undefined> {
+  const [ps, gpu] = await Promise.all([
+    run('ps', ['-axo', 'pid=,ppid=,pgid=,rss=']),
+    run('nvidia-smi', ['--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits']),
+  ]);
+  const rows = (ps ?? '')
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number) as [number, number, number, number]);
+  if (!rows.some(([p]) => p === pid)) return undefined;
+  const tree = new Set([pid]);
+  for (let size = 0; size !== tree.size;) {
+    size = tree.size;
+    for (const [p, parent, group] of rows) if (tree.has(parent) || group === pid) tree.add(p);
+  }
+  let ramBytes = 0;
+  for (const [p, , , rssKib] of rows) if (tree.has(p)) ramBytes += rssKib * 1024;
+  let vramBytes = 0;
+  for (const line of (gpu ?? '').split('\n')) {
+    const [p, mib] = line.split(',').map(num); // one line per process per GPU
+    if (p !== undefined && tree.has(p)) vramBytes += (mib ?? 0) * MIB;
+  }
+  return { ramBytes, vramBytes };
+}
+
+/** The process that listens on a local TCP port (only processes this user may see). */
+export async function listeningPid(
+  port: number,
+  run: RunTool = runTool,
+  platform: NodeJS.Platform = process.platform
+): Promise<number | undefined> {
+  const text =
+    platform === 'darwin'
+      ? await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'])
+      : /pid=(\d+)/.exec((await run('ss', ['-ltnpH', `sport = :${port}`])) ?? '')?.[1];
+  return num(text?.trim().split('\n')[0]);
+}
+
 /** CPU temperature from Linux hwmon (k10temp / coretemp / zenpower / cpu_thermal). */
 async function cpuTemperature(hwmonDir: string): Promise<number | undefined> {
   const entries = await readdir(hwmonDir).catch(() => [] as string[]);

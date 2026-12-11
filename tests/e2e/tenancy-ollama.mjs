@@ -9,7 +9,7 @@
 // not forward ports to the host.)
 // IF-014: a tenant declares a too-small model; after the first call the real size
 // from Ollama /api/ps replaces it, the model is unloaded, and the next call is refused.
-import { ollamaMeter, openAiForwarder, TenantRegistry } from '../../dist/src/infrastructure/tenancy.js';
+import { engineMeter, openAiForwarder, TenantRegistry } from '../../dist/src/infrastructure/tenancy.js';
 
 const mem = new Map();
 const storage = {
@@ -33,7 +33,7 @@ const check = (ok, what) => {
   if (!ok) fails++;
 };
 
-const reg = new TenantRegistry({ storage, root: '/tmp/tenants', audit, meter: ollamaMeter(() => v1) });
+const reg = new TenantRegistry({ storage, root: '/tmp/tenants', audit, meter: engineMeter(() => v1) });
 reg.setLimits('acme', { vramMb: 100_000, memoryMb: 100 }, 'op'); // CPU VM: the model lands in RAM
 const m = reg.registerModel('acme', { name: model, vramMb: 0, memoryMb: 10 }, 'admin'); // declared too small
 const fwd = openAiForwarder(() => v1);

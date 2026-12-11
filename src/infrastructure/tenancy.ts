@@ -6,20 +6,22 @@
  *   admin marked `shared`; another tenant's model id is "not found";
  * - data: each tenant has its own folder; paths cannot leave it;
  * - limits: VRAM + memory of the tenant's loaded models, its storage, and
- *   its concurrent requests are capped per tenant. Over the cap = refused.
+ *   its concurrent requests are capped per tenant. Over the cap = refused;
+ *   the tenant's own idle models make room first.
  * Every refusal and change is audited (tenant.*).
  *
  * VRAM/memory: the declared size admits a model; after each call the engine's
- * real reading (Ollama `/api/ps`) replaces a smaller declared size, and a tenant
- * then over its cap is refused and the model unloaded. This is accounting on a
- * shared engine, not hardware partitioning: for hard isolation run one engine
- * per tenant (`endpoint`), or use GPU partitioning (MIG).
+ * real reading (`engineMeter`) replaces a smaller declared size, and a tenant
+ * then over its cap is refused and the model unloaded. On the shared engine this
+ * is accounting. For hard isolation give the tenant its own engine on its own
+ * GPU (`TenantEngines`), or its own partition (MIG).
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { StorageBackend } from '../runtime/storage/index.js';
 import type { AuditLog } from '../security/audit-log.js';
+import { listeningPid, processMemory } from './resource-cost/hardware.js';
 
 export interface TenantLimits {
   readonly vramMb: number;
@@ -61,6 +63,8 @@ export class TenantRegistry {
   /** tenant → loaded model ids (memory: what this server process has admitted). */
   private readonly loaded = new Map<string, Set<string>>();
   private readonly running = new Map<string, number>();
+  /** Calls in progress per `tenant/model`: such a model is not idle. */
+  private readonly busy = new Map<string, number>();
 
   constructor(
     private readonly o: {
@@ -68,8 +72,10 @@ export class TenantRegistry {
       root: string;
       audit?: AuditLog | undefined;
       defaults?: TenantLimits;
-      /** Reads real model sizes from the engine (see `ollamaMeter`). */
+      /** Reads real model sizes from the engine (see `engineMeter`). */
       meter?: ModelMeter;
+      /** The tenant's own engine, when it has one (see `TenantEngines`): all its models run there. */
+      engineFor?: (tenant: string) => string | undefined;
     }
   ) {}
 
@@ -139,15 +145,22 @@ export class TenantRegistry {
   }
 
   usage(tenant: string): { vramMb: number; memoryMb: number; storageMb: number; running: number; loaded: string[] } {
-    const loaded = [...(this.loaded.get(tenant) ?? [])];
-    const ms = loaded.map((id) => this.o.storage.get<TenantModel>(`tenant/model/${id}`)).filter((m) => m !== undefined);
     return {
-      vramMb: ms.reduce((s, m) => s + m.vramMb, 0),
-      memoryMb: ms.reduce((s, m) => s + m.memoryMb, 0),
+      ...this.loadedSize(tenant),
       storageMb: dirBytes(this.dir(tenant)) / 1_048_576,
       running: this.running.get(tenant) ?? 0,
-      loaded,
+      loaded: [...(this.loaded.get(tenant) ?? [])],
     };
+  }
+
+  private loadedSize(tenant: string): { vramMb: number; memoryMb: number } {
+    const sum = { vramMb: 0, memoryMb: 0 };
+    for (const id of this.loaded.get(tenant) ?? []) {
+      const m = this.o.storage.get<TenantModel>(`tenant/model/${id}`);
+      sum.vramMb += m?.vramMb ?? 0;
+      sum.memoryMb += m?.memoryMb ?? 0;
+    }
+    return sum;
   }
 
   /** Admit a model into the tenant's VRAM + memory budget. */
@@ -155,7 +168,7 @@ export class TenantRegistry {
     const m = this.model(tenant, id);
     const set = this.loaded.get(tenant) ?? new Set<string>();
     if (set.has(id)) return;
-    const u = this.usage(tenant);
+    const u = this.loadedSize(tenant);
     const lim = this.limits(tenant);
     if (u.vramMb + m.vramMb > lim.vramMb)
       this.deny(tenant, id, `VRAM limit: ${u.vramMb + m.vramMb} > ${lim.vramMb} MB`);
@@ -167,37 +180,76 @@ export class TenantRegistry {
     this.log(tenant, 'tenant.model.load', id, 'ok', { tenant });
   }
 
-  unload(tenant: string, id: string): boolean {
-    return this.loaded.get(tenant)?.delete(id) ?? false;
+  /**
+   * Free the tenant's own idle models, least recently used first, until `m` fits
+   * its cap. Returns them, so the caller can unload them from the engine too.
+   */
+  private makeRoom(tenant: string, m: TenantModel): TenantModel[] {
+    const set = this.loaded.get(tenant);
+    const lim = this.limits(tenant);
+    const freed: TenantModel[] = [];
+    if (set === undefined || set.has(m.id) || m.vramMb > lim.vramMb || m.memoryMb > lim.memoryMb) return freed;
+    for (const id of [...set]) {
+      const u = this.loadedSize(tenant);
+      if (u.vramMb + m.vramMb <= lim.vramMb && u.memoryMb + m.memoryMb <= lim.memoryMb) break;
+      if ((this.busy.get(`${tenant}/${id}`) ?? 0) > 0) continue;
+      set.delete(id);
+      this.log(tenant, 'tenant.model.unload', id, 'ok', { tenant, reason: `room for ${m.id}` });
+      const old = this.o.storage.get<TenantModel>(`tenant/model/${id}`);
+      if (old !== undefined) freed.push(this.placed(tenant, old));
+    }
+    return freed;
+  }
+
+  /** The model with the engine it runs on for this tenant: its own endpoint, else the tenant's engine, else the shared one. */
+  private placed(tenant: string, m: TenantModel): TenantModel {
+    const own = m.endpoint === undefined ? this.o.engineFor?.(tenant) : undefined;
+    return own === undefined ? m : { ...m, endpoint: own };
+  }
+
+  /** Unload from the engine, unless another tenant may be using the model there. */
+  private async release(tenant: string, m: TenantModel): Promise<void> {
+    const dedicated = m.endpoint !== undefined && m.endpoint === this.o.engineFor?.(tenant);
+    if (dedicated || (m.tenant === tenant && !m.shared)) await this.o.meter?.unload(m).catch(() => undefined);
   }
 
   /** Run one inference for a tenant: model visible, loaded (admitted), and a free slot. */
   async run<T>(tenant: string, id: string, fn: (model: TenantModel) => Promise<T>): Promise<T> {
-    const m = this.model(tenant, id);
-    this.load(tenant, id);
+    const m = this.placed(tenant, this.model(tenant, id));
     const n = this.running.get(tenant) ?? 0;
     if (n >= this.limits(tenant).maxConcurrent) this.deny(tenant, id, `concurrency limit: ${n} running`);
+    const freed = this.makeRoom(tenant, m);
+    this.load(tenant, id);
+    const set = this.loaded.get(tenant)!;
+    set.delete(id); // keep the set in order of last use
+    set.add(id);
+    const key = `${tenant}/${id}`;
     this.running.set(tenant, n + 1);
+    this.busy.set(key, (this.busy.get(key) ?? 0) + 1);
     try {
+      for (const old of freed) await this.release(tenant, old);
       const out = await fn(m);
       await this.checkRealSize(tenant, m);
       return out;
     } finally {
       this.running.set(tenant, (this.running.get(tenant) ?? 1) - 1);
+      this.busy.set(key, (this.busy.get(key) ?? 1) - 1);
     }
   }
 
   /**
    * After a call the model is loaded, so its engine can say how big it really is.
    * A real size above the declared one replaces it; if the tenant is then over
-   * its cap, the model is refused from now on and unloaded (own models only:
-   * a shared model may serve other tenants).
+   * its cap, the model is refused from now on and unloaded.
    */
   private async checkRealSize(tenant: string, m: TenantModel): Promise<void> {
-    const real = await this.o.meter?.measure(m).catch(() => undefined);
-    if (real === undefined || (real.vramMb <= m.vramMb && real.memoryMb <= m.memoryMb)) return;
+    const read = await this.o.meter?.measure(m).catch(() => undefined);
+    const others = read?.wholeEngine === true ? this.othersOnEngine(tenant, m) : { vramMb: 0, memoryMb: 0 };
+    if (read === undefined || others === undefined) return;
+    const real = { vramMb: read.vramMb - others.vramMb, memoryMb: read.memoryMb - others.memoryMb };
+    if (real.vramMb <= m.vramMb && real.memoryMb <= m.memoryMb) return;
     const fixed: TenantModel = {
-      ...m,
+      ...(this.o.storage.get<TenantModel>(`tenant/model/${m.id}`) ?? m), // not `m`: its endpoint may be the tenant's engine
       vramMb: Math.max(m.vramMb, real.vramMb),
       memoryMb: Math.max(m.memoryMb, real.memoryMb),
     };
@@ -206,7 +258,7 @@ export class TenantRegistry {
       declared: { vramMb: m.vramMb, memoryMb: m.memoryMb },
       measured: real,
     });
-    const u = this.usage(tenant);
+    const u = this.loadedSize(tenant);
     const lim = this.limits(tenant);
     if (u.vramMb <= lim.vramMb && u.memoryMb <= lim.memoryMb) return;
     this.loaded.get(tenant)?.delete(m.id);
@@ -214,7 +266,26 @@ export class TenantRegistry {
       tenant,
       reason: `measured size over limit: ${u.vramMb}/${lim.vramMb} MB VRAM, ${u.memoryMb}/${lim.memoryMb} MB memory`,
     });
-    if (m.tenant === tenant && !m.shared) await this.o.meter?.unload(m).catch(() => undefined);
+    await this.release(tenant, m);
+  }
+
+  /**
+   * The size of the other models loaded on `m`'s engine. Undefined when another
+   * tenant has one there: a whole-engine reading cannot say whose memory it is,
+   * and one tenant must not pay for another's under-declared model.
+   */
+  private othersOnEngine(tenant: string, m: TenantModel): { vramMb: number; memoryMb: number } | undefined {
+    const sum = { vramMb: 0, memoryMb: 0 };
+    for (const [t, ids] of this.loaded) {
+      for (const id of ids) {
+        const x = id === m.id ? undefined : this.o.storage.get<TenantModel>(`tenant/model/${id}`);
+        if (x === undefined || this.placed(t, x).endpoint !== m.endpoint) continue;
+        if (t !== tenant) return undefined;
+        sum.vramMb += x.vramMb;
+        sum.memoryMb += x.memoryMb;
+      }
+    }
+    return sum;
   }
 
   // ── per-tenant data ──────────────────────────────────────────────────────
@@ -284,31 +355,55 @@ function checkEndpoint(url: string): string {
 
 /** Reads a loaded model's real size from its engine, and unloads it. */
 export interface ModelMeter {
-  measure(model: TenantModel): Promise<{ vramMb: number; memoryMb: number } | undefined>;
+  /** `wholeEngine`: the reading is for everything the engine holds, not only this model. */
+  measure(model: TenantModel): Promise<{ vramMb: number; memoryMb: number; wholeEngine?: boolean } | undefined>;
   unload(model: TenantModel): Promise<void>;
 }
 
+/** At most one process reading per model in this time: `nvidia-smi` can take half a second. */
+const PROCESS_READ_EVERY_MS = 60_000;
+
 /**
- * Ollama meter: `/api/ps` gives each loaded model's `size` and `size_vram`
- * (bytes); `keep_alive: 0` unloads. Another engine (no `/api/ps`) gives no
- * reading, and the declared size stays in force.
+ * Real sizes from any engine on this machine:
+ * - Ollama: `/api/ps` gives each loaded model's `size` and `size_vram` (bytes);
+ *   `keep_alive: 0` unloads.
+ * - Other engines (vLLM, llama.cpp, LM Studio, ...): the RAM and NVIDIA VRAM of the
+ *   engine's processes, for the whole engine. `pidOf` gives the process of an engine
+ *   UAS started; else the process that listens on the port is looked up.
+ * An engine on another machine that is not Ollama gives no reading: the declared
+ * size stays in force.
  */
-export function ollamaMeter(endpoint: () => string | undefined): ModelMeter {
+export function engineMeter(
+  endpoint: () => string | undefined,
+  pidOf: (port: number) => number | undefined = () => undefined,
+  read: { processMemory: typeof processMemory; listeningPid: typeof listeningPid } = { processMemory, listeningPid }
+): ModelMeter {
   const base = (m: TenantModel): string | undefined => (m.endpoint ?? endpoint())?.replace(/\/v1$/, '');
   const MB = 1_048_576;
+  const lastRead = new Map<string, number>();
   return {
     async measure(m) {
       const b = base(m);
       if (b === undefined) return undefined;
-      const res = await fetch(`${b}/api/ps`);
-      if (!res.ok) return undefined;
-      const { models = [] } = (await res.json()) as {
-        models?: { name?: string; model?: string; size?: number; size_vram?: number }[];
-      };
-      const p = models.find((x) => [x.name, x.model].some((n) => n === m.name || n === `${m.name}:latest`));
-      if (p?.size === undefined) return undefined;
-      const vram = p.size_vram ?? 0;
-      return { vramMb: Math.ceil(vram / MB), memoryMb: Math.ceil((p.size - vram) / MB) };
+      const ps = (await fetch(`${b}/api/ps`, { signal: AbortSignal.timeout(5000) })
+        .then((res) => (res.ok ? res.json() : undefined))
+        .catch(() => undefined)) as
+        { models?: { name?: string; model?: string; size?: number; size_vram?: number }[] } | undefined;
+      if (Array.isArray(ps?.models)) {
+        const p = ps.models.find((x) => [x.name, x.model].some((n) => n === m.name || n === `${m.name}:latest`));
+        if (p?.size === undefined) return undefined;
+        const vram = p.size_vram ?? 0;
+        return { vramMb: Math.ceil(vram / MB), memoryMb: Math.ceil((p.size - vram) / MB) };
+      }
+      const url = new URL(b);
+      if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return undefined;
+      if (Date.now() - (lastRead.get(m.id) ?? 0) < PROCESS_READ_EVERY_MS) return undefined;
+      lastRead.set(m.id, Date.now());
+      const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+      const pid = pidOf(port) ?? (await read.listeningPid(port));
+      const used = pid === undefined ? undefined : await read.processMemory(pid);
+      if (used === undefined) return undefined;
+      return { vramMb: Math.ceil(used.vramBytes / MB), memoryMb: Math.ceil(used.ramBytes / MB), wholeEngine: true };
     },
     async unload(m) {
       const b = base(m);
@@ -331,6 +426,8 @@ export function openAiForwarder(endpoint: () => string | undefined): ModelForwar
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...body, model: model.name, stream: false }),
+    }).catch((err: unknown) => {
+      throw new TenantError(`The model server does not answer: ${String(err)}`, 503);
     });
     if (!res.ok) throw new TenantError(`Model server: HTTP ${res.status}`, 502);
     return res.json();

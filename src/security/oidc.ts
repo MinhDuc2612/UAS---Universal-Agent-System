@@ -7,8 +7,7 @@
  * Roles come from a claim (e.g. `groups`) through `roleMap`; anyone without a
  * mapped group gets `defaultRole` (viewer unless set).
  *
- * SAML IdPs sign in through an OIDC broker (Keycloak, Dex, Entra ID, Okta all
- * expose SAML upstreams as OIDC), so UAS verifies one protocol well.
+ * For an IdP that speaks only SAML 2.0, see `saml.ts`.
  */
 import { createHash, createPublicKey, randomBytes, verify, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { ROLE_RANK, isRole, type Role } from './identity.js';

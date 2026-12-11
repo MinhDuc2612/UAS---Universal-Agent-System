@@ -162,6 +162,52 @@ export const UasConfigSchema = z.object({
           defaultRole: z.enum(ROLE_NAMES).optional(),
         })
         .optional(),
+      saml: z
+        .object({
+          entryPoint: secureUrl,
+          idpCert: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+          idpIssuer: z.string().optional(),
+          issuer: z.string().min(1),
+          callbackUrl: secureUrl,
+          roleAttribute: z.string().optional(),
+          roleMap: z.record(z.string(), z.enum(ROLE_NAMES)).optional(),
+          defaultRole: z.enum(ROLE_NAMES).optional(),
+          wantAssertionsSigned: z.boolean().optional(),
+          wantAuthnResponseSigned: z.boolean().optional(),
+        })
+        .optional(),
+      /** IF-014: engines the server starts, one per org, each on its own GPU(s). */
+      engines: z
+        .array(
+          z.object({
+            orgId: z.string().min(1),
+            gpus: z.array(z.string().regex(/^(\d+|(GPU|MIG)-[\w/-]+)$/, 'use an index or a UUID from `nvidia-smi -L`')),
+            port: z.number().int().min(1).max(65535),
+            command: z.string().min(1).optional(),
+            args: z.array(z.string()).optional(),
+            modelsDir: z.string().min(1).optional(),
+            env: z.record(z.string(), z.string()).optional(),
+          })
+        )
+        .superRefine((engines, ctx) => {
+          const seen = new Set<string>();
+          for (const e of engines) {
+            for (const use of [`org ${e.orgId}`, `port ${e.port}`, ...e.gpus.map((g) => `GPU ${g}`)]) {
+              if (seen.has(use)) ctx.addIssue({ code: 'custom', message: `${use} is used twice` });
+              seen.add(use);
+            }
+          }
+          if (
+            engines.some((e) => e.gpus.some((g) => /^\d/.test(g))) &&
+            engines.some((e) => e.gpus.some((g) => /^\D/.test(g)))
+          ) {
+            ctx.addIssue({
+              code: 'custom',
+              message: 'use GPU numbers or UUIDs, not both: they can name the same card',
+            });
+          }
+        })
+        .optional(),
     })
     .default({}),
   /** SG-017: where the org policy bundle comes from and the key it must be signed with (PEM). */

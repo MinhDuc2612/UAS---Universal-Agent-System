@@ -35,7 +35,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import { providerEndpoint, resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
@@ -63,10 +63,12 @@ import {
   type Workspace,
 } from '../../security/identity.js';
 import type { OidcClient, PendingLogin } from '../../security/oidc.js';
+import type { SamlSso } from '../../security/saml.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
+import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
 import {
-  ollamaMeter,
+  engineMeter,
   openAiForwarder,
   TenantRegistry,
   tenantRoute,
@@ -78,6 +80,8 @@ export interface ApiServerOptions {
   readonly workers?: WorkerPool;
   /** IF-014: tenant registry for the shared model server (default: under the runtime's home dir). */
   readonly tenants?: TenantRegistry;
+  /** IF-014: engines the server runs for single orgs, each on its own GPU. */
+  readonly engines?: TenantEngines;
   /** IF-014: how tenant chats reach the model server (default: the model hub's OpenAI endpoint). */
   readonly forwardModel?: ModelForwarder;
   /** The composed runtime to serve. */
@@ -108,6 +112,8 @@ export interface ApiServerOptions {
   readonly identity?: IdentityStore;
   /** SSO over OIDC (SG-018): `/auth/login` → IdP → `/auth/callback`. New users join `orgId`. */
   readonly oidc?: { readonly client: OidcClient; readonly orgId: string };
+  /** SSO over SAML 2.0 (SG-018): `/auth/saml/login` → IdP → `/auth/saml/acs`. New users join `orgId`. */
+  readonly saml?: { readonly sso: SamlSso; readonly orgId: string };
   /** A runtime rooted at a shared workspace's project dir (same storage); default: the main runtime. */
   readonly workspaceRuntime?: (workspace: Workspace) => UasRuntime;
   /** More admin routes (kill switch, org policy, ...), tried after the built-in ones. */
@@ -128,6 +134,21 @@ const LOCAL_ADMIN: User = {
 const BOOTSTRAP_ADMIN: User = { ...LOCAL_ADMIN, id: 'bootstrap-admin', name: 'Server key', kind: 'service' };
 /** How long an SSO login may take between /auth/login and the callback. */
 const LOGIN_TTL_MS = 10 * 60_000;
+/**
+ * The browser that starts an SSO login gets this cookie, and only that browser may
+ * finish it. Without it, an attacker could finish their own login in a victim's
+ * browser (login CSRF) and collect what the victim then does in that account.
+ */
+const SSO_COOKIE = 'uas_sso';
+
+function ssoCookie(value: string, sameSite: string): string {
+  return `${SSO_COOKIE}=${value}; Path=/auth; HttpOnly; Max-Age=${LOGIN_TTL_MS / 1000}; SameSite=${sameSite}`;
+}
+
+/** Does the request carry the login cookie with this value? */
+function hasSsoCookie(req: IncomingMessage, value: string): boolean {
+  return value !== '' && (req.headers.cookie ?? '').split(/;\s*/).includes(`${SSO_COOKIE}=${value}`);
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -278,8 +299,8 @@ function hostnameOf(hostHeader: string): string {
   }
 }
 
-/** Read and parse a JSON object request body (max `MAX_BODY_BYTES`). */
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** Read a request body (max `MAX_BODY_BYTES`). */
+function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolvePromise, rejectPromise) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -292,21 +313,25 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
       }
       chunks.push(c);
     });
-    req.on('end', () => {
-      if (chunks.length === 0) return resolvePromise({});
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch (err) {
-        return rejectPromise(new HttpError(400, `Invalid JSON body: ${String(err)}`));
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return rejectPromise(new HttpError(400, 'JSON body must be an object'));
-      }
-      resolvePromise(parsed as Record<string, unknown>);
-    });
+    req.on('end', () => resolvePromise(Buffer.concat(chunks)));
     req.on('error', rejectPromise);
   });
+}
+
+/** Read and parse a JSON object request body. */
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readBody(req);
+  if (raw.length === 0) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (err) {
+    throw new HttpError(400, `Invalid JSON body: ${String(err)}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new HttpError(400, 'JSON body must be an object');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function intParam(value: unknown): number | undefined {
@@ -348,6 +373,7 @@ export class UasApiServer {
   private readonly workflows: WorkflowManager;
   private readonly identity: IdentityStore | undefined;
   private readonly oidc: ApiServerOptions['oidc'];
+  private readonly saml: ApiServerOptions['saml'];
   private readonly workspaceRuntime: ((workspace: Workspace) => UasRuntime) | undefined;
   private readonly adminHandlers: readonly AdminHandler[];
   /** IF-005: remote workers and their task queue. */
@@ -362,6 +388,7 @@ export class UasApiServer {
     this.runtime = options.runtime;
     this.identity = options.identity;
     this.oidc = options.oidc;
+    this.saml = options.saml;
     this.workspaceRuntime = options.workspaceRuntime;
     this.workers =
       options.workers ?? new WorkerPool({ audit: options.runtime.audit, storage: options.runtime.storage });
@@ -371,7 +398,11 @@ export class UasApiServer {
         storage: options.runtime.storage,
         root: join(resolveHomeDir(options.runtime.config), 'tenants'),
         audit: options.runtime.audit,
-        meter: ollamaMeter(() => options.runtime.modelHub.endpoint()),
+        engineFor: (org) => options.engines?.endpoint(org),
+        meter: engineMeter(
+          () => options.runtime.modelHub.endpoint(),
+          (port) => options.engines?.pid(port)
+        ),
       });
     this.forwardModel = options.forwardModel ?? openAiForwarder(() => options.runtime.modelHub.endpoint());
     this.adminHandlers = options.adminHandlers ?? [];
@@ -475,7 +506,7 @@ export class UasApiServer {
   }
 
   /** SSO: GET /auth/login (redirect to the IdP) and GET /auth/callback (back from it). */
-  private async handleSso(res: ServerResponse, path: string, url: URL): Promise<void> {
+  private async handleSso(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> {
     if (this.oidc === undefined || this.identity === undefined) {
       return sendJson(res, 404, { error: 'SSO is not configured on this server' });
     }
@@ -484,31 +515,77 @@ export class UasApiServer {
     if (path === '/auth/login') {
       const { url: target, pending } = await this.oidc.client.start();
       this.pendingLogins.set(pending.state, { pending, expires: now + LOGIN_TTL_MS });
-      res.writeHead(302, { location: target });
+      // Lax: the IdP sends the browser back with a top-level GET, which carries Lax cookies.
+      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(pending.state, 'Lax') });
       res.end();
       return;
     }
     const state = url.searchParams.get('state') ?? '';
     const code = url.searchParams.get('code') ?? '';
-    const entry = this.pendingLogins.get(state);
-    this.pendingLogins.delete(state);
+    const entry = hasSsoCookie(req, state) ? this.pendingLogins.get(state) : undefined;
+    if (entry !== undefined) this.pendingLogins.delete(state);
     if (entry === undefined || code === '')
       return sendJson(res, 400, { error: 'Unknown or expired login; start again at /auth/login' });
-    let token: string;
-    try {
-      const claims = await this.oidc.client.finish(code, entry.pending);
-      const user = this.identity.ssoUser(
-        {
+    const { client, orgId } = this.oidc;
+    return this.finishSso(res, this.identity, orgId, async () => {
+      const claims = await client.finish(code, entry.pending);
+      return {
+        who: {
           issuer: claims.iss,
           subject: claims.sub,
           ...(typeof claims.name === 'string' ? { name: claims.name } : {}),
           ...(typeof claims.email === 'string' ? { email: claims.email } : {}),
         },
-        this.oidc.orgId,
-        this.oidc.client.roleFor(claims)
-      );
+        role: client.roleFor(claims),
+      };
+    });
+  }
+
+  /**
+   * SSO over SAML: GET /auth/saml/login (redirect to the IdP), POST /auth/saml/acs
+   * (the IdP's signed response, sent by the browser), GET /auth/saml/metadata (SP
+   * metadata for the IdP admin).
+   */
+  private async handleSaml(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (this.saml === undefined || this.identity === undefined) {
+      return sendJson(res, 404, { error: 'SAML is not configured on this server' });
+    }
+    const { sso, orgId } = this.saml;
+    if (path === '/auth/saml/metadata') {
+      res.writeHead(200, { 'content-type': 'application/samlmetadata+xml' });
+      res.end(sso.metadata());
+      return;
+    }
+    if (path === '/auth/saml/login') {
+      const relay = randomBytes(16).toString('base64url');
+      const target = await sso.start(relay);
+      // The IdP sends the browser back with a cross-site POST: only a None cookie travels, and None needs https.
+      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(relay, sso.https ? 'None; Secure' : 'Lax') });
+      res.end();
+      return;
+    }
+    const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString('utf8')));
+    if (!hasSsoCookie(req, form['RelayState'] ?? '') || form['SAMLResponse'] === undefined)
+      return sendJson(res, 400, { error: 'Unknown or expired login; start again at /auth/saml/login' });
+    return this.finishSso(res, this.identity, orgId, async () => {
+      const who = await sso.finish(form);
+      return { who, role: sso.roleFor(who.groups) };
+    });
+  }
+
+  /** Both SSO protocols end here: verified identity → UAS user → login token → dashboard. */
+  private async finishSso(
+    res: ServerResponse,
+    identity: IdentityStore,
+    orgId: string,
+    verify: () => Promise<{ who: { issuer: string; subject: string; name?: string; email?: string }; role: Role }>
+  ): Promise<void> {
+    let token: string;
+    try {
+      const { who, role } = await verify();
+      const user = identity.ssoUser(who, orgId, role);
       if (user.disabled) return sendJson(res, 403, { error: 'This account is disabled' });
-      token = this.identity.createLogin(user.id);
+      token = identity.createLogin(user.id);
     } catch (err) {
       this.runtime.audit.record({ action: 'login', target: 'sso', outcome: 'failed', context: { error: String(err) } });
       return sendJson(res, 401, { error: `SSO sign-in failed: ${err instanceof Error ? err.message : String(err)}` });
@@ -552,6 +629,10 @@ export class UasApiServer {
     const path = url.pathname;
     const method = req.method ?? 'GET';
 
+    // The IdP's response is a cross-site form POST by design, so the Origin/JSON guard
+    // cannot apply; the XML signature, the request id, and the login cookie protect it.
+    if (path === '/auth/saml/acs' && method === 'POST') return this.handleSaml(req, res, path);
+
     const refused = this.refuseBrowserAttack(req, method);
     if (refused !== undefined) return sendJson(res, refused.status, { error: refused.message });
 
@@ -559,7 +640,10 @@ export class UasApiServer {
       return sendJson(res, 200, { status: 'ok', uptime: process.uptime() });
     }
     if ((path === '/auth/login' || path === '/auth/callback') && method === 'GET') {
-      return this.handleSso(res, path, url);
+      return this.handleSso(req, res, path, url);
+    }
+    if ((path === '/auth/saml/login' || path === '/auth/saml/metadata') && method === 'GET') {
+      return this.handleSaml(req, res, path);
     }
     // Only the API needs a credential: the dashboard files hold no data, and a
     // browser cannot send a header when it opens the dashboard page.
