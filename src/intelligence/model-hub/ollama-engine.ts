@@ -5,8 +5,8 @@
  * can load/unload models and read live loaded state. Uses Ollama's HTTP API:
  * - `GET /api/tags`  → installed models
  * - `GET /api/ps`    → loaded (resident) models
- * - `POST /api/load` → load a model
- * - `POST /api/unload` → unload a model
+ * - `POST /api/generate` with no prompt → load a model (`keep_alive: -1`: stay
+ *   loaded until unloaded) or unload it (`keep_alive: 0`)
  *
  * Local-first: no API key, injectable `fetch` for offline tests.
  */
@@ -69,14 +69,14 @@ export class OllamaEngine implements ModelEngine {
 
   /** Load a model (no-op when already loaded). */
   async load(id: UasId, config?: InferenceConfig): Promise<void> {
-    const body: Record<string, unknown> = { name: id };
+    const body: Record<string, unknown> = { model: id, keep_alive: -1, stream: false };
     if (config?.contextLength !== undefined) body.options = { num_ctx: config.contextLength };
-    await this.post(`${this.baseUrl}/api/load`, body);
+    await this.post(`${this.baseUrl}/api/generate`, body);
   }
 
   /** Unload a model (no-op when not loaded). */
   async unload(id: UasId): Promise<void> {
-    await this.post(`${this.baseUrl}/api/unload`, { name: id });
+    await this.post(`${this.baseUrl}/api/generate`, { model: id, keep_alive: 0, stream: false });
   }
 
   /** Live loaded-model state from the engine. */
