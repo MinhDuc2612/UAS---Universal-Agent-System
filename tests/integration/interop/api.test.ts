@@ -13,7 +13,9 @@
  *
  * NO network beyond loopback, NO live keys — the inference engine is a mock.
  */
+import { once } from 'node:events';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +48,15 @@ describe('IP-004 integration: UasApiServer + typed SDK', () => {
   afterEach(async () => {
     runtime.close();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it('stops soon, also while a browser holds a connection that never sends a request', async () => {
+    const server = new UasApiServer({ runtime });
+    const socket = connect(await server.listen(), '127.0.0.1');
+    await once(socket, 'connect');
+    await new Promise((r) => setTimeout(r, 50)); // now the server has accepted it
+    await server.close(); // hangs past the test's time limit when it waits for that connection
+    socket.destroy();
   });
 
   it('serves /health (open, no auth)', async () => {

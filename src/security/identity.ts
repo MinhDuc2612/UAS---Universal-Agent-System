@@ -51,7 +51,7 @@ export function requiredPermission(method: string, path: string): Permission {
   if (path === '/api/v1/routing' && method !== 'GET') return 'admin';
   if (method === 'GET' || method === 'HEAD') return 'read';
   if (path.startsWith('/api/v1/approvals/')) return 'approve';
-  if (path === '/api/v1/prompts/scan') return 'read';
+  if (path === '/api/v1/prompts/scan' || path === '/api/v1/logout') return 'read';
   if (
     path === '/api/v1/tasks' ||
     path.startsWith('/api/v1/workflows') ||
@@ -410,7 +410,9 @@ export class IdentityStore {
     const m = TOKEN.exec(token);
     if (m?.[1] !== 'uasl') return;
     const cred = this.storage.get<Credential>(`${P}cred/${m[2]!}`);
-    if (cred !== undefined) this.storage.set(`${P}cred/${cred.id}`, { ...cred, revoked: true });
+    if (cred === undefined) return;
+    this.storage.set(`${P}cred/${cred.id}`, { ...cred, revoked: true });
+    this.record(cred.userId, 'logout', cred.id);
   }
 
   /** Resolve a bearer token to a principal. Wrong, revoked, expired, or disabled → undefined. */

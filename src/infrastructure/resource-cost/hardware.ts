@@ -11,6 +11,7 @@
  * A missing tool or a failed read means "not detected" — never a guess.
  */
 import { execFile } from 'node:child_process';
+import { readlinkSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
@@ -192,50 +193,191 @@ async function appleSilicon(run: RunTool): Promise<{ name: string; gpuLimitBytes
   return { name, ...known('gpuLimitBytes', limitMib ? limitMib * MIB : undefined) };
 }
 
+/** A process that computes on an NVIDIA card. */
+export interface GpuProcess {
+  /** The card's UUID. For a MIG partition: the card it is on. */
+  readonly gpu: string;
+  readonly pid: number;
+  /** Absent when the driver does not say (`[N/A]`). */
+  readonly bytes?: number;
+}
+
+/** NVIDIA compute processes of the whole machine; undefined when `nvidia-smi` is missing or fails. */
+export async function gpuProcesses(run: RunTool = runTool): Promise<GpuProcess[] | undefined> {
+  const csv = await run('nvidia-smi', [
+    '--query-compute-apps=gpu_uuid,pid,used_memory',
+    '--format=csv,noheader,nounits',
+  ]);
+  return csv?.split('\n').flatMap((line) => {
+    const [gpu = '', pid, mib] = line.split(',').map((x) => x.trim());
+    const id = num(pid);
+    const used = num(mib);
+    return id === undefined ? [] : [{ gpu, pid: id, ...known('bytes', used === undefined ? undefined : used * MIB) }];
+  });
+}
+
+/** An NVIDIA card and its MIG partitions. */
+export interface GpuCard {
+  readonly index: string;
+  readonly uuid: string;
+  readonly migs: readonly string[];
+}
+
+/** The machine's NVIDIA cards (`nvidia-smi -L`); undefined when the tool is missing or fails. */
+export async function gpuCards(run: RunTool = runTool): Promise<GpuCard[] | undefined> {
+  const text = await run('nvidia-smi', ['-L']);
+  if (text === undefined) return undefined;
+  const cards: { index: string; uuid: string; migs: string[] }[] = [];
+  for (const line of text.split('\n')) {
+    const uuid = /\(UUID: ([^)]+)\)/.exec(line)?.[1];
+    if (uuid === undefined) continue;
+    const index = /^GPU (\d+):/.exec(line)?.[1];
+    if (index !== undefined) cards.push({ index, uuid, migs: [] });
+    else cards.at(-1)?.migs.push(uuid);
+  }
+  return cards;
+}
+
+/** The card a `CUDA_VISIBLE_DEVICES` entry names: an index, a card UUID, or a MIG UUID (a short form is allowed). */
+export function cardFor(pin: string, cards: readonly GpuCard[]): GpuCard | undefined {
+  return cards.find(
+    (c) =>
+      c.index === pin ||
+      c.uuid.startsWith(pin) ||
+      c.migs.some((m) => m.startsWith(pin)) ||
+      pin.startsWith(`MIG-${c.uuid}/`) // drivers before R470
+  );
+}
+
+export interface ProcessRow {
+  readonly pid: number;
+  readonly parent: number;
+  readonly group: number;
+  readonly ramBytes: number;
+}
+
+/** Every process on the machine; empty when there is no `ps`. */
+export async function processes(
+  run: RunTool = runTool,
+  platform: NodeJS.Platform = process.platform
+): Promise<ProcessRow[]> {
+  const [ps, top] = await Promise.all([
+    run('ps', ['-axo', 'pid=,ppid=,pgid=,rss=']),
+    // On a Mac, resident memory leaves out what a program holds for the GPU (Metal). `top` counts it.
+    platform === 'darwin' ? run('top', ['-l', '1', '-stats', 'pid,mem']) : undefined,
+  ]);
+  const footprint = new Map<number, number>();
+  for (const [, pid, n, unit] of (top ?? '').matchAll(/^(\d+)\*?\s+(\d+)([BKMG])/gm)) {
+    footprint.set(Number(pid), Number(n) * 1024 ** 'BKMG'.indexOf(unit!));
+  }
+  return (ps ?? '')
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter((r) => r.length === 4)
+    .map(([pid, parent, group, rssKib]) => ({
+      pid: pid!,
+      parent: parent!,
+      group: group!,
+      ramBytes: Math.max(rssKib! * 1024, footprint.get(pid!) ?? 0),
+    }));
+}
+
+/** A process and everything it started: its descendants and its process group. Empty when it is gone. */
+export function processTree(rows: readonly ProcessRow[], pid: number): Set<number> {
+  const tree = new Set(rows.filter((r) => r.pid === pid).map((r) => r.pid));
+  if (tree.size === 0) return tree;
+  for (let size = 0; size !== tree.size;) {
+    size = tree.size;
+    for (const r of rows) if (tree.has(r.parent) || r.group === pid) tree.add(r.pid);
+  }
+  return tree;
+}
+
 /**
- * RAM (resident) and NVIDIA VRAM held by a process and everything it started:
- * its descendants and its process group. Works for any engine, not only Ollama.
- * Undefined when `ps` cannot say (the process is gone, or there is no `ps`).
+ * Does this process see the machine's real process ids? Not inside a container
+ * (unless it runs with `--pid=host`), while `nvidia-smi` always gives the real
+ * ones. The first pid namespace of a Linux machine has a fixed number.
+ */
+export function seesHostPids(): boolean {
+  if (process.platform !== 'linux') return true;
+  try {
+    return readlinkSync('/proc/self/ns/pid') === 'pid:[4026531836]';
+  } catch {
+    return false;
+  }
+}
+
+/** VRAM the processes hold; undefined when it cannot be read (no figure from the driver, or an AMD card). */
+async function vramOf(pids: ReadonlySet<number>, run: RunTool): Promise<number | undefined> {
+  const apps = await gpuProcesses(run);
+  if (apps === undefined) return (await run('rocm-smi', ['--showid'])) === undefined ? 0 : undefined;
+  let sum = 0; // one entry per process per card
+  for (const a of apps) {
+    if (!pids.has(a.pid)) continue;
+    if (a.bytes === undefined) return undefined;
+    sum += a.bytes;
+  }
+  return sum;
+}
+
+export interface ProcessMemory {
+  readonly ramBytes: number;
+  readonly vramBytes: number;
+}
+
+/**
+ * RAM and NVIDIA VRAM held by a process and everything it started. Works for any
+ * engine, not only Ollama. Undefined when it cannot be read: a number that leaves
+ * memory out would be worse than none.
  */
 export async function processMemory(
   pid: number,
-  run: RunTool = runTool
-): Promise<{ ramBytes: number; vramBytes: number } | undefined> {
-  const [ps, gpu] = await Promise.all([
-    run('ps', ['-axo', 'pid=,ppid=,pgid=,rss=']),
-    run('nvidia-smi', ['--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits']),
-  ]);
-  const rows = (ps ?? '')
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/).map(Number) as [number, number, number, number]);
-  if (!rows.some(([p]) => p === pid)) return undefined;
-  const tree = new Set([pid]);
-  for (let size = 0; size !== tree.size;) {
-    size = tree.size;
-    for (const [p, parent, group] of rows) if (tree.has(parent) || group === pid) tree.add(p);
-  }
+  run: RunTool = runTool,
+  hostPids: boolean = seesHostPids()
+): Promise<ProcessMemory | undefined> {
+  const rows = await processes(run);
+  const tree = processTree(rows, pid);
+  if (tree.size === 0) return undefined;
+  // Other pid numbers than `nvidia-smi` uses: its figures cannot be matched.
+  if (!hostPids && (await run('nvidia-smi', ['-L'])) !== undefined) return undefined;
+  const vramBytes = await vramOf(tree, run);
+  if (vramBytes === undefined) return undefined;
   let ramBytes = 0;
-  for (const [p, , , rssKib] of rows) if (tree.has(p)) ramBytes += rssKib * 1024;
-  let vramBytes = 0;
-  for (const line of (gpu ?? '').split('\n')) {
-    const [p, mib] = line.split(',').map(num); // one line per process per GPU
-    if (p !== undefined && tree.has(p)) vramBytes += (mib ?? 0) * MIB;
-  }
+  for (const r of rows) if (tree.has(r.pid)) ramBytes += r.ramBytes;
   return { ramBytes, vramBytes };
 }
 
-/** The process that listens on a local TCP port (only processes this user may see). */
+/**
+ * RAM and NVIDIA VRAM of the Docker container that publishes a port of this
+ * machine; undefined when there is none. `docker top` gives real process ids.
+ */
+export async function containerMemory(port: number, run: RunTool = runTool): Promise<ProcessMemory | undefined> {
+  const id = (await run('docker', ['ps', '-q', '--filter', `publish=${port}`]))?.trim().split('\n')[0];
+  if (id === undefined || id === '') return undefined;
+  const rows = [...((await run('docker', ['top', id, '-eo', 'pid,rss'])) ?? '').matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)];
+  if (rows.length === 0) return undefined;
+  const vramBytes = await vramOf(new Set(rows.map((r) => Number(r[1]))), run);
+  if (vramBytes === undefined) return undefined;
+  return { ramBytes: rows.reduce((sum, r) => sum + Number(r[2]) * 1024, 0), vramBytes };
+}
+
+/** Programs that only pass a port on to a container, a VM, or another machine. Their memory says nothing. */
+const FORWARDER =
+  /^(docker|com\.docker|rootlessport|slirp4netns|pasta|conmon|podman|gvproxy|vpnkit|limactl|colima|orbstack|ssh)/i;
+
+/** The process that listens on a local TCP port (only processes this user may see), unless it only forwards. */
 export async function listeningPid(
   port: number,
   run: RunTool = runTool,
   platform: NodeJS.Platform = process.platform
 ): Promise<number | undefined> {
-  const text =
+  const found =
     platform === 'darwin'
-      ? await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'])
-      : /pid=(\d+)/.exec((await run('ss', ['-ltnpH', `sport = :${port}`])) ?? '')?.[1];
-  return num(text?.trim().split('\n')[0]);
+      ? /^p(?<pid>\d+)\nc(?<name>.*)$/m.exec(
+          (await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'])) ?? ''
+        )
+      : /\("(?<name>[^"]*)",pid=(?<pid>\d+)/.exec((await run('ss', ['-ltnpH', `sport = :${port}`])) ?? '');
+  return found?.groups === undefined || FORWARDER.test(found.groups['name']!) ? undefined : num(found.groups['pid']);
 }
 
 /** CPU temperature from Linux hwmon (k10temp / coretemp / zenpower / cpu_thermal). */

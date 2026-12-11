@@ -327,6 +327,7 @@ describe('SSO over OIDC (SG-018)', () => {
         role: 'admin',
         sso: { issuer, subject: 'user-42' },
       });
+      expect(login.headers.get('set-cookie')).toMatch(/SameSite=Lax$/); // plain http here: no `Secure`
       // The state is single-use.
       const replay = await fetch(callback, { redirect: 'manual', headers: { cookie } });
       expect(replay.status).toBe(400);

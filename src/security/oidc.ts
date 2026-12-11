@@ -77,6 +77,11 @@ export class OidcClient {
     private readonly now: () => number = Date.now
   ) {}
 
+  /** Is the sign-in page served over https? (Then the login cookie is `Secure`.) */
+  get https(): boolean {
+    return this.config.redirectUri.startsWith('https:');
+  }
+
   /** Begin a login: the IdP URL to redirect to, plus what to keep until the callback. */
   async start(): Promise<{ url: string; pending: PendingLogin }> {
     const d = await this.discover();

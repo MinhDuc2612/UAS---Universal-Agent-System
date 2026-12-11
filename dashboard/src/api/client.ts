@@ -59,14 +59,33 @@ function readApiKey(): string | null {
 }
 const API_KEY = readApiKey();
 
+/** Sent on `window` when the server does not accept the key (or there is none). */
+export const UNAUTHORIZED = 'uas:unauthorized';
+
+/** True when this tab holds a login from SSO, which can be ended here. An API key cannot. */
+export const signedInWithSso = API_KEY?.startsWith('uasl_') === true;
+
+export type SignInMethod = 'saml' | 'oidc';
+export const signInUrl = (method: SignInMethod): string =>
+  `${BASE}${method === 'saml' ? '/auth/saml/login' : '/auth/login'}`;
+
+/** Why the last SSO sign-in failed: the server sends the browser back with `#sign-in=<reason>`. */
+export function takeSignInError(): string | null {
+  const reason = new URLSearchParams(window.location.hash.slice(1)).get('sign-in');
+  if (reason !== null) history.replaceState(null, '', window.location.pathname + window.location.search);
+  return reason;
+}
+
 function headers(): Record<string, string> {
   return { 'content-type': 'application/json', ...(API_KEY !== null ? { authorization: `Bearer ${API_KEY}` } : {}) };
 }
 
 /** Throw on a failed call, with the server's `error` text when it sent one (e.g. a 400 says what is wrong). */
 async function check(res: Response, path: string): Promise<void> {
-  if (res.status === 401)
+  if (res.status === 401) {
+    window.dispatchEvent(new Event(UNAUTHORIZED));
     throw new Error('UAS API 401: open the dashboard link that `uas serve` printed (it holds the key).');
+  }
   if (res.ok) return;
   let detail = '';
   try {
@@ -99,6 +118,18 @@ function post<T>(path: string, body: unknown): Promise<T> {
 const enc = encodeURIComponent;
 
 export const api = {
+  /** The company sign-in methods this server offers; empty in local mode. */
+  signInMethods(): Promise<{ methods: readonly SignInMethod[] }> {
+    return get('/auth/methods');
+  },
+  /** End this tab's SSO login on the server, and forget it here. */
+  async signOut(): Promise<void> {
+    try {
+      await post('/api/v1/logout', {});
+    } finally {
+      sessionStorage.removeItem('uas.apiKey');
+    }
+  },
   health(): Promise<HealthInfo> {
     return get('/health');
   },

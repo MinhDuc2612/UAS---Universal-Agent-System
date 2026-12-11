@@ -273,7 +273,8 @@ describe('IF-014 real model size from the engine', () => {
         rs.setHeader('content-type', 'application/json');
         if (rq.url === '/api/ps') {
           const size = 3000 * 1_048_576;
-          rs.end(JSON.stringify({ models: [{ name: 'big:latest', model: 'big:latest', size, size_vram: size }] }));
+          const held = unloads.length > 0 ? [] : [{ name: 'big:latest', model: 'big:latest', size, size_vram: size }];
+          rs.end(JSON.stringify({ models: held }));
           return;
         }
         if (rq.url === '/api/generate') unloads.push(JSON.parse(raw));

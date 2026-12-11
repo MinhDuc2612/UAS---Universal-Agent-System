@@ -175,11 +175,57 @@ describe('SSO over SAML 2.0 (SG-018)', () => {
     expect(identity.users()).toEqual([]);
   });
 
+  it('two tabs can sign in at the same time; a finished login clears its cookie', async () => {
+    const [one, two] = [await login(), await login()];
+    const first = await post(samlResponse(one.id), one.relay, `${one.cookie}; ${two.cookie}`);
+    expect(first.status).toBe(302);
+    expect(first.headers.get('set-cookie')).toContain(`${one.cookie}; Path=/auth; HttpOnly; Max-Age=0`);
+    expect((await post(samlResponse(two.id), two.relay, two.cookie)).status).toBe(302);
+  });
+
+  it('tells the dashboard which sign-in to offer; signing out ends the login and nothing else', async () => {
+    expect(await (await fetch(`${base}/auth/methods`)).json()).toEqual({ methods: ['saml'] });
+    const { id, relay, cookie } = await login();
+    const back = await post(samlResponse(id, { groups: [] }), relay, cookie); // a viewer may sign out too
+    const token = decodeURIComponent(back.headers.get('location')!.split('#token=')[1]!);
+    const key = identity.createApiKey(identity.users()[0]!.id).key;
+    const call = async (method: string, path: string, bearer: string): Promise<number> => {
+      const headers = { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' };
+      return (await fetch(`${base}${path}`, { method, headers, ...(method === 'POST' ? { body: '{}' } : {}) })).status;
+    };
+    expect(await call('GET', '/api/v1/me', token)).toBe(200);
+    expect(await call('POST', '/api/v1/logout', token)).toBe(200);
+    expect(await call('GET', '/api/v1/me', token)).toBe(401);
+    expect(await call('POST', '/api/v1/logout', key)).toBe(200);
+    expect(await call('GET', '/api/v1/me', key)).toBe(200);
+  });
+
+  it('sends a person whose sign-in failed back to the sign-in page, without details', async () => {
+    const browser = async (xml: string, relay: string, cookie: string): Promise<string | null> => {
+      const res = await fetch(`${base}/auth/saml/acs`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'text/html,*/*', cookie },
+        body: new URLSearchParams({ SAMLResponse: Buffer.from(xml).toString('base64'), RelayState: relay }),
+      });
+      expect(res.status).toBe(302);
+      return res.headers.get('location');
+    };
+    const { id, relay, cookie } = await login();
+    expect(await browser(samlResponse(id), relay, 'none=1')).toBe('/#sign-in=expired');
+    expect(await browser(samlResponse(id, { sign: 'none' }), relay, cookie)).toBe('/#sign-in=failed');
+    const ok = await login();
+    expect((await post(samlResponse(ok.id), ok.relay, ok.cookie)).status).toBe(302);
+    identity.setDisabled(identity.users()[0]!.id, true);
+    const next = await login();
+    expect(await browser(samlResponse(next.id), next.relay, next.cookie)).toBe('/#sign-in=disabled');
+  });
+
   it('only the browser that started the login can finish it (login CSRF)', async () => {
     const { id, relay, cookie } = await login();
     const xml = samlResponse(id);
     expect((await post(xml, relay)).status).toBe(400);
-    expect((await post(xml, relay, 'uas_sso=other')).status).toBe(400);
+    expect((await post(xml, relay, 'uas_sso_other=1')).status).toBe(400);
     expect((await post(xml, '', cookie)).status).toBe(400);
     expect((await post(xml, relay, cookie)).status).toBe(302);
   });

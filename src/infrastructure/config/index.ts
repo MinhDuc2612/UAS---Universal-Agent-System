@@ -183,7 +183,15 @@ export const UasConfigSchema = z.object({
             orgId: z.string().min(1),
             gpus: z.array(z.string().regex(/^(\d+|(GPU|MIG)-[\w/-]+)$/, 'use an index or a UUID from `nvidia-smi -L`')),
             port: z.number().int().min(1).max(65535),
-            command: z.string().min(1).optional(),
+            command: z
+              .string()
+              .min(1)
+              // The GPU pin and the stop signal reach the `docker` command, not the container.
+              .refine(
+                (c) => !/(^|\/)(docker|podman|nerdctl)$/.test(c),
+                'start the engine program itself, not a container'
+              )
+              .optional(),
             args: z.array(z.string()).optional(),
             modelsDir: z.string().min(1).optional(),
             env: z.record(z.string(), z.string()).optional(),

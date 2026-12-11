@@ -139,15 +139,37 @@ const LOGIN_TTL_MS = 10 * 60_000;
  * finish it. Without it, an attacker could finish their own login in a victim's
  * browser (login CSRF) and collect what the victim then does in that account.
  */
-const SSO_COOKIE = 'uas_sso';
+/** How long running requests may still take when the server stops. */
+const CLOSE_GRACE_MS = 3000;
 
-function ssoCookie(value: string, sameSite: string): string {
-  return `${SSO_COOKIE}=${value}; Path=/auth; HttpOnly; Max-Age=${LOGIN_TTL_MS / 1000}; SameSite=${sameSite}`;
+const SSO_COOKIE = 'uas_sso_';
+
+/** One cookie per login, so two tabs can sign in at the same time. */
+function ssoCookie(login: string, attributes: string, maxAgeS = LOGIN_TTL_MS / 1000): string {
+  return `${SSO_COOKIE}${login}=1; Path=/auth; HttpOnly; Max-Age=${maxAgeS}; ${attributes}`;
 }
 
-/** Does the request carry the login cookie with this value? */
-function hasSsoCookie(req: IncomingMessage, value: string): boolean {
-  return value !== '' && (req.headers.cookie ?? '').split(/;\s*/).includes(`${SSO_COOKIE}=${value}`);
+/** Does the request carry the cookie of this login? */
+function hasSsoCookie(req: IncomingMessage, login: string): boolean {
+  return login !== '' && (req.headers.cookie ?? '').split(/;\s*/).includes(`${SSO_COOKIE}${login}=1`);
+}
+
+/** Lax: the OIDC provider sends the browser back with a top-level GET, which carries Lax cookies. */
+const oidcCookie = (https: boolean): string => `SameSite=Lax${https ? '; Secure' : ''}`;
+/** The SAML IdP sends it back with a cross-site POST: only a None cookie travels, and None needs https. */
+const samlCookie = (https: boolean): string => (https ? 'SameSite=None; Secure' : 'SameSite=Lax');
+
+/** A failed sign-in: back to the dashboard's sign-in page for a person, JSON for a program. */
+function refuseSso(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  why: 'expired' | 'disabled' | 'failed',
+  error: string
+): void {
+  if (!(req.headers.accept ?? '').includes('text/html')) return sendJson(res, status, { error });
+  res.writeHead(302, { location: `/#sign-in=${why}` });
+  res.end();
 }
 
 const execFileAsync = promisify(execFile);
@@ -398,7 +420,7 @@ export class UasApiServer {
         storage: options.runtime.storage,
         root: join(resolveHomeDir(options.runtime.config), 'tenants'),
         audit: options.runtime.audit,
-        engineFor: (org) => options.engines?.endpoint(org),
+        engines: options.engines,
         meter: engineMeter(
           () => options.runtime.modelHub.endpoint(),
           (port) => options.engines?.pid(port)
@@ -464,7 +486,10 @@ export class UasApiServer {
     for (const task of this.tasks.values()) {
       for (const listener of task.listeners) listener({ type: 'done' });
     }
+    // Browsers hold spare connections that never send a request: alone, `close` waits a minute for them.
+    const force = setTimeout(() => this.server.closeAllConnections(), CLOSE_GRACE_MS);
     await new Promise<void>((resolvePromise) => this.server.close(() => resolvePromise()));
+    clearTimeout(force);
   }
 
   /** The base URL once listening (e.g. `http://127.0.0.1:5123`). */
@@ -513,21 +538,28 @@ export class UasApiServer {
     const now = Date.now();
     for (const [state, p] of this.pendingLogins) if (p.expires < now) this.pendingLogins.delete(state);
     if (path === '/auth/login') {
-      const { url: target, pending } = await this.oidc.client.start();
-      this.pendingLogins.set(pending.state, { pending, expires: now + LOGIN_TTL_MS });
-      // Lax: the IdP sends the browser back with a top-level GET, which carries Lax cookies.
-      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(pending.state, 'Lax') });
-      res.end();
+      try {
+        const { url: target, pending } = await this.oidc.client.start();
+        this.pendingLogins.set(pending.state, { pending, expires: now + LOGIN_TTL_MS });
+        const cookie = ssoCookie(pending.state, oidcCookie(this.oidc.client.https));
+        res.writeHead(302, { location: target, 'set-cookie': cookie });
+        res.end();
+      } catch (err) {
+        this.ssoFailed(req, res, 502, err); // the provider does not answer
+      }
       return;
     }
     const state = url.searchParams.get('state') ?? '';
     const code = url.searchParams.get('code') ?? '';
     const entry = hasSsoCookie(req, state) ? this.pendingLogins.get(state) : undefined;
     if (entry !== undefined) this.pendingLogins.delete(state);
-    if (entry === undefined || code === '')
-      return sendJson(res, 400, { error: 'Unknown or expired login; start again at /auth/login' });
+    if (entry === undefined)
+      return refuseSso(req, res, 400, 'expired', 'Unknown or expired login; start again at /auth/login');
     const { client, orgId } = this.oidc;
-    return this.finishSso(res, this.identity, orgId, async () => {
+    const used = ssoCookie(state, oidcCookie(client.https), 0);
+    return this.finishSso(req, res, this.identity, orgId, used, async () => {
+      // The person pressed "Deny", or the provider refused: it sends `error` in place of a code.
+      if (code === '') throw new Error((url.searchParams.get('error') ?? 'no code').slice(0, 200));
       const claims = await client.finish(code, entry.pending);
       return {
         who: {
@@ -559,39 +591,46 @@ export class UasApiServer {
     if (path === '/auth/saml/login') {
       const relay = randomBytes(16).toString('base64url');
       const target = await sso.start(relay);
-      // The IdP sends the browser back with a cross-site POST: only a None cookie travels, and None needs https.
-      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(relay, sso.https ? 'None; Secure' : 'Lax') });
+      res.writeHead(302, { location: target, 'set-cookie': ssoCookie(relay, samlCookie(sso.https)) });
       res.end();
       return;
     }
     const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString('utf8')));
-    if (!hasSsoCookie(req, form['RelayState'] ?? '') || form['SAMLResponse'] === undefined)
-      return sendJson(res, 400, { error: 'Unknown or expired login; start again at /auth/saml/login' });
-    return this.finishSso(res, this.identity, orgId, async () => {
+    const relay = form['RelayState'] ?? '';
+    if (!hasSsoCookie(req, relay) || form['SAMLResponse'] === undefined)
+      return refuseSso(req, res, 400, 'expired', 'Unknown or expired login; start again at /auth/saml/login');
+    return this.finishSso(req, res, this.identity, orgId, ssoCookie(relay, samlCookie(sso.https), 0), async () => {
       const who = await sso.finish(form);
       return { who, role: sso.roleFor(who.groups) };
     });
   }
 
+  private ssoFailed(req: IncomingMessage, res: ServerResponse, status: number, err: unknown): void {
+    this.runtime.audit.record({ action: 'login', target: 'sso', outcome: 'failed', context: { error: String(err) } });
+    const why = err instanceof Error ? err.message : String(err);
+    refuseSso(req, res, status, 'failed', `SSO sign-in failed: ${why}`);
+  }
+
   /** Both SSO protocols end here: verified identity → UAS user → login token → dashboard. */
   private async finishSso(
+    req: IncomingMessage,
     res: ServerResponse,
     identity: IdentityStore,
     orgId: string,
+    usedCookie: string,
     verify: () => Promise<{ who: { issuer: string; subject: string; name?: string; email?: string }; role: Role }>
   ): Promise<void> {
     let token: string;
     try {
       const { who, role } = await verify();
       const user = identity.ssoUser(who, orgId, role);
-      if (user.disabled) return sendJson(res, 403, { error: 'This account is disabled' });
+      if (user.disabled) return refuseSso(req, res, 403, 'disabled', 'This account is disabled');
       token = identity.createLogin(user.id);
     } catch (err) {
-      this.runtime.audit.record({ action: 'login', target: 'sso', outcome: 'failed', context: { error: String(err) } });
-      return sendJson(res, 401, { error: `SSO sign-in failed: ${err instanceof Error ? err.message : String(err)}` });
+      return this.ssoFailed(req, res, 401, err);
     }
     // The fragment never reaches a server log; the dashboard reads it like the local key.
-    res.writeHead(302, { location: `/#token=${encodeURIComponent(token)}` });
+    res.writeHead(302, { location: `/#token=${encodeURIComponent(token)}`, 'set-cookie': usedCookie });
     res.end();
   }
 
@@ -639,6 +678,12 @@ export class UasApiServer {
     if (path === '/health') {
       return sendJson(res, 200, { status: 'ok', uptime: process.uptime() });
     }
+    // Which sign-in buttons the dashboard shows. Public: the caller has no credential yet.
+    if (path === '/auth/methods' && method === 'GET') {
+      const on = { saml: this.saml, oidc: this.oidc };
+      const methods = this.identity === undefined ? [] : (['saml', 'oidc'] as const).filter((m) => on[m] !== undefined);
+      return sendJson(res, 200, { methods });
+    }
     if ((path === '/auth/login' || path === '/auth/callback') && method === 'GET') {
       return this.handleSso(req, res, path, url);
     }
@@ -665,6 +710,12 @@ export class UasApiServer {
         context: { role: principal.user.role, needed },
       });
       return sendJson(res, 403, { error: `Your role (${principal.user.role}) cannot ${needed} here` });
+    }
+
+    // Sign out: ends an SSO login. An API key stays valid until an admin revokes it.
+    if (path === '/api/v1/logout' && method === 'POST') {
+      this.identity?.revokeLogin((req.headers['authorization'] ?? '').slice('Bearer '.length));
+      return sendJson(res, 200, { ok: true });
     }
 
     // IF-005: worker pool + task queue (RBAC `run`; a worker acts only for the user who registered it).
