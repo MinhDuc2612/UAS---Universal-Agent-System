@@ -36,12 +36,17 @@ A model leaves the count only when it has really left the engine:
 | vLLM, `llama-server -m`, and others that cannot unload, started by UAS (`server.engines`) | UAS stops the org's engine. The next call starts it again and waits for it. |
 | The same, not started by UAS | UAS cannot free it. The model still counts, so another model of that org may be refused. |
 
+For LM Studio (0.4 or later) and a llama.cpp router:
+
+- Register a model with the exact name from the engine's own list (`lms ls`). LM Studio also answers to other spellings, but UAS refuses them (400) and tells you the right name: with another spelling, nobody can check that the model is gone.
+- To stop LM Studio, use `lms daemon down`. `lms server stop` stops only the server: the models stay in memory, and UAS cannot see them any more.
+
 How UAS reads the real size:
 
 | Engine | Reading |
 | --- | --- |
 | Ollama | Per model, from `/api/ps`. |
-| Another engine on this machine (vLLM, llama.cpp, LM Studio) | RAM (`ps`) and NVIDIA VRAM (`nvidia-smi`) of the engine's processes, also when the engine runs in a Docker container with a published port (UAS itself then runs on the host, as a user who may use `docker`). One reading per model per minute. It covers the whole engine: UAS subtracts the models it already knows, and measures one new model at a time. |
+| Another engine on this machine (vLLM, llama.cpp, LM Studio) | RAM (`ps`) and NVIDIA VRAM (`nvidia-smi`) of the engine's processes, also when the engine runs in a Docker container with a published port (UAS itself then runs on the host, as a user who may use `docker`). One reading per model per minute. It covers the whole engine: UAS subtracts the models it already knows, and measures one new model at a time. For LM Studio and a llama.cpp router, UAS also subtracts what the program needs with no model loaded (LM Studio: about 1 GB), and skips models that the engine let go by itself. |
 | An engine on another machine, or on an AMD GPU | No reading. |
 
 When there is no reading, only a size from the server operator counts. A model that an org admin registered there is refused (403), because nobody can check the number. The operator registers it with its size (see `endpoint` below).
@@ -151,4 +156,4 @@ UAS also speaks OIDC. With many companies, one broker can be easier than one SAM
 
 6. Test: open `https://<uas-server>/` and press the sign-in button. You go to Keycloak, then to the company's SAML sign-in, then back to UAS with the role from `roleMap`.
 
-This setup was checked end to end with Keycloak 26.8.2: OIDC roles from groups, SAML through the broker, and native SAML; a response signed by an unknown key is refused (`tests/e2e/sso-keycloak.mjs`). Workers were checked across a restart (`tests/e2e/workers-restart.mjs`) and from a second machine, a Docker container (`tests/e2e/workers-docker.mjs`). The real-size check on tenant models was run against a real Ollama (`tests/e2e/tenancy-ollama.mjs`). One engine per org (pin, routing, unload, crash, stop, `kill -9`) was run with real Ollama engines (`tests/e2e/tenant-engines-ollama.mjs`) and real llama.cpp engines (`tests/e2e/tenant-engines-llamacpp.mjs`) on a machine without a GPU. The sign-in button and "Sign out" are tested in a real browser (`dashboard/e2e/sign-in.spec.ts`). Not run here: a real NVIDIA GPU, and LM Studio (its unload call follows its documentation).
+This setup was checked end to end with Keycloak 26.8.2: OIDC roles from groups, SAML through the broker, and native SAML; a response signed by an unknown key is refused (`tests/e2e/sso-keycloak.mjs`). Workers were checked across a restart (`tests/e2e/workers-restart.mjs`) and from a second machine, a Docker container (`tests/e2e/workers-docker.mjs`). The real-size check on tenant models was run against a real Ollama (`tests/e2e/tenancy-ollama.mjs`). One engine per org (pin, routing, unload, crash, stop, `kill -9`) was run with real Ollama engines (`tests/e2e/tenant-engines-ollama.mjs`) and real llama.cpp engines (`tests/e2e/tenant-engines-llamacpp.mjs`) on a machine without a GPU. Unloading and real sizes were run with a real LM Studio on a Mac (the headless `llmster` 0.1.5, `tests/e2e/tenancy-lmstudio.mjs`). The sign-in button and "Sign out" are tested in a real browser (`dashboard/e2e/sign-in.spec.ts`). Not run here: a real NVIDIA GPU.

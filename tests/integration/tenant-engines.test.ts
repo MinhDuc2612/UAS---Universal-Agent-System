@@ -531,7 +531,13 @@ describe('IF-014 a model leaves the count only when it left the engine', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-    return { unload: (name: string) => engineMeter(() => url).unload({ name } as TenantModel), server };
+    const meter = engineMeter(() => url);
+    return {
+      url,
+      unload: (name: string) => meter.unload({ name } as TenantModel),
+      misnamed: (name: string) => meter.misnamed({ name } as TenantModel),
+      server,
+    };
   };
 
   it('Ollama: waits until the model is gone, under any spelling of its name', async () => {
@@ -561,8 +567,32 @@ describe('IF-014 a model leaves the count only when it left the engine', () => {
       const models = Object.entries(instances);
       return { models: models.map(([key, ids]) => ({ key, loaded_instances: ids.map((id) => ({ id })) })) };
     });
+    expect(await studio.misnamed('qwen')).toBeUndefined();
+    // Another spelling works for a chat, but says nothing about what is loaded.
+    for (const name of ['Qwen', 'alibaba/qwen', 'alibaba/Qwen-GGUF/qwen-Q4_K_M.gguf', 'qwen:2']) {
+      expect(await studio.misnamed(name)).toContain('as "qwen"');
+      expect(await studio.unload(name)).toBe(false);
+    }
+    expect(await studio.misnamed('other')).toBe('The model\'s engine does not list a model "other"');
     expect(await studio.unload('qwen')).toBe(true);
     expect(instances).toEqual({ qwen: [], gemma: ['gemma'] });
+    expect(await studio.unload('gemma')).toBe(true);
+    expect(await studio.unload('Qwen')).toBe(true); // nothing is loaded at all
+    // With a second download of one model, LM Studio adds the quantization to both names.
+    delete instances['qwen'];
+    Object.assign(instances, { 'qwen@q4_k_m': ['qwen'], 'qwen@q8_0': [] });
+    expect(await studio.misnamed('qwen')).toContain('as "qwen@q4_k_m" or "qwen@q8_0"');
+    expect(await studio.unload('qwen')).toBe(false);
+
+    const reg = new TenantRegistry({
+      storage: createStorage({ backend: 'memory' }),
+      root,
+      defaults: { vramMb: 9000, memoryMb: 9000, storageMb: 1, maxConcurrent: 4 },
+      meter: engineMeter(() => studio.url),
+    });
+    const id = reg.registerModel('acme', { name: 'qwen', vramMb: 1, memoryMb: 1, sizeKnown: true }, 'op').id;
+    await expect(reg.run('acme', id, async () => 'ok')).rejects.toMatchObject({ status: 400 });
+    expect(reg.usage('acme').loaded).toEqual([]);
     studio.server.close();
 
     const status: Record<string, string> = { a: 'loaded', b: 'loaded' };
@@ -574,6 +604,9 @@ describe('IF-014 a model leaves the count only when it left the engine', () => {
       status[String(body['model'])] = 'unloaded';
       return { success: true };
     });
+    expect(await router.misnamed('a')).toBeUndefined();
+    expect(await router.misnamed('A')).toContain('as "a"');
+    expect(await router.unload('A')).toBe(false);
     expect(await router.unload('a')).toBe(true);
     expect(status).toEqual({ a: 'unloaded', b: 'loaded' });
     router.server.close();
@@ -596,11 +629,52 @@ describe('IF-014 a model leaves the count only when it left the engine', () => {
   });
 });
 
+describe('IF-014 an engine that lets go of models by itself (LM Studio)', () => {
+  it('a size has no part of a dropped model, nor of the program itself', async () => {
+    const MB = 1_048_576;
+    const sizes: Record<string, number> = { big: 5000, small: 700, third: 300 };
+    let held: string[] = [];
+    const server = createHttpServer((req, res) => {
+      const models = Object.keys(sizes).map((key) => ({
+        key,
+        loaded_instances: held.filter((h) => h === key).map((id) => ({ id })),
+      }));
+      const known = req.url === '/api/v1/models';
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(known ? { models } : { error: 'Unexpected endpoint or method.' }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+    const ram = (): number => 1000 + held.reduce((n, h) => n + sizes[h]!, 0); // 1000 MB without a model
+    const reg = new TenantRegistry({
+      storage: createStorage({ backend: 'memory' }),
+      root,
+      defaults: { vramMb: 9000, memoryMb: 9000, storageMb: 1, maxConcurrent: 4 },
+      meter: engineMeter(() => url, undefined, {
+        processMemory: async () => ({ ramBytes: ram() * MB, vramBytes: 0 }),
+        listeningPid: async () => 1,
+        containerMemory: async () => undefined,
+      }),
+    });
+    const call = async (org: string, name: string, after: string[]): Promise<number> => {
+      const { id } = reg.registerModel(org, { name, vramMb: 0, memoryMb: 1 }, 'a');
+      await reg.run(org, id, async () => (held = after));
+      return reg.model(org, id).memoryMb;
+    };
+    expect(await call('globex', 'big', ['big'])).toBe(5000);
+    expect(await call('acme', 'small', ['small'])).toBe(700); // `big` was dropped to load it
+    expect(await call('initech', 'third', ['small', 'third'])).toBe(300);
+    expect(await call('umbrella', 'big', [])).toBe(1); // gone before the reading: the size stays unknown
+    server.close();
+  });
+});
+
 describe('IF-014 a tenant can switch models inside its cap', () => {
   it('frees its own idle models (least recently used first), never a busy one', async () => {
     const unloaded: string[] = [];
     let stuck: string | undefined;
     const meter: ModelMeter = {
+      misnamed: async () => undefined,
       readable: async () => 'each',
       measure: async () => undefined,
       unload: async (m) => m.name !== stuck && unloaded.push(m.name) > 0,

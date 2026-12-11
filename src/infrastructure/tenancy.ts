@@ -346,7 +346,13 @@ export class TenantRegistry {
         throw new TenantError(err.message, 503);
       });
     }
-    if (m.sizeKnown === true || this.o.meter === undefined) return undefined;
+    if (this.o.meter === undefined) return undefined;
+    const misnamed = await this.o.meter.misnamed(m);
+    if (misnamed !== undefined) {
+      neverLoaded();
+      throw new TenantError(misnamed, 400);
+    }
+    if (m.sizeKnown === true) return undefined;
     const how = await this.o.meter.readable(m);
     if (how === 'no') {
       neverLoaded();
@@ -382,7 +388,8 @@ export class TenantRegistry {
    */
   private async checkRealSize(tenant: string, m: TenantModel): Promise<void> {
     const read = await this.o.meter?.measure(m).catch(() => undefined);
-    const others = read?.wholeEngine === true ? this.othersOnEngine(tenant, m) : { vramMb: 0, memoryMb: 0 };
+    const others =
+      read?.includes === undefined ? { vramMb: 0, memoryMb: 0 } : this.othersOnEngine(tenant, m, read.includes);
     if (read === undefined || others === undefined) return;
     const real = { vramMb: read.vramMb - others.vramMb, memoryMb: read.memoryMb - others.memoryMb };
     if (real.vramMb <= 0 && real.memoryMb <= 0) return;
@@ -414,12 +421,16 @@ export class TenantRegistry {
    * tenant has one there whose real size is not known: one tenant must not pay for
    * another's under-declared model. The same model name is the same memory.
    */
-  private othersOnEngine(tenant: string, m: TenantModel): { vramMb: number; memoryMb: number } | undefined {
+  private othersOnEngine(
+    tenant: string,
+    m: TenantModel,
+    includes: (name: string) => boolean = () => true
+  ): { vramMb: number; memoryMb: number } | undefined {
     const byName = new Map<string, TenantModel>();
     for (const x of this.onEngine(m.endpoint)) {
       if (x.m.name === m.name) continue;
       if (x.tenant !== tenant && x.m.sizeKnown !== true) return undefined;
-      byName.set(x.m.name, x.m);
+      if (includes(x.m.name)) byName.set(x.m.name, x.m);
     }
     const sum = { vramMb: 0, memoryMb: 0 };
     for (const x of byName.values()) {
@@ -498,8 +509,12 @@ function checkEndpoint(url: string): string {
 export interface ModelMeter {
   /** What the engine's size readings cover: each model, only the engine as a whole, or nothing. */
   readable(model: TenantModel): Promise<'each' | 'whole' | 'no'>;
-  /** `wholeEngine`: the reading is for everything the engine holds, not only this model. */
-  measure(model: TenantModel): Promise<{ vramMb: number; memoryMb: number; wholeEngine?: boolean } | undefined>;
+  /** With `includes`, the reading is for everything the engine holds: it tells whether a model is part of that. */
+  measure(
+    model: TenantModel
+  ): Promise<{ vramMb: number; memoryMb: number; includes?: (name: string) => boolean } | undefined>;
+  /** Why calls must not use the model's name: its engine lists it under another one, or not at all. */
+  misnamed(model: TenantModel): Promise<string | undefined>;
   /** True only when the engine no longer holds the model. */
   unload(model: TenantModel): Promise<boolean>;
 }
@@ -578,7 +593,8 @@ function isThisMachine(host: string): boolean {
  * - Others (vLLM, llama.cpp, LM Studio, ...) on this machine: the RAM and NVIDIA
  *   VRAM of the engine's processes, for the whole engine: the process UAS started
  *   (`pidOf`), the Docker container that publishes the port, or the process that
- *   listens on it. A llama.cpp router and LM Studio can unload; the rest cannot.
+ *   listens on it. A llama.cpp router and LM Studio can unload, and list what they
+ *   hold, so the program's own memory can be told from the models; the rest cannot.
  * An engine on another machine that is not Ollama gives no reading.
  */
 export function engineMeter(
@@ -593,6 +609,8 @@ export function engineMeter(
   const base = (m: TenantModel): string | undefined => (m.endpoint ?? endpoint())?.replace(/\/v1$/, '');
   const MB = 1_048_576;
   const lastRead = new Map<string, number>();
+  /** What an engine's program needs with no model loaded (LM Studio: about 1 GB). No model is charged for it. */
+  const idle = new Map<string, ProcessMemory>();
 
   const inOllama = (list: ModelList['models'], m: TenantModel) =>
     list?.find((x) => [x.name, x.model].some((n) => n !== undefined && ollamaName(n) === ollamaName(m.name)));
@@ -609,13 +627,54 @@ export function engineMeter(
     return pid === undefined ? undefined : read.processMemory(pid);
   };
 
+  /**
+   * LM Studio and a llama.cpp router list every model they have: what they hold of
+   * each one (nothing = not loaded), and how to free it.
+   */
+  const inventory = async (
+    b: string
+  ): Promise<{ models: Map<string, string[]>; free: (id: string) => Promise<unknown> } | undefined> => {
+    const reply = await ask(`${b}/api/v1/models`);
+    if (typeof reply !== 'object') return undefined;
+    const studio = listOf(reply, 'models');
+    if (studio !== undefined) {
+      // One model can be loaded several times, also under a name of its own.
+      const models = new Map(studio.map((x) => [x.key ?? '', (x.loaded_instances ?? []).map((i) => i.id)]));
+      return { models, free: (id) => ask(`${b}/api/v1/models/unload`, { instance_id: id }) };
+    }
+    const routed = listOf(await ask(`${b}/models`), 'data');
+    if (routed?.some((x) => x.status !== undefined) !== true) return undefined;
+    const models = new Map(routed.map((x) => [x.id ?? '', x.status?.value === 'unloaded' ? [] : [x.id ?? '']]));
+    return { models, free: (id) => ask(`${b}/models/unload`, { model: id }) };
+  };
+
   return {
+    // LM Studio answers to many spellings of a name (other case, `publisher/name`, the file path)
+    // but lists one. With any other, nobody could tell later whether the model is still loaded.
+    async misnamed(m) {
+      const b = base(m);
+      const list = b === undefined ? undefined : await inventory(b);
+      if (list === undefined || list.models.has(m.name)) return undefined;
+      const stem = (key: string): string => key.toLowerCase().replace(/^.*\//, '').replace(/@.*$/, '');
+      const same = [...list.models].filter(
+        ([k, held]) => held.includes(m.name) || (stem(k) !== '' && m.name.toLowerCase().includes(stem(k)))
+      );
+      const names = same.map(([k]) => `"${k}"`).join(' or ');
+      return names === ''
+        ? `The model's engine does not list a model "${m.name}"`
+        : `The model's engine lists "${m.name}" as ${names}. Register it with that exact name.`;
+    },
+
     async readable(m) {
       const b = base(m);
       const ps = b === undefined ? undefined : await ask(`${b}/api/ps`);
       // Without an answer there is nothing to measure: the call itself reports that the engine is down.
       if (b === undefined || typeof ps !== 'object' || listOf(ps, 'models') !== undefined) return 'each';
-      return (await engineMemory(b)) === undefined ? 'no' : 'whole';
+      const used = await engineMemory(b);
+      if (used === undefined) return 'no';
+      const list = await inventory(b);
+      if (list !== undefined && [...list.models.values()].every((h) => h.length === 0)) idle.set(b, used);
+      return 'whole';
     },
 
     async measure(m) {
@@ -630,10 +689,18 @@ export function engineMeter(
         return { vramMb: Math.ceil(vram / MB), memoryMb: Math.ceil((p.size - vram) / MB) };
       }
       if (m.sizeKnown === true && Date.now() - (lastRead.get(m.id) ?? 0) < PROCESS_READ_EVERY_MS) return undefined;
+      // These engines also let go of a model by themselves: to load the next one, or after an idle time.
+      const list = await inventory(b);
+      if (list?.models.get(m.name)?.length === 0) return undefined;
       lastRead.set(m.id, Date.now());
       const used = await engineMemory(b);
       if (used === undefined) return undefined;
-      return { vramMb: Math.ceil(used.vramBytes / MB), memoryMb: Math.ceil(used.ramBytes / MB), wholeEngine: true };
+      const own = idle.get(b);
+      return {
+        vramMb: Math.ceil((used.vramBytes - (own?.vramBytes ?? 0)) / MB),
+        memoryMb: Math.ceil((used.ramBytes - (own?.ramBytes ?? 0)) / MB),
+        includes: (name) => list?.models.get(name)?.length !== 0,
+      };
     },
 
     async unload(m) {
@@ -652,27 +719,13 @@ export function engineMeter(
         });
       }
 
-      // LM Studio: one model can be loaded several times.
-      const instances = async (): Promise<{ id: string }[] | undefined> =>
-        listOf(await ask(`${b}/api/v1/models`), 'models')
-          ?.filter((x) => x.key === m.name || x.loaded_instances?.some((i) => i.id === m.name))
-          .flatMap((x) => x.loaded_instances ?? []);
-      const open = await instances();
-      if (open !== undefined) {
-        for (const i of open) await ask(`${b}/api/v1/models/unload`, { instance_id: i.id });
-        return until(async () => (await instances())?.length === 0);
-      }
-
-      // A llama.cpp router gives every model a status.
-      const routed = async (): Promise<string | undefined> => {
-        const data = listOf(await ask(`${b}/models`), 'data');
-        if (data?.some((x) => x.status !== undefined) !== true) return undefined;
-        return data.find((x) => x.id === m.name)?.status?.value ?? 'unloaded';
-      };
-      const status = await routed();
-      if (status !== undefined) {
-        if (status !== 'unloaded') await ask(`${b}/models/unload`, { model: m.name });
-        return until(async () => (await routed()) === 'unloaded');
+      const list = await inventory(b);
+      if (list !== undefined) {
+        const held = list.models.get(m.name);
+        // The engine's name for it has changed, so any loaded model could be this one.
+        if (held === undefined) return [...list.models.values()].every((h) => h.length === 0);
+        for (const id of held) await list.free(id);
+        return until(async () => (await inventory(b))?.models.get(m.name)?.length === 0);
       }
 
       // vLLM lists exactly the models it holds. Others accept any name, so their list proves nothing.
