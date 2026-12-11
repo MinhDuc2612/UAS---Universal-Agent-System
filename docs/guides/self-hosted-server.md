@@ -41,7 +41,7 @@ How UAS reads the real size:
 | Engine | Reading |
 | --- | --- |
 | Ollama | Per model, from `/api/ps`. |
-| Another engine on this machine (vLLM, llama.cpp, LM Studio) | RAM (`ps`) and NVIDIA VRAM (`nvidia-smi`) of the engine's processes, also when the engine runs in a Docker container with a published port. One reading per model per minute. It covers the whole engine: UAS subtracts the models it already knows, and measures one new model at a time. |
+| Another engine on this machine (vLLM, llama.cpp, LM Studio) | RAM (`ps`) and NVIDIA VRAM (`nvidia-smi`) of the engine's processes, also when the engine runs in a Docker container with a published port (UAS itself then runs on the host, as a user who may use `docker`). One reading per model per minute. It covers the whole engine: UAS subtracts the models it already knows, and measures one new model at a time. |
 | An engine on another machine, or on an AMD GPU | No reading. |
 
 When there is no reading, only a size from the server operator counts. A model that an org admin registered there is refused (403), because nobody can check the number. The operator registers it with its size (see `endpoint` below).
@@ -65,9 +65,9 @@ On one shared engine this is accounting, not GPU partitioning. For orgs that mus
 - Every 30 seconds UAS compares the pins with `nvidia-smi`. An engine on a card that is not its own is stopped until you fix the config and restart the server. Another program on an org's card is reported once. Both are in the audit log (`tenant.engine.gpu`).
 - All models of that org run on its engine. Download them there: `OLLAMA_HOST=127.0.0.1:11435 ollama pull <model>`.
 - Two orgs on one GPU or one port are a config error.
-- Another engine: set `command` and `args`, for example `"command": "vllm", "args": ["serve", "<model>", "--port", "8001"]` with `"port": 8001`. Use `env` for more variables (`HF_HOME`). The engine does not get the server's own environment, so the server's secrets stay out of it.
+- Another engine: set `command` and `args`, for example `"command": "vllm", "args": ["serve", "<model>", "--port", "8001"]` with `"port": 8001`. Use `env` for more variables (`HF_HOME`). The engine gets only `PATH`, `HOME` and `LD_LIBRARY_PATH` from the server's own environment, so the server's secrets stay out of it.
 - The engine program must be on the same machine as UAS (Linux or macOS). `docker`, `podman` and `nerdctl` are refused as `command`: the GPU pin does not reach into a container. The UAS Docker image has no engine: there, run one engine container per org (`docker run --gpus device=GPU-<uuid> ...`) and use `endpoint` (below).
-- If you put UAS and an engine into one container, start it with `--gpus all --pid=host`. Without `--pid=host` UAS cannot see which process uses which GPU; it says so in its log.
+- If you put UAS and an engine into one container, start it with `--gpus all --pid=host`. Without `--pid=host` UAS cannot see which process uses which GPU; it says so in its log. The image also needs the `ps` command.
 
 **Also limit the shared engine.** An Ollama that you started yourself sees every GPU. Start it with `CUDA_VISIBLE_DEVICES` set to the cards that no org owns (`-1` = no GPU), or stop it.
 

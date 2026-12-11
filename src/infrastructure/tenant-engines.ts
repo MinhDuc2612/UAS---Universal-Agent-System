@@ -226,7 +226,11 @@ export class TenantEngines {
       killGroup(child, 'SIGKILL'); // model processes left behind would keep the GPU memory
       if (this.closed || e.asleep || e.fault !== undefined) return;
       if (Date.now() - started > MAX_DELAY_MS) e.delayMs = this.firstDelay;
-      this.failed(e, `${reason}. ${tail.trim()}`);
+      // Its last words may still be in the pipe. Not longer: a process that left the group can hold the pipe open.
+      const said = new Promise<void>((r) => child.stderr!.once('close', () => r()));
+      void Promise.race([said, sleep(500)]).then(() => {
+        if (turn === e.turn) this.failed(e, `${reason}. ${tail.trim()}`);
+      });
     };
     child.once('error', (err) => ended(err.message));
     child.once('exit', (code, signal) => ended(signal ?? `exit code ${code}`));
@@ -303,6 +307,8 @@ function answers(port: number): Promise<boolean> {
 function engineEnv(c: TenantEngineConfig): Record<string, string> {
   return minimalEnv({
     ...(process.env.HOME !== undefined ? { HOME: process.env.HOME } : {}),
+    // GPU and engine libraries outside the standard folders.
+    ...(process.env.LD_LIBRARY_PATH !== undefined ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
     ...(c.env ?? {}),
     ...(c.modelsDir !== undefined ? { OLLAMA_MODELS: c.modelsDir } : {}),
     OLLAMA_HOST: `127.0.0.1:${c.port}`,

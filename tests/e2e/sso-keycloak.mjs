@@ -454,7 +454,10 @@ try {
   };
   await useSaml(saml);
   const native = { start: '/auth/saml/login' };
+  const offered = (await api('/auth/methods', '')).json.methods;
+  check(offered?.join() === 'saml', `B3 native SAML: the dashboard is told to offer it (${offered})`);
   const ids = [];
+  let last;
   for (const [name, role] of [
     ['carol', 'admin'],
     ['erin', 'viewer'],
@@ -463,6 +466,7 @@ try {
     const r = await browserLogin(name, `${name}-pw`, native);
     if (r.error) log('trail', r.trail.join(' -> '));
     const u = r.token ? await me(r.token) : undefined;
+    last = r.token;
     ids.push(u?.id);
     check(
       u?.role === role &&
@@ -475,6 +479,8 @@ try {
     );
   }
   check(ids[0] !== undefined && ids[0] === ids[2], 'B3 native SAML: the second sign-in is the same user');
+  await api('/api/v1/logout', last, { method: 'POST', body: '{}' });
+  check((await api('/api/v1/me', last)).status === 401, 'B3 native SAML: after "Sign out" the login is dead');
   const metadata = await (await fetch(`${BASE}/auth/saml/metadata`)).text();
   check(metadata.includes(saml.issuer) && metadata.includes(saml.callbackUrl), 'B3 native SAML: SP metadata is served');
   // The same real response, checked with the certificate of another realm: must be refused.

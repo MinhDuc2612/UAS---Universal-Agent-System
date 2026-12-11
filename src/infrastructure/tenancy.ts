@@ -525,7 +525,7 @@ interface ModelList {
 }
 
 /** One request to an engine: its JSON (`{}` for an error or another format), 'refused' when nothing listens, undefined without an answer. */
-async function ask(url: string, post?: unknown): Promise<ModelList | 'refused' | undefined> {
+async function ask(url: string, post?: unknown, again = true): Promise<ModelList | 'refused' | undefined> {
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(5000),
@@ -536,7 +536,11 @@ async function ask(url: string, post?: unknown): Promise<ModelList | 'refused' |
     const body: unknown = await res.json().catch(() => undefined);
     return res.ok && typeof body === 'object' && body !== null ? body : {};
   } catch (err) {
-    return (err as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED' ? 'refused' : undefined;
+    const code = (err as { cause?: { code?: string } }).cause?.code ?? '';
+    if (code === 'ECONNREFUSED') return 'refused';
+    // A kept-open connection to an engine that has ended since: only a new one tells whether it still runs.
+    if (again && ['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code)) return ask(url, post, false);
+    return undefined;
   }
 }
 

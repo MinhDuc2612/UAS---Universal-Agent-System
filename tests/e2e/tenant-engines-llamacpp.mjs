@@ -15,6 +15,7 @@ import { engineMeter, openAiForwarder, TenantRegistry } from '../../dist/src/inf
 import { TenantEngines } from '../../dist/src/infrastructure/tenant-engines.js';
 
 const LLAMA = '/app/llama-server';
+process.env.LD_LIBRARY_PATH = '/app'; // this image keeps its libraries there; UAS passes the path on
 const ROUTER = 'http://127.0.0.1:11602';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
