@@ -9,6 +9,7 @@
  * - `chat` — one turn, exit 0, prints the reply
  * - `memory` — add / list / search / show
  * - `status` — prints cwd, providers, session/task counts
+ * - `statusline` — one line: sessions, running tasks, open work items
  * - `doctor` — exit 0 when checks pass, prints ✓ lines
  *
  * NO network, NO live keys — the inference engine is a mock. `doctor` runs
@@ -19,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRuntime, type UasRuntime } from '../../../src/runtime/factory.js';
+import { WorkItems } from '../../../src/runtime/work-items.js';
 import { createStorage } from '../../../src/runtime/storage/index.js';
 import { loadConfig } from '../../../src/infrastructure/config/index.js';
 import { createCli, type CliContext } from '../../../src/control/cli/index.js';
@@ -125,6 +127,36 @@ describe('CC-001 integration: uas CLI commands', () => {
     expect(text).toContain('providers:');
     expect(text).toContain('sessions:');
     expect(text).toContain('tasks:');
+  });
+
+  it('statusline: one line with session, running-task, and work-item counts, exit 0', async () => {
+    // Seed one session, one running task, one open work item.
+    runtime.sessions.createSession();
+    const now = Date.now();
+    runtime.tasks.createTask({
+      id: 'task-running',
+      title: 'running',
+      state: 'executing',
+      createdAt: now,
+      updatedAt: now,
+      history: [{ from: 'created', to: 'executing', at: now }],
+    });
+    // Verifying is still running; completed is not.
+    for (const state of ['verifying', 'completed'] as const)
+      runtime.tasks.createTask({
+        id: `task-${state}`,
+        title: state,
+        state,
+        createdAt: now,
+        updatedAt: now,
+        history: [],
+      });
+    new WorkItems(runtime.storage).upsert({ title: 'open item' });
+
+    const code = await cli.execute('statusline', [], ctxFor(runtime, root, captured));
+    expect(code).toBe(0);
+    expect(captured.out).toHaveLength(1);
+    expect(captured.out[0]).toBe('UAS \u00b7 1 session \u00b7 2 running \u00b7 1 work item');
   });
 
   it('doctor: all checks pass, exit 0, prints ✓ lines (temp config, no ~/.uas)', async () => {

@@ -36,6 +36,8 @@ import { mcpCommand } from './commands/mcp.js';
 import { workCommand } from './commands/work.js';
 import { sessionCommand } from './commands/session.js';
 import { feedbackCommand } from './commands/feedback.js';
+import { welcomeCommand } from './commands/welcome.js';
+import { statuslineCommand } from './commands/statusline.js';
 import { connectCommand } from './commands/connect.js';
 import { serveCommand } from './commands/serve.js';
 import { backupCommand, restoreCommand, syncCommand } from './commands/offline.js';
@@ -213,6 +215,8 @@ export function createCli(): UasCli {
     .register(workCommand)
     .register(sessionCommand)
     .register(feedbackCommand)
+    .register(welcomeCommand)
+    .register(statuslineCommand)
     .register(modelsCommand)
     .register(knowledgeCommand)
     .register(promptsCommand)

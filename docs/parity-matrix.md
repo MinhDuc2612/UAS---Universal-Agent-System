@@ -136,14 +136,14 @@
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
 | Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ views + keyed `uas serve` + hardware detect (NVIDIA / AMD / Apple / Moore Threads), Resources/Doctor/Cost cards, approval-once gate, provider state, stale banner; advanced views (UASplan CC-004–CC-009: saved agents, routing edit, project/worktrees, workflows with gates, memory vault, run monitor, permissions) | `tests/integration/control/dashboard.test.ts` + `tests/integration/control/dashboard-advanced.test.ts` + `tests/integration/interop/approvals.test.ts` + `dashboard/src/**/*.test.ts(x)` + `dashboard/e2e/` (Playwright) |
-| Status line | `docs/STATUSLINE.md` | CC-017 | — (Qwen job 3 in `memory.md`) | ⬜ | — |
+| Status line | `docs/STATUSLINE.md` | CC-017 | `src/control/cli/commands/statusline.ts` (`uas statusline`) | ✅ | `tests/integration/control/cli.test.ts` |
 | Control pane | `scripts/control-pane.js` | CC-002, CC-013 | dashboard (`uas serve`): Work items card + `GET /api/v1/work-items` (admins only: one shared list) | ✅ | `tests/integration/control/dashboard-advanced.test.ts` + `dashboard/src/views/Views.test.tsx` |
 | Work items | `scripts/work-items.js` | CC-013 | `src/runtime/work-items.ts`, `uas work list/show/add/close/claim/sync-github` (open PRs + issues via `gh`; gone ones close), count in `uas status`. ECC `verify` (harness doc check) not carried over | ✅ | `tests/unit/runtime/work-items.test.ts` |
 | Session inspect | `scripts/session-inspect.js` | CC-014 | `uas session list` / `uas session inspect <id or latest> [--json]`: messages per role, tool calls, failures, task, last text. ECC's dmux-plan, Claude-history and `skills:*` targets are ECC-only sources | ✅ | `tests/unit/runtime/session-inspect.test.ts` |
 | Doctor | `scripts/doctor.js` | CC-001 | `src/control/cli/commands/doctor.ts` (`uas doctor`) | ✅ | `tests/integration/control/cli.test.ts` |
 | Profile | `scripts/profile.js` | CC-016 | `uas ecc profile show/preview/explain` (read-only) | ✅ | `tests/parity/manifests.test.ts` |
 | Feedback | `scripts/feedback.js` | CC-018 | `src/control/cli/commands/feedback.ts` (`uas feedback [--json]`) | ✅ | `tests/unit/control/feedback.test.ts` |
-| Welcome | `scripts/welcome.js` | CC-019 | — (Qwen job 2 in `memory.md`) | ⬜ | — |
+| Welcome | `scripts/welcome.js` | CC-019 | `src/control/cli/commands/welcome.ts` (`uas welcome [--action installed\|updated\|configured] [--json]`) | ✅ | `tests/unit/control/welcome.test.ts` |
 | Install | `scripts/install-guided.js`, `install.sh` | CC-015 | `uas connect` with no tool = the guided list (tools + the settings files the project has); `uas connect cursor,codex` sets up several; `--dry-run` shows the change. Hook profile: `ecc.hookProfile` | ✅ | `tests/integration/interop/coding-tools.test.ts` |
 
 ---
@@ -201,10 +201,10 @@
 | Security & Governance | 11 | 11 | 0 | 0 | 0 | 0 |
 | Infrastructure | 7 | 6 | 0 | 0 | 1 | 0 |
 | Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
-| Control Center | 11 | 9 | 0 | 0 | 2 | 0 |
+| Control Center | 11 | 11 | 0 | 0 | 0 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 7 | 0 | 0 | 0 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **92** | **2** | **0** | **9** | **0** |
+| **Total** | **103** | **94** | **2** | **0** | **7** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
