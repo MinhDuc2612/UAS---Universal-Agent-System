@@ -71,6 +71,47 @@ function sha256(content: string): string {
 }
 
 /** Resolve the git HEAD of a directory, or undefined when not a git repo. */
+/** ECC hook profiles (`ECC_HOOK_PROFILE`): which hooks `run-with-flags.js` runs. */
+export const ECC_HOOK_PROFILES = ['minimal', 'standard', 'strict'] as const;
+export type EccHookProfile = (typeof ECC_HOOK_PROFILES)[number];
+
+/** What ECC's own plugin manifest says about itself. */
+export interface EccManifest {
+  readonly name: string;
+  readonly version: string;
+  /** `userConfig.hooks_enabled` default. UAS keeps its own `ecc.hooks` (off by default). */
+  readonly hooksEnabled: boolean;
+  /** `userConfig.hook_profile` default; an unknown value is `standard`, as in ECC. */
+  readonly hookProfile: EccHookProfile;
+}
+
+/** Read ECC's plugin manifest: `.claude-plugin/plugin.json`, else `plugins/ecc/plugin.json`. */
+export function eccManifest(rootDir: string): EccManifest | undefined {
+  for (const rel of ['.claude-plugin/plugin.json', 'plugins/ecc/plugin.json']) {
+    const path = join(rootDir, rel);
+    if (!existsSync(path)) continue;
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+        name?: unknown;
+        version?: unknown;
+        userConfig?: { hooks_enabled?: { default?: unknown }; hook_profile?: { default?: unknown } };
+      };
+      const profile = raw.userConfig?.hook_profile?.default;
+      return {
+        name: typeof raw.name === 'string' ? raw.name : 'ecc',
+        version: typeof raw.version === 'string' ? raw.version : 'unknown',
+        hooksEnabled: raw.userConfig?.hooks_enabled?.default !== false,
+        hookProfile: (ECC_HOOK_PROFILES as readonly unknown[]).includes(profile)
+          ? (profile as EccHookProfile)
+          : 'standard',
+      };
+    } catch {
+      return undefined; // a broken manifest: no version info, nothing else changes
+    }
+  }
+  return undefined;
+}
+
 export function gitHead(rootDir: string): string | undefined {
   try {
     return execFileSync('git', ['--no-pager', 'rev-parse', 'HEAD'], {
@@ -326,7 +367,8 @@ export class EccAdapter implements CapabilityAdapter {
 
   private version(rootDir: string): string {
     if (this.opts.sourceVersion) return this.opts.sourceVersion;
-    if (this.versionCache === undefined) this.versionCache = gitHead(rootDir) ?? 'unknown';
+    if (this.versionCache === undefined)
+      this.versionCache = gitHead(rootDir) ?? eccManifest(rootDir)?.version ?? 'unknown';
     return this.versionCache;
   }
 

@@ -5,7 +5,7 @@ import { ModelsView } from './ModelsView';
 import { SessionsView } from './SessionsView';
 import { StatusView } from './StatusView';
 import { ResourcesCard } from './ResourcesCard';
-import { ApprovalsCard } from './StatusCards';
+import { ApprovalsCard, WorkItemsCard } from './StatusCards';
 import { App } from '../App';
 
 const APPROVAL = {
@@ -122,6 +122,43 @@ describe('StatusView', () => {
     expect(screen.getByText('/tmp/uas')).toBeInTheDocument();
     // Every action shows its CLI command (v3 rule 1).
     expect(screen.getByText('uas status')).toBeInTheDocument();
+  });
+});
+
+describe('WorkItemsCard', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }))
+    );
+
+  it('lists open work items with a link and the owner', async () => {
+    reply(200, {
+      workItems: [
+        {
+          id: 'o/r#7',
+          title: 'Fix it',
+          status: 'open',
+          source: 'github-pr',
+          url: 'https://github.com/o/r/pull/7',
+          updatedAt: '',
+        },
+        { id: 'w1', title: 'Docs', status: 'in-progress', source: 'manual', owner: 'qwen', updatedAt: '' },
+        { id: 'w2', title: 'Old', status: 'done', source: 'manual', updatedAt: '' },
+      ],
+    });
+    render(<WorkItemsCard />);
+    expect(await screen.findByText('Work items 2 open')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Fix it' })).toHaveAttribute('href', 'https://github.com/o/r/pull/7');
+    expect(screen.getByText(/\(qwen\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/Old/)).not.toBeInTheDocument();
+  });
+
+  it('is hidden for a user who is not an admin', async () => {
+    reply(403, { error: 'Your role (member) cannot admin here' });
+    const { container } = render(<WorkItemsCard />);
+    await vi.waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 });
 

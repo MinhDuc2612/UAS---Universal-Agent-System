@@ -38,6 +38,7 @@ import type {
   StatusInfo,
   TraceEvent,
   UasId,
+  WorkItem,
   Workflow,
   WorkflowSpec,
 } from './types';
@@ -156,6 +157,9 @@ export const api = {
   },
   models(): Promise<{ models: readonly ModelInfo[] }> {
     return get('/api/v1/models');
+  },
+  workItems(): Promise<{ workItems: readonly WorkItem[] }> {
+    return get('/api/v1/work-items');
   },
   sessions(): Promise<{ sessions: readonly SessionSummary[] }> {
     return get('/api/v1/sessions');

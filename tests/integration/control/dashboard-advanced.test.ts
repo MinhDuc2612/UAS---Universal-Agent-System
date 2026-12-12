@@ -10,6 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { WorkItems } from '../../../src/runtime/work-items.js';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatRequest } from '../../../src/intelligence/providers/interface.js';
@@ -320,5 +321,15 @@ describe('CC-009 runs + permissions', () => {
     const runtime = (perms['layers'] as Json[]).find((l) => l['name'] === 'runtime');
     expect(runtime?.['rules'].map((r: Json) => r['name'])).toContain('allow-files');
     expect(perms['protectedConfigs']).toContain('package.json');
+  });
+});
+
+describe('ECC control pane: work items', () => {
+  it('serves the work items of `uas work`', async () => {
+    const h = await start();
+    new WorkItems(h.runtime.storage).upsert({ title: 'Write the docs', owner: 'qwen' });
+    const { status, json } = await call(h, 'GET', '/api/v1/work-items');
+    expect(status).toBe(200);
+    expect(json['workItems']).toMatchObject([{ id: 'w1', title: 'Write the docs', status: 'open', owner: 'qwen' }]);
   });
 });

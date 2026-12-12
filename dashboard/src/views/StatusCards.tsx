@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { ApprovalDecision, CostInfo, DoctorCheck, PendingApproval } from '../api/types';
+import type { ApprovalDecision, CostInfo, DoctorCheck, PendingApproval, WorkItem } from '../api/types';
 import { isLocked, lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 
@@ -115,6 +115,43 @@ export function DoctorCard() {
       )}
       <div className="cli-hint">
         <span className="prompt">$</span> uas doctor
+      </div>
+    </div>
+  );
+}
+
+const loadWork = () => api.workItems();
+const DONE = new Set(['done', 'closed', 'cancelled']);
+
+/**
+ * Work items card (ECC control pane parity): the open items of `uas work`.
+ * Hidden for a user who is not an admin (the list is shared by the server).
+ */
+export function WorkItemsCard() {
+  const { data, error } = useLoad(loadWork);
+  if (error?.startsWith('UAS API 403')) return null;
+  const open: readonly WorkItem[] = (data?.workItems ?? []).filter((w) => !DONE.has(w.status));
+  return (
+    <div className="card">
+      <h2>Work items {data !== null ? `${open.length} open` : ''}</h2>
+      {error !== null ? (
+        <p className="state error">Failed to load work items: {error}</p>
+      ) : data === null ? (
+        <p className="state">Loading work items…</p>
+      ) : open.length === 0 ? (
+        <p className="state">No open work items.</p>
+      ) : (
+        <ul className="mono">
+          {open.map((w) => (
+            <li key={w.id}>
+              {w.id} · {w.status} · {w.url !== undefined ? <a href={w.url}>{w.title}</a> : w.title}
+              {w.owner !== undefined ? ` (${w.owner})` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="cli-hint">
+        <span className="prompt">$</span> uas work list
       </div>
     </div>
   );

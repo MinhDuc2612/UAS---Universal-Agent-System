@@ -222,6 +222,25 @@ describe('IP-005..IP-009: uas connect', () => {
     for (const part of ['uas', '"mcp"', '"--model"', '"m1"', '"--allow-edits"']) expect(text).toContain(part);
   });
 
+  it('guided: lists the tools; several at once; --dry-run writes nothing', async () => {
+    await writeFile(join(root, '.mcp.json'), '{}');
+    const menu = await run();
+    expect(menu.code).toBe(0);
+    expect(menu.text).toMatch(/claude-code\s+Claude Code\s+\(this project has \.mcp\.json\)/);
+    expect(menu.text).toContain('codex');
+
+    const preview = await run('cursor,codex', '--dry-run');
+    expect(preview.code).toBe(0);
+    expect(preview.text).toContain('Cursor: would write');
+    expect(preview.text).toContain('[mcp_servers.uas]');
+    expect(existsSync(join(root, CODING_TOOLS['cursor']!.files[0]!))).toBe(false);
+
+    expect((await run('cursor,codex')).code).toBe(0);
+    expect(existsSync(join(root, CODING_TOOLS['cursor']!.files[0]!))).toBe(true);
+    expect(existsSync(join(root, CODING_TOOLS['codex']!.files[0]!))).toBe(true);
+    expect((await run('cursor,nope')).code).toBe(2);
+  });
+
   it('tells that OpenCode cannot ask, and refuses an unknown tool', async () => {
     expect((await run('opencode')).text).toContain('uas connect opencode --allow-edits');
     expect(await run('toString')).toMatchObject({ code: 2, text: expect.stringContaining('Unknown tool') });

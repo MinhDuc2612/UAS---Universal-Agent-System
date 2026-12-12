@@ -64,6 +64,7 @@ import {
 } from '../../security/identity.js';
 import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import type { SamlSso } from '../../security/saml.js';
+import { WorkItems } from '../../runtime/work-items.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
 import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
@@ -854,6 +855,11 @@ export class UasApiServer {
         gaps: this.runtime.compat.gaps(),
         summary: this.runtime.compat.summary(),
       });
+    }
+
+    // ECC control pane parity: the work items of `uas work` (admins only: one shared list).
+    if (path === '/api/v1/work-items' && method === 'GET') {
+      return sendJson(res, 200, { workItems: new WorkItems(this.runtime.storage).list() });
     }
 
     if (path === '/api/v1/sessions' && method === 'GET') {

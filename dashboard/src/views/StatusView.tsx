@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { StatusInfo } from '../api/types';
 import { ResourcesCard } from './ResourcesCard';
-import { ApprovalsCard, CostCard, DoctorCard } from './StatusCards';
+import { ApprovalsCard, CostCard, DoctorCard, WorkItemsCard } from './StatusCards';
 import type { ConnectionState } from '../hooks/useConnection';
 
 /**
@@ -67,6 +67,7 @@ export function StatusView({ connection }: { connection: ConnectionState }) {
         </div>
       </div>
 
+      <WorkItemsCard />
       <ResourcesCard />
       <DoctorCard />
       <CostCard />
