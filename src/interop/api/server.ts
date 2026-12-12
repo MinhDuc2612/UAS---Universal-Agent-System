@@ -66,6 +66,7 @@ import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import type { SamlSso } from '../../security/saml.js';
 import { WorkItems } from '../../runtime/work-items.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
+import { capabilityRoute } from './capabilities.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
 import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
 import {
@@ -843,6 +844,14 @@ export class UasApiServer {
 
     if (path === '/api/v1/plugins') {
       return sendJson(res, 200, { plugins: await this.runtime.plugins.load() });
+    }
+
+    // CC-011: marketplace (browse, import, publish).
+    if (path === '/api/v1/capabilities' || path.startsWith('/api/v1/capabilities/')) {
+      const reply = await capabilityRoute(method, path, url, this.runtime, () => readJsonBody(req));
+      return reply
+        ? sendJson(res, reply.status, reply.body)
+        : sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }
 
     if (path === '/api/v1/compat') {

@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { sha256, signData, verifyData } from '../security/signature.js';
 import type { Capability } from './adapters/interface.js';
@@ -81,6 +81,18 @@ export function signSource(
   const signed = SourceSignatureSchema.parse({ ...body, signature: signData(signedText(body), options.privateKey) });
   writeFileSync(join(dir, SIGNATURE_FILE), `${JSON.stringify(signed, null, 2)}\n`);
   return signed;
+}
+
+/** Sign `dir` with the secret key in `keyFile` (`uas capability sign`, dashboard publish). */
+export function signFolder(
+  dir: string,
+  keyFile: string,
+  options: { readonly version: string; readonly minUasVersion?: string }
+): SourceSignature {
+  if (!relative(realpathSync(dir), realpathSync(keyFile)).startsWith('..')) {
+    throw new Error('The secret key is in the folder. Move it out first: the folder is for other people.');
+  }
+  return signSource(dir, { ...options, privateKey: readFileSync(keyFile, 'utf8') });
 }
 
 export interface SourceTrust {

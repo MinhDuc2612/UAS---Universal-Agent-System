@@ -14,10 +14,10 @@
  *   uas capability keygen --out <dir>
  *   uas capability sign <folder> --version <v> --key <private.pem> [--min-uas <version>]
  */
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkContent, type InstallResult } from '../../../ecosystem/lifecycle.js';
-import { signSource } from '../../../ecosystem/signing.js';
+import { signFolder } from '../../../ecosystem/signing.js';
 import { generateSigningKeys } from '../../../security/signature.js';
 import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { Command, ParsedArgs, CliContext } from '../index.js';
@@ -146,14 +146,7 @@ export const capabilityCommand: Command = {
           const key = flagString(args, 'key');
           const minUasVersion = flagString(args, 'min-uas');
           if (name === undefined || version === undefined || key === undefined) break;
-          if (!relative(realpathSync(name), realpathSync(key)).startsWith('..')) {
-            throw new Error('The secret key is in the folder. Move it out first: the folder is for other people.');
-          }
-          const signed = signSource(name, {
-            version,
-            privateKey: readFileSync(key, 'utf8'),
-            ...(minUasVersion !== undefined ? { minUasVersion } : {}),
-          });
+          const signed = signFolder(name, key, { version, ...(minUasVersion !== undefined ? { minUasVersion } : {}) });
           ctx.out(`Signed ${Object.keys(signed.files).length} files as version ${version}.`);
           return 0;
         }

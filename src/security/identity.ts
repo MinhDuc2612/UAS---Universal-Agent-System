@@ -49,6 +49,8 @@ export function requiredPermission(method: string, path: string): Permission {
   if (path.startsWith('/api/v1/admin/') || path === '/api/v1/admin') return 'admin';
   // Routing writes the server's global config.
   if (path === '/api/v1/routing' && method !== 'GET') return 'admin';
+  // Imported capabilities are used by everyone on this server; approve is a trust decision.
+  if (path.startsWith('/api/v1/capabilities/') && method !== 'GET') return 'admin';
   // Work items are one list for the whole server (ECC control pane).
   if (path === '/api/v1/work-items') return 'admin';
   if (method === 'GET' || method === 'HEAD') return 'read';
