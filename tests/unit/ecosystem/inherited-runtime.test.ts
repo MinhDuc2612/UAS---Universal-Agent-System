@@ -65,6 +65,22 @@ describe('ECC hooks on the UAS engine (SE-005)', () => {
     expect(ran).toEqual(['read']);
   });
 
+  it('hooks get ECC_HOOK_PROFILE (ECC plugin manifest hook_profile)', async () => {
+    const engine = new HooksEngine();
+    const envs: Record<string, string>[] = [];
+    bindEccHooks(engine, [hookCap('PreToolUse', '.*', 'true')], {
+      pluginRoot: tmpdir(),
+      cwd: tmpdir(),
+      hookProfile: 'strict',
+      runner: async (_cmd, { env }) => {
+        envs.push(env);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    });
+    await new HookedExecutor(fakeExecutor([]), engine).execute('bash', { command: 'ls' });
+    expect(envs[0]).toMatchObject({ ECC_HOOK_PROFILE: 'strict', CLAUDE_PLUGIN_ROOT: tmpdir() });
+  });
+
   it('a non-zero exit other than 2 is a recorded failure, not a block', async () => {
     const engine = new HooksEngine();
     bindEccHooks(engine, [hookCap('PreToolUse', '.*', 'exit 1')], {

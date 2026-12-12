@@ -113,6 +113,8 @@ export interface BindEccHooksOptions {
   readonly runner?: HookCommandRunner;
   /** Session id put in the stdin payload. */
   readonly sessionId?: () => string | undefined;
+  /** `ECC_HOOK_PROFILE` for `run-with-flags.js` (minimal | standard | strict). */
+  readonly hookProfile?: string;
 }
 
 /** The Claude Code hook stdin payload for a UAS event. */
@@ -144,6 +146,7 @@ export function bindEccHooks(
     HOME: process.env.HOME ?? '',
     CLAUDE_PLUGIN_ROOT: options.pluginRoot,
     CLAUDE_PROJECT_DIR: options.cwd,
+    ...(options.hookProfile !== undefined ? { ECC_HOOK_PROFILE: options.hookProfile } : {}),
   });
   const ids: string[] = [];
 

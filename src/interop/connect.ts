@@ -109,14 +109,17 @@ export interface ConnectResult {
   /** False = not changed; the user must add `text` to the file. */
   readonly written: boolean;
   readonly text: string;
+  /** True = a dry run: `text` is what would be written; nothing changed. */
+  readonly preview?: boolean;
 }
 
 /** Add UAS to the project settings of one tool. `command` starts the MCP server. */
-export function connectTool(tool: CodingTool, cwd: string, command: readonly string[]): ConnectResult {
+export function connectTool(tool: CodingTool, cwd: string, command: readonly string[], dryRun = false): ConnectResult {
   const paths = tool.files.map((f) => join(cwd, f));
   const file = paths.find((p) => existsSync(p)) ?? paths[0]!;
   const text = tool.add(existsSync(file) ? readFileSync(file, 'utf8') : '', command);
   if (text === undefined) return { file, written: false, text: tool.add('', command)! };
+  if (dryRun) return { file, written: false, text, preview: true };
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
   return { file, written: true, text };

@@ -25,6 +25,7 @@ describe('IdentityStore + RBAC (SG-006, SG-018)', () => {
     expect(requiredPermission('POST', '/api/v1/memory')).toBe('write');
     expect(requiredPermission('GET', '/api/v1/admin/audit')).toBe('admin');
     expect(requiredPermission('POST', '/api/v1/routing')).toBe('admin');
+    expect(requiredPermission('GET', '/api/v1/work-items')).toBe('admin');
     expect(can('viewer', 'run')).toBe(false);
     expect(can('service-account', 'run')).toBe(true);
     expect(can('service-account', 'approve')).toBe(false);

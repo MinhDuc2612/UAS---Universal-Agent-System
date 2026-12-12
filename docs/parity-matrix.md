@@ -27,11 +27,11 @@
 | Hooks | 8 | All importable + triggerable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import, 8 events) · fired on runtime events (SE-005) · `tests/parity/inherited.test.ts` |
 | Workflows | 2 | All importable + executable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · run: `uas ecc workflow` (SE-006; 1 workflow script in snapshot) · `tests/parity/inherited.test.ts` |
 | Contexts | 3 | All importable + loadable | EC-003, EC-005 | ✅ | `tests/parity/ecc-adapter.test.ts` (import) · loaded as profile prompt (SE-007) · `tests/parity/inherited.test.ts` |
-| Schemas | 17 | All validated | EC-004, EC-006 | ⬜ | `tests/parity/schemas.test.ts` |
-| Integrations | 1 | MCP connector | EC-003 | ⬜ | `tests/parity/integrations.test.ts` |
-| MCP configs | 1 | MCP server config | EC-003 | ⬜ | — |
-| Plugins | 2 | Plugin loader | EC-003, IP-011 | ⚠️ | UAS plugin loader done (`tests/unit/interop/plugins.test.ts`); ECC's own plugin manifests not imported |
-| Manifests | 7 | Manifest parser | EC-004 | ⬜ | `tests/parity/manifests.test.ts` |
+| Schemas | 17 | All validated | EC-004, EC-006 | ✅ | `uas ecc check`: all 17 load in a draft-07 checker (`src/ecosystem/json-schema.ts`, same results as ajv on every file); the 8 ECC data files with a schema match (hooks.json with its metadata sidecar, as ECC) · `tests/parity/schemas.test.ts` + `tests/unit/ecosystem/json-schema.test.ts` |
+| Integrations | 1 | MCP connector | EC-003 | ✅ | AURA trust check (`integrations/aura`): `uas ecc trust <did>` — opt-in, read-only, one GET only when run; same verdicts and fail-open rule as ECC (`src/ecosystem/aura.ts`) · `tests/parity/integrations.test.ts` |
+| MCP configs | 1 | MCP server config | EC-003 | ✅ | ECC catalog (37 servers): `uas mcp catalog/add <name> --ecc`, keys to the secret store; servers (stdio + Streamable HTTP, DLP + endpoint guard) give tools to `uas run` (`src/interop/mcp/servers.ts`) · `tests/integration/interop/mcp-servers.test.ts` + `tests/parity/integrations.test.ts` |
+| Plugins | 2 | Plugin loader | EC-003, IP-011 | ✅ | UAS plugin loader (`tests/unit/interop/plugins.test.ts`); ECC's 2 plugin manifests read: version (`uas ecc list`), `hook_profile` → `ECC_HOOK_PROFILE` for hooks (`ecc.hookProfile` overrides). `hooks_enabled` (true) is not followed on purpose: UAS runs ECC hooks only with `ecc.hooks: true` (they are shell commands) · `tests/parity/integrations.test.ts` + `tests/unit/ecosystem/ecc-adapter.test.ts` |
+| Manifests | 7 | Manifest parser | EC-004 | ✅ | Install manifests checked against their schemas (`uas ecc check`); context profiles + skill registry: `uas ecc profile show/preview/explain` (lean selects 3 of 328 within budget; full is report-only), ECC's include/exclude rules and dependency closure · `tests/parity/manifests.test.ts` |
 
 **Total asset files**: 564 (72+99+328+23+8+2+3+17+1+1+2+7)
 
@@ -136,15 +136,15 @@
 | --------------- | ---------------------------------------------- | ---------- | ---------------------------------------- | ------ | --------------------------------------------- |
 | CLI | `scripts/ecc.js`, `scripts/status.js` | CC-001 | `src/control/cli/` | ✅ | `tests/integration/control/cli.test.ts` |
 | Dashboard (web) | `scripts/dashboard-web.js`, `ecc_dashboard.py` | CC-002 | `dashboard/` | ✅ views + keyed `uas serve` + hardware detect (NVIDIA / AMD / Apple / Moore Threads), Resources/Doctor/Cost cards, approval-once gate, provider state, stale banner; advanced views (UASplan CC-004–CC-009: saved agents, routing edit, project/worktrees, workflows with gates, memory vault, run monitor, permissions) | `tests/integration/control/dashboard.test.ts` + `tests/integration/control/dashboard-advanced.test.ts` + `tests/integration/interop/approvals.test.ts` + `dashboard/src/**/*.test.ts(x)` + `dashboard/e2e/` (Playwright) |
-| Status line | `docs/STATUSLINE.md` | — (no UAS req) | — | ⬜ | — |
-| Control pane | `scripts/control-pane.js` | — (no UAS req) | — | ⬜ | — |
-| Work items | `scripts/work-items.js` | — (no UAS req) | — | ⬜ | — |
-| Session inspect | `scripts/session-inspect.js` | — (no UAS req) | — | ⬜ | — |
+| Status line | `docs/STATUSLINE.md` | CC-017 | — (Qwen job 3 in `memory.md`) | ⬜ | — |
+| Control pane | `scripts/control-pane.js` | CC-002, CC-013 | dashboard (`uas serve`): Work items card + `GET /api/v1/work-items` (admins only: one shared list) | ✅ | `tests/integration/control/dashboard-advanced.test.ts` + `dashboard/src/views/Views.test.tsx` |
+| Work items | `scripts/work-items.js` | CC-013 | `src/runtime/work-items.ts`, `uas work list/show/add/close/claim/sync-github` (open PRs + issues via `gh`; gone ones close), count in `uas status`. ECC `verify` (harness doc check) not carried over | ✅ | `tests/unit/runtime/work-items.test.ts` |
+| Session inspect | `scripts/session-inspect.js` | CC-014 | `uas session list` / `uas session inspect <id or latest> [--json]`: messages per role, tool calls, failures, task, last text. ECC's dmux-plan, Claude-history and `skills:*` targets are ECC-only sources | ✅ | `tests/unit/runtime/session-inspect.test.ts` |
 | Doctor | `scripts/doctor.js` | CC-001 | `src/control/cli/commands/doctor.ts` (`uas doctor`) | ✅ | `tests/integration/control/cli.test.ts` |
-| Profile | `scripts/profile.js` | — (no UAS req) | — | ⬜ | — |
-| Feedback | `scripts/feedback.js` | — (no UAS req) | — | ⬜ | — |
-| Welcome | `scripts/welcome.js` | — (no UAS req) | — | ⬜ | — |
-| Install | `scripts/install-guided.js`, `install.sh` | — (no UAS req) | — | ⬜ | — |
+| Profile | `scripts/profile.js` | CC-016 | `uas ecc profile show/preview/explain` (read-only) | ✅ | `tests/parity/manifests.test.ts` |
+| Feedback | `scripts/feedback.js` | CC-018 | — (Qwen job 1 in `memory.md`) | ⬜ | — |
+| Welcome | `scripts/welcome.js` | CC-019 | — (Qwen job 2 in `memory.md`) | ⬜ | — |
+| Install | `scripts/install-guided.js`, `install.sh` | CC-015 | `uas connect` with no tool = the guided list (tools + the settings files the project has); `uas connect cursor,codex` sets up several; `--dry-run` shows the change. Hook profile: `ecc.hookProfile` | ✅ | `tests/integration/interop/coding-tools.test.ts` |
 
 ---
 
@@ -195,16 +195,16 @@
 
 | Category | Total Features | ✅ Done | ⚠️ Partial | 🔄 In Progress | ⬜ Not Started | ❌ Not Supported |
 | ------------------------- | -------------- | ------- | ---------- | -------------- | -------------- | ---------------- |
-| Capability Assets | 12 | 7 | 1 | 0 | 4 | 0 |
-| Runtime & Providers | 17 | 16 | 0 | 0 | 1 | 0 |
+| Capability Assets | 12 | 12 | 0 | 0 | 0 | 0 |
+| Runtime & Providers | 17 | 17 | 0 | 0 | 0 | 0 |
 | Ecosystem & Import | 12 | 12 | 0 | 0 | 0 | 0 |
-| Security & Governance | 11 | 9 | 0 | 0 | 2 | 0 |
-| Infrastructure | 7 | 4 | 0 | 0 | 3 | 0 |
+| Security & Governance | 11 | 11 | 0 | 0 | 0 | 0 |
+| Infrastructure | 7 | 6 | 0 | 0 | 1 | 0 |
 | Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
-| Control Center | 11 | 3 | 0 | 0 | 8 | 0 |
+| Control Center | 11 | 8 | 0 | 0 | 3 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
-| Software Engineering | 7 | 3 | 2 | 0 | 2 | 0 |
+| Software Engineering | 7 | 7 | 0 | 0 | 0 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **72** | **5** | **0** | **26** | **0** |
+| **Total** | **103** | **91** | **2** | **0** | **10** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

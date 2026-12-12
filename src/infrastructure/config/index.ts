@@ -25,6 +25,9 @@ const secureUrl = z
     message: 'must be https:// (or http:// to localhost)',
   });
 
+/** A plain value, or the name of a secret in `uas secrets`. */
+const mcpValue = z.union([z.string(), z.object({ secret: z.string().min(1) })]);
+
 /** UAS server roles (SG-018); mirrors `ROLES` in security/identity.ts (config stays dependency-free). */
 const ROLE_NAMES = ['viewer', 'service-account', 'developer', 'admin'] as const;
 
@@ -94,6 +97,8 @@ export const UasConfigSchema = z.object({
       root: z.string().optional(),
       /** Run ECC hook commands on runtime events (SE-005). Off by default: they are shell commands. */
       hooks: z.boolean().default(false),
+      /** ECC hook profile (`ECC_HOOK_PROFILE`). Default: the one in ECC's plugin manifest (`standard`). */
+      hookProfile: z.enum(['minimal', 'standard', 'strict']).optional(),
       /** Use content whose license needs approval (EC-005). */
       licenseApproved: z.boolean().default(false),
       /** Capability ids you read and allow although the EC-006 scan flagged them (e.g. `ecc/skill/tdd-workflow`). */
@@ -106,6 +111,33 @@ export const UasConfigSchema = z.object({
    * until you run `uas capability approve`.
    */
   capabilities: z.object({ trustedKeys: z.array(z.string()).default([]) }).default({ trustedKeys: [] }),
+  /**
+   * MCP servers whose tools every run gets (`uas mcp add`). User config only:
+   * a project folder may not start programs. A value `{ "secret": "<name>" }`
+   * is read from `uas secrets` when the server starts.
+   */
+  mcp: z
+    .object({
+      servers: z
+        .record(
+          z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/),
+          z.union([
+            z.object({
+              command: z.string().min(1),
+              args: z.array(z.string()).default([]),
+              env: z.record(z.string(), mcpValue).default({}),
+              enabled: z.boolean().default(true),
+            }),
+            z.object({
+              url: secureUrl,
+              headers: z.record(z.string(), mcpValue).default({}),
+              enabled: z.boolean().default(true),
+            }),
+          ])
+        )
+        .default({}),
+    })
+    .default({ servers: {} }),
   /** Plugins (IP-011). Nothing loads unless its id is listed: a plugin is code that runs inside UAS. */
   plugins: z
     .object({

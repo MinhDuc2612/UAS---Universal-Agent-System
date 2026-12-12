@@ -17,7 +17,14 @@ import { homedir } from 'node:os';
 import { loadConfig, type UasConfig } from '../infrastructure/config/index.js';
 import { createStorage, type StorageBackend } from './storage/index.js';
 import { CONTEXT_PROFILES, ContextManager, type ContextManagerOptions } from './context-manager.js';
-import { ToolExecutor, ToolSubsetExecutor, type Approver, type Executor } from './tool-executor.js';
+import {
+  BUILTIN_TOOLS,
+  ToolExecutor,
+  ToolSubsetExecutor,
+  type Approver,
+  type Executor,
+  type Tool,
+} from './tool-executor.js';
 import { SessionStore, TaskStore } from './state.js';
 import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
@@ -70,13 +77,15 @@ import { existsSync } from 'node:fs';
 import { HooksEngine } from '../infrastructure/hooks/index.js';
 import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
 import { CapabilityRegistry } from '../ecosystem/registry.js';
-import { createEccAdapter } from '../ecosystem/adapters/ecc.js';
+import { createEccAdapter, eccManifest } from '../ecosystem/adapters/ecc.js';
 import { importCapabilities } from '../ecosystem/importer.js';
 import { InheritedContent, type ProfileName } from '../ecosystem/inherited.js';
 import { bindEccHooks } from '../ecosystem/ecc-hooks.js';
 import { CapabilityStore } from '../ecosystem/lifecycle.js';
 import { parseJsonReply, runWorkflow as runWorkflowScript } from '../ecosystem/workflow-runner.js';
 import { PluginHost } from '../interop/plugins/index.js';
+import { closeMcp, connectHttpMcp, connectMcp, type McpConnection } from '../interop/mcp/servers.js';
+import { SecretStore, loadMasterKey } from '../security/secrets.js';
 import { KeychainTokenStore, type TokenStore } from '../security/token-store.js';
 import {
   BUILTIN_SUBSCRIPTIONS,
@@ -263,6 +272,78 @@ export interface RuntimeOptions {
   readonly approver?: Approver;
   /** SG-016 kill switch. Defaults to the one in the UAS home dir. */
   readonly killSwitch?: KillSwitch;
+  /** Reads a `uas secrets` value for an MCP server. Defaults to the secrets store in the UAS home dir. */
+  readonly readSecret?: (name: string) => Promise<string | undefined>;
+}
+
+type McpServerConfig = UasConfig['mcp']['servers'][string];
+
+/**
+ * Start the MCP servers of the user's own config (ECC `mcp-configs` parity).
+ * A server whose secret is missing, or that does not start or answer, is
+ * left out with one line on stderr; the run goes on without its tools.
+ */
+export async function startMcpServers(
+  servers: readonly (readonly [string, McpServerConfig])[],
+  cwd: string,
+  config: UasConfig,
+  audit: AuditLog,
+  readSecret?: (name: string) => Promise<string | undefined>
+): Promise<McpConnection[]> {
+  let store: Promise<SecretStore> | undefined;
+  const secret =
+    readSecret ??
+    (async (name: string): Promise<string | undefined> => {
+      const home = resolveHomeDir(config);
+      store ??= loadMasterKey({ homeDir: home, keychain: new KeychainTokenStore() }).then(
+        (key) => new SecretStore({ path: join(home, 'secrets.json'), key, actor: 'mcp', audit })
+      );
+      return (await store).get(name, { scopes: ['user'] });
+    });
+  const values = async (
+    raw: Readonly<Record<string, string | { secret: string }>>
+  ): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value === 'string') {
+        out[key] = value;
+        continue;
+      }
+      const found = await secret(value.secret).catch(() => undefined);
+      if (found === undefined) throw new Error(`needs secret "${value.secret}" (uas secrets set ${value.secret})`);
+      out[key] = found;
+    }
+    return out;
+  };
+  // Web servers: only the URLs in this config, and every call leaves through DLP.
+  const fetch = guardedFetch(
+    new ResidencyGuard({ allowedEndpoints: servers.flatMap(([, s]) => ('url' in s ? [s.url] : [])), audit }),
+    new DlpFilter({ policy: { actions: { secret: 'block', ssn: 'block', ...config.dlp } }, audit })
+  );
+  const started = await Promise.all(
+    servers.map(async ([name, server]) => {
+      try {
+        const connection =
+          'url' in server
+            ? await connectHttpMcp({ name, url: server.url, headers: await values(server.headers) }, fetch)
+            : await connectMcp(
+                {
+                  name,
+                  command: server.command,
+                  args: server.args,
+                  env: Object.entries(await values(server.env)).map(([n, value]) => ({ name: n, value })),
+                },
+                cwd
+              );
+        if (connection === undefined) throw new Error('did not start or answer');
+        return connection;
+      } catch (err) {
+        process.stderr.write(`MCP server "${name}" ${(err as Error).message}; its tools are left out.\n`);
+        return undefined;
+      }
+    })
+  );
+  return started.filter((c): c is McpConnection => c !== undefined);
 }
 
 /**
@@ -687,9 +768,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         return { tenant: c?.tenant ?? 'local', role: c?.role ?? (c?.tenant === undefined ? 'admin' : 'viewer') };
       })
     : budgeted;
-  const makeExecutor = (root: string): ToolExecutor =>
+  const makeExecutor = (root: string, extra: readonly Tool[] = []): ToolExecutor =>
     new ToolExecutor({
       root,
+      ...(extra.length > 0 ? { tools: [...BUILTIN_TOOLS, ...extra] } : {}),
       sandbox: new Sandbox({
         root,
         ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}),
@@ -699,6 +781,14 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       ...(options.approver !== undefined ? { approver: options.approver } : {}),
     });
   const executor = options.executor ?? makeExecutor(cwd);
+  // MCP servers of the user's own config: started on the first run that needs them, stopped by close().
+  let mcpStarted: Promise<McpConnection[]> | undefined;
+  const mcpTools = async (): Promise<Tool[]> => {
+    const servers = Object.entries(config.mcp.servers).filter(([, s]) => s.enabled);
+    if (servers.length === 0) return [];
+    mcpStarted ??= startMcpServers(servers, cwd, config, audit, options.readSecret);
+    return (await mcpStarted).flatMap((c) => c.tools);
+  };
   const repo = new GitOps(cwd, audit);
   const worktrees = new WorktreeManager(repo, audit);
   const artifacts = new ArtifactStore(cwd, audit);
@@ -807,7 +897,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       eccRoot ??= capabilities.dir('ecc');
       if (config.ecc.hooks && eccRoot !== undefined) {
         const eccHooks = content.list('hook').filter((c) => c.source === 'ecc'); // plugin hooks bind on plugin load
-        bindEccHooks(hooks, eccHooks, { pluginRoot: eccRoot, cwd, sessionId: () => currentSession });
+        bindEccHooks(hooks, eccHooks, {
+          pluginRoot: eccRoot,
+          cwd,
+          sessionId: () => currentSession,
+          hookProfile: config.ecc.hookProfile ?? eccManifest(eccRoot)?.hookProfile ?? 'standard',
+        });
       }
       return content;
     })();
@@ -905,7 +1000,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         ? await worktrees.create(`${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`)
         : undefined;
     const root = wt?.path ?? cwd;
-    const base = runOptions.executor ?? (wt ? makeExecutor(wt.path) : executor);
+    const extra = runOptions.executor === undefined && options.executor === undefined ? await mcpTools() : [];
+    const base = runOptions.executor ?? (wt !== undefined || extra.length > 0 ? makeExecutor(root, extra) : executor);
     const subset = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
     // SG-021/SG-020: note the files this run writes (license scan + provenance after the run).
     const written = new Set<string>();
@@ -1090,6 +1186,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     },
     close() {
       void hooks.emit('SessionEnd', {});
+      void mcpStarted?.then(closeMcp);
       unregisterClassifier();
       liveReloaders.delete(reloadOwnPolicy);
       stopWatching();

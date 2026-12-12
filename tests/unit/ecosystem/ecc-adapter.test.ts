@@ -1,8 +1,11 @@
 /**
  * EC-003 — ECC adapter unit tests (synthetic fixture).
  */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createEccAdapter, kindForSourcePath } from '../../../src/ecosystem/adapters/ecc.js';
+import { createEccAdapter, eccManifest, kindForSourcePath } from '../../../src/ecosystem/adapters/ecc.js';
 import { makeEccFixture } from './fixtures.js';
 
 const VERSION = 'test-commit';
@@ -111,5 +114,28 @@ describe('EccAdapter.importCapability', () => {
   it('throws for a non-capability path', async () => {
     const { root } = makeEccFixture();
     await expect(adapter().importCapability(root, 'README.md')).rejects.toThrow(/Not an ECC capability path/);
+  });
+});
+
+describe('eccManifest (ECC plugin.json)', () => {
+  const dir = (files: Record<string, string>): string => {
+    const root = mkdtempSync(join(tmpdir(), 'uas-ecc-manifest-'));
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(join(root, rel, '..'), { recursive: true });
+      writeFileSync(join(root, rel), text);
+    }
+    return root;
+  };
+
+  it('an unknown hook profile is standard; hooks_enabled false is kept', () => {
+    const userConfig = { hooks_enabled: { default: false }, hook_profile: { default: 'loud' } };
+    const root = dir({ '.claude-plugin/plugin.json': JSON.stringify({ name: 'ecc', version: '9.0.0', userConfig }) });
+    expect(eccManifest(root)).toEqual({ name: 'ecc', version: '9.0.0', hooksEnabled: false, hookProfile: 'standard' });
+  });
+
+  it('falls back to plugins/ecc/plugin.json; none or broken JSON: undefined', () => {
+    expect(eccManifest(dir({ 'plugins/ecc/plugin.json': '{"name":"ecc","version":"1.2.3"}' }))?.version).toBe('1.2.3');
+    expect(eccManifest(dir({}))).toBeUndefined();
+    expect(eccManifest(dir({ '.claude-plugin/plugin.json': '{nope' }))).toBeUndefined();
   });
 });

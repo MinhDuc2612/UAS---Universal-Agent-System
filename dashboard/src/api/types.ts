@@ -324,3 +324,15 @@ export interface CostReport {
   users: (SpendRow & { actor: string; name: string; inputTokens: number; outputTokens: number })[];
   teams: (SpendRow & { id: string; name: string; tokens: number })[];
 }
+
+/** A work item from `uas work` (ECC control pane parity). */
+export interface WorkItem {
+  id: string;
+  title: string;
+  status: string;
+  source: string;
+  url?: string;
+  priority?: string;
+  owner?: string;
+  updatedAt: string;
+}
