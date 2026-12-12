@@ -15,11 +15,22 @@ import { MemoryView } from './views/MemoryView';
 import { MonitorView } from './views/MonitorView';
 import { PermissionsView } from './views/PermissionsView';
 import { OrgView } from './views/OrgView';
+import { MarketplaceView } from './views/MarketplaceView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
 
 type ViewKey =
-  'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions' | 'org';
+  | 'status'
+  | 'agents'
+  | 'models'
+  | 'sessions'
+  | 'project'
+  | 'workflows'
+  | 'memory'
+  | 'monitor'
+  | 'permissions'
+  | 'org'
+  | 'marketplace';
 
 const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'status', label: 'nav.status' },
@@ -32,6 +43,7 @@ const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'monitor', label: 'nav.monitor' },
   { key: 'permissions', label: 'nav.permissions' },
   { key: 'org', label: 'nav.org' },
+  { key: 'marketplace', label: 'nav.marketplace' },
 ];
 
 const MODE: Record<FooterMode, MessageKey> = {
@@ -158,6 +170,7 @@ export function App() {
             {view === 'monitor' && <MonitorView />}
             {view === 'permissions' && <PermissionsView />}
             {view === 'org' && <OrgView />}
+            {view === 'marketplace' && <MarketplaceView connection={state} />}
           </div>
         )}
       </main>

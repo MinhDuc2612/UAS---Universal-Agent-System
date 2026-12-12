@@ -336,3 +336,42 @@ export interface WorkItem {
   owner?: string;
   updatedAt: string;
 }
+
+// ── Marketplace (CC-011) ──
+
+/** A capability this server loaded. `blocked` says why a run may not use it. */
+export interface MarketCapability {
+  id: string;
+  name: string;
+  kind: string;
+  source: string;
+  description: string;
+  version: string;
+  license: string;
+  blocked?: string;
+}
+
+export interface SourceVersion {
+  version: string;
+  signed: boolean;
+  installedAt: string;
+}
+
+/** An imported source folder (`uas capability install`). */
+export interface MarketSource {
+  id: string;
+  from: string;
+  current?: SourceVersion;
+  previous?: SourceVersion;
+  quarantined?: SourceVersion & { reason?: string };
+  blocked?: string;
+}
+
+export interface InstallResult {
+  state: 'installed' | 'unchanged' | 'quarantined' | 'refused';
+  id: string;
+  version: string;
+  signed: boolean;
+  reason?: string;
+  check?: { problems: readonly string[]; warnings: readonly string[] };
+}

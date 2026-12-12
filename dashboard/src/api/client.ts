@@ -14,6 +14,9 @@ import type {
   DoctorCheck,
   HardwareInfo,
   HealthInfo,
+  InstallResult,
+  MarketCapability,
+  MarketSource,
   MemoryEntry,
   MemoryHit,
   MemoryInput,
@@ -279,5 +282,28 @@ export const api = {
   },
   costs(): Promise<CostReport> {
     return get('/api/v1/admin/costs');
+  },
+
+  // ── Marketplace (CC-011) ──
+  capabilities(filter: {
+    query?: string;
+    kind?: string;
+  }): Promise<{ capabilities: readonly MarketCapability[]; sources: readonly MarketSource[] }> {
+    const q = new URLSearchParams();
+    if (filter.query) q.set('query', filter.query);
+    if (filter.kind) q.set('kind', filter.kind);
+    return get(`/api/v1/capabilities?${q.toString()}`);
+  },
+  importSource(id: string, from: string): Promise<{ result: InstallResult }> {
+    return post('/api/v1/capabilities/sources', { id, from });
+  },
+  sourceAction(id: string, action: 'update' | 'approve' | 'rollback'): Promise<{ result: unknown }> {
+    return post(`/api/v1/capabilities/sources/${enc(id)}/${action}`, {});
+  },
+  removeSource(id: string): Promise<{ result: boolean }> {
+    return send('DELETE', `/api/v1/capabilities/sources/${enc(id)}`);
+  },
+  publish(body: { folder: string; version: string; key: string }): Promise<{ result: { files: number } }> {
+    return post('/api/v1/capabilities/publish', body);
   },
 };
