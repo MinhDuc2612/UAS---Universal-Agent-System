@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { DEFAULT_NOTIFY_EVENTS } from '../notifications/index.js';
 
 /** HTTPS, or HTTP only to this machine (tokens must not cross the network in clear text). */
 const secureUrl = z
@@ -272,6 +273,20 @@ export const UasConfigSchema = z.object({
         .default([{ type: 'stderr' }]),
     })
     .default({ channels: [{ type: 'stderr' }] }),
+  /** IF-004: where notifications go. `events` = audit action prefixes. */
+  notifications: z
+    .object({
+      channels: z
+        .array(
+          z.object({
+            type: z.enum(['desktop', 'webhook']),
+            url: secureUrl.optional(),
+            events: z.array(z.string()).default([...DEFAULT_NOTIFY_EVENTS]),
+          })
+        )
+        .default([]),
+    })
+    .default({ channels: [] }),
   /** IF-013: SIEM / security-log export targets. `events` = action prefixes to send (default: all). */
   siem: z
     .array(

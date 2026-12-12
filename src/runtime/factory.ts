@@ -47,6 +47,7 @@ import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
 import { KillSwitch } from '../security/kill-switch.js';
 import { AlertCenter, alertChannels } from '../security/alerts.js';
+import { Notifier, notificationChannels } from '../infrastructure/notifications/index.js';
 import { orgPolicyLayer } from '../security/org-policy.js';
 import { scanLicenses } from '../security/license-scan.js';
 import { ArtifactStore } from '../engineering/artifacts.js';
@@ -444,6 +445,7 @@ function securityWatchers(audit: AuditLog, config: UasConfig, cwd: string): { al
       channels: alertChannels(config.alerts.channels, join(cwd, '.uas', 'alerts.jsonl')),
     });
     const stopAlerts = alerts.watch();
+    const stopNotify = new Notifier({ audit, channels: notificationChannels(config.notifications.channels) }).watch();
     const stopSiem =
       config.siem.length > 0 ? new SiemExporter({ targets: config.siem, alerts }).watch(audit) : () => undefined;
     w = {
@@ -451,6 +453,7 @@ function securityWatchers(audit: AuditLog, config: UasConfig, cwd: string): { al
       users: 0,
       stop: () => {
         stopAlerts();
+        stopNotify();
         stopSiem();
       },
     };
