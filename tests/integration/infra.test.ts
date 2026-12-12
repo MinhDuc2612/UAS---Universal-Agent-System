@@ -3,6 +3,7 @@
  * migrations + ops templates (IF-007), signed offline updates (IF-012).
  */
 import Database from 'better-sqlite3';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import {
   restoreEnvironment,
   snapshotEnvironment,
 } from '../../src/infrastructure/environment/index.js';
-import { writeTemplate } from '../../src/infrastructure/ops.js';
+import { TEMPLATES, writeTemplate } from '../../src/infrastructure/ops.js';
 import {
   applyUpdate,
   buildUpdate,
@@ -193,6 +194,35 @@ describe('IF-007 migrations + templates', () => {
     expect(readFileSync(p, 'utf8')).toContain('uas license-scan');
     expect(() => writeTemplate(root, 'ci-github')).toThrow(/exists/);
     expect(writeTemplate(root, 'ci-github', true)).toBe(p);
+  });
+
+  // npm "uas" is someone else's package ("Universal App Store"), so a CI
+  // template must never install it. UAS comes from its own repo at a commit
+  // the user pins in the CI variable UAS_COMMIT; anything else stops the job.
+  it('CI templates install UAS from its repo at a pinned commit, never npm "uas"', () => {
+    for (const kind of ['ci-github', 'ci-gitlab'] as const) {
+      const text = TEMPLATES[kind].content;
+      expect(text).not.toMatch(/npm (install|i) (-g|--global) uas(\s|$)/m);
+      expect(text).toContain('https://github.com/MinhDuc2612/UAS---Universal-Agent-System.git "$UAS_COMMIT"');
+      expect(text).toContain('FETCH_HEAD');
+      const guard = text
+        .split('\n')
+        .find((l) => l.includes('grep -Eqx'))
+        ?.replace(/^\s*(- )?/, '');
+      expect(guard, kind).toBeDefined();
+      const run = (commit: string | undefined): number =>
+        spawnSync('sh', ['-c', guard ?? 'exit 9'], {
+          env: { PATH: process.env.PATH, ...(commit === undefined ? {} : { UAS_COMMIT: commit }) },
+        }).status ?? -1;
+      expect(run(undefined)).toBe(1);
+      expect(run('v0.1.0')).toBe(1);
+      expect(run('main')).toBe(1);
+      expect(run('d2a8b14')).toBe(1); // short SHA: not pinned enough
+      expect(run('d2a8b14aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toBe(0);
+    }
+    // GitHub: the variable reaches the shell through env, never pasted into the script.
+    expect(TEMPLATES['ci-github'].content).toContain('UAS_COMMIT: ${{ vars.UAS_COMMIT }}');
+    expect(TEMPLATES['ci-github'].content).not.toMatch(/run:.*\$\{\{ vars\.UAS_COMMIT/);
   });
 });
 
