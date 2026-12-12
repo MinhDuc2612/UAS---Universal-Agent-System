@@ -24,6 +24,7 @@ import type {
 import {
   defaultFetch,
   readJson,
+  inlineImage,
   sseFrames,
   toProviderError,
   toProviderErrorFromUnknown,
@@ -82,6 +83,7 @@ interface AnthropicContentBlock {
   tool_use_id?: string;
   content?: string | AnthropicContentBlock[];
   is_error?: boolean;
+  source?: { type: 'base64'; media_type: string; data: string } | { type: 'url'; url: string };
 }
 
 interface AnthropicMessage {
@@ -325,11 +327,15 @@ export class AnthropicAdapter implements ProviderAdapter {
       return { role: 'assistant', content: blocks };
     }
     // user
-    const blocks: AnthropicContentBlock[] = message.content.map((b) =>
-      b.type === 'image'
-        ? { type: 'image', source: { type: 'url', url: b.url } }
-        : { type: 'text', text: b.type === 'text' ? b.text : JSON.stringify(b) }
-    );
+    const blocks: AnthropicContentBlock[] = message.content.map((b) => {
+      if (b.type !== 'image') return { type: 'text', text: b.type === 'text' ? b.text : JSON.stringify(b) };
+      // A local image is sent as data (Anthropic takes no data: URL); a web image as its URL.
+      const img = inlineImage(b.url);
+      return {
+        type: 'image',
+        source: img ? { type: 'base64', media_type: img.mimeType, data: img.data } : { type: 'url', url: b.url },
+      };
+    });
     return { role: 'user', content: blocks };
   }
 

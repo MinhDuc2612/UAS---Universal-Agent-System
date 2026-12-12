@@ -24,6 +24,7 @@ import type {
 import {
   defaultFetch,
   readJson,
+  requireInlineImage,
   sseFrames,
   toProviderError,
   toProviderErrorFromUnknown,
@@ -65,6 +66,7 @@ interface GeminiModelsResponse {
 
 interface GeminiPart {
   text?: string;
+  inlineData?: { mimeType: string; data: string };
   functionCall?: { name: string; args?: Record<string, unknown> };
   functionResponse?:
     { name: string; response?: Record<string, unknown> } | { name: string; response?: Record<string, unknown> }[];
@@ -281,7 +283,11 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     // system / user
     const parts: GeminiPart[] = message.content.map((b) =>
-      b.type === 'text' ? { text: b.text } : { text: JSON.stringify(b) }
+      b.type === 'text'
+        ? { text: b.text }
+        : b.type === 'image'
+          ? { inlineData: requireInlineImage(b.url, 'Gemini') }
+          : { text: JSON.stringify(b) }
     );
     return { role: 'user', parts };
   }

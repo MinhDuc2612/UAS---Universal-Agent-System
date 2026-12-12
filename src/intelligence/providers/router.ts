@@ -15,6 +15,7 @@
  *   local Ollama) cost 0. Every completed call appends a `CostEntry`.
  */
 import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, StreamEvent, UasId } from './interface.js';
+import { CapabilityError, seesImages } from './capabilities.js';
 import { toProviderErrorFromUnknown } from './http.js';
 
 /** Model id a caller sends when it names no model; replaced by `defaultModel`. */
@@ -149,7 +150,15 @@ export class ModelRouter {
       const fallback = this.adapters.find((a) => a.id === target.provider);
       if (fallback) out.push({ adapter: fallback, request: { ...request, model: target.model } });
     }
-    return out;
+    if (!request.messages.some((m) => m.content.some((b) => b.type === 'image'))) return out;
+    // IN-013: an image skips a model known to be text-only; a model no table knows is tried.
+    const able = out.filter((c) => seesImages(c.adapter.id, c.request.model) !== false);
+    if (able.length === 0) {
+      throw new CapabilityError(
+        `Model "${resolved.model}" cannot read images. Use a vision model (claude-*, gpt-4o, gemini-*, or an Ollama vision model such as qwen2.5vl), or add one to this route's fallback list.`
+      );
+    }
+    return able;
   }
 
   /**
