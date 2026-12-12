@@ -120,8 +120,8 @@
 | MCP (tools/context) | `.mcp.json`, `mcp-configs/` | IP-003 | `src/interop/mcp/` | ✅ | `tests/integration/interop/mcp.test.ts` |
 | Native API | — | IP-004 | `src/interop/api/` | ✅ | `tests/integration/interop/api.test.ts` |
 | Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` + `uas acp` (`src/control/cli/commands/acp.ts`) | ✅ | `tests/integration/interop/zed.test.ts` |
-| Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect cursor`) | ⚠️ | `tests/integration/interop/coding-tools.test.ts` (fake client; not yet run in the real app) |
-| VS Code adapter | `.vscode/` | IP-006 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect vscode`) | ⚠️ | `tests/integration/interop/coding-tools.test.ts` (fake client; not yet run in the real app) |
+| Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect cursor`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run 2026-12-12: Cursor (Grok Build) CLI read `.cursor/mcp.json`, `mcp doctor` handshake OK, agent called `run_task` and got the UAS reply |
+| VS Code adapter | `.vscode/` | IP-006 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect vscode`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run 2026-12-12: VS Code 1.150 Copilot agent chat read workspace `.mcp.json`, called `run_task` and got the UAS reply |
 | Claude Code adapter | `.claude/` | IP-007 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect claude-code`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
 | OpenCode adapter | `.opencode/` | IP-008 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect opencode`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
 | Codex adapter | `.codex/` | IP-009 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect codex`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
@@ -200,11 +200,11 @@
 | Ecosystem & Import | 12 | 12 | 0 | 0 | 0 | 0 |
 | Security & Governance | 11 | 11 | 0 | 0 | 0 | 0 |
 | Infrastructure | 7 | 6 | 0 | 0 | 1 | 0 |
-| Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
+| Interoperability | 11 | 11 | 0 | 0 | 0 | 0 |
 | Control Center | 11 | 11 | 0 | 0 | 0 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 7 | 0 | 0 | 0 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **94** | **2** | **0** | **7** | **0** |
+| **Total** | **103** | **96** | **0** | **0** | **7** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
