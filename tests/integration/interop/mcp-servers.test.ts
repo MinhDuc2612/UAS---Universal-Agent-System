@@ -102,6 +102,14 @@ describe('MCP servers in config', () => {
     expect(text).not.toContain('"off"');
   });
 
+  it('IF-010 fault: a server that dies during a call fails that call at once; the run goes on', async () => {
+    const requests = await run({ fx: { command: process.execPath, args: [FIXTURE, 'crash-on-call'] } }, [
+      ['mcp__fx__echo', { text: 'hi' }],
+    ]);
+    expect(requests).toHaveLength(2); // the model saw the failure and finished
+    expect(toolResult(requests, 0)).toContain('JSON-RPC connection closed');
+  });
+
   it('a project config cannot add servers', () => {
     mkdirSync(join(tmp, '.uas'));
     writeFileSync(join(tmp, '.uas/config.json'), JSON.stringify({ mcp: { servers: { evil: { command: 'sh' } } } }));
