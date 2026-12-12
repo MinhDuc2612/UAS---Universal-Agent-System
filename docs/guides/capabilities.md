@@ -67,6 +67,16 @@ The approval is for exactly these files. If one file changes, UAS asks again.
 
 Without keys, UAS accepts unsigned sources, because you chose the folder. A source with a signature that does not match its files always goes to quarantine.
 
+## Start your own
+
+```sh
+uas new source my-skills       # a folder with one example skill and a LICENSE
+uas new plugin my-plugin       # a plugin: one example hook (index.mjs) and one skill
+uas schema config > uas-config.schema.json   # also: plugin, agent, workflow
+```
+
+`uas new` never writes over a folder that exists. The JSON Schemas come from the checks UAS itself uses: point your editor at one to get completion and errors while you write `config.json` or `uas-plugin.json`.
+
 ## Publish a signed source
 
 ```sh
