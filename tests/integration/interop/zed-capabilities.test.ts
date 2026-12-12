@@ -6,8 +6,8 @@
  * adapter does, both ways:
  *
  * - advertised → works: loadSession, text + resource_link (baseline),
- *   embeddedContext, stdio `mcpServers` (ACP: "All Agents MUST support" stdio)
- * - not advertised → refused or never forwarded: image, audio, http/sse MCP,
+ *   embeddedContext, image (IN-013), stdio `mcpServers` (ACP: "All Agents MUST support" stdio)
+ * - not advertised → refused or never forwarded: audio, http/sse MCP,
  *   modes / model switching / session listing
  * - client capabilities: fs/* and terminal/* are never called (UAS does its own
  *   sandboxed I/O), so any client works, with or without them
@@ -134,7 +134,7 @@ describe('ACP v1 capability compliance: Zed adapter', () => {
       // No mcpCapabilities → http/sse unsupported; stdio MCP is the baseline every agent supports.
       expect(init['agentCapabilities']).toEqual({
         loadSession: true,
-        promptCapabilities: { image: false, audio: false, embeddedContext: true },
+        promptCapabilities: { image: true, audio: false, embeddedContext: true },
       });
       expect(init['authMethods']).toEqual([]);
     }
@@ -164,7 +164,7 @@ describe('ACP v1 capability compliance: Zed adapter', () => {
     expect(sent).toContain('export const b = 2;');
   });
 
-  it('image: false, audio: false → un-advertised content is never forwarded', async () => {
+  it('image: true → the image goes to the model; audio: false → never forwarded', async () => {
     const { requests, provider } = recording();
     const c = connect(provider);
     const id = await open(c);
@@ -174,9 +174,13 @@ describe('ACP v1 capability compliance: Zed adapter', () => {
       { type: 'audio', data: 'QVVESU9EQVRB', mimeType: 'audio/wav' },
     ]);
     const sent = JSON.stringify(requests[0]!.messages);
-    expect(sent).not.toContain('SU1BR0VEQVRB');
+    expect(requests[0]!.messages.at(-1)!.content).toContainEqual({
+      type: 'image',
+      url: 'data:image/png;base64,SU1BR0VEQVRB',
+      mimeType: 'image/png',
+    });
     expect(sent).not.toContain('QVVESU9EQVRB');
-    expect(sent).toContain('[unsupported image content omitted]');
+    expect(sent).not.toContain('[unsupported image content omitted]');
     expect(sent).toContain('[unsupported audio content omitted]');
   });
 

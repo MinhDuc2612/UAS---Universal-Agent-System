@@ -54,7 +54,8 @@ import { GitOps, WorktreeManager } from '../engineering/git.js';
 import { provenanceFor, recordProvenance } from '../engineering/provenance.js';
 import { ReviewGate } from '../engineering/review.js';
 import { SiemExporter } from '../infrastructure/siem.js';
-import type { ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
+import type { ContentBlock, ModelInfo, ProviderAdapter, UasId } from '../intelligence/providers/interface.js';
+import { browserTool, playwrightInstalled } from './browser-tool.js';
 import {
   AnthropicAdapter,
   CustomEndpointAdapter,
@@ -114,6 +115,8 @@ export type RuntimeEvent =
 export interface RunTaskOptions {
   /** The task prompt. */
   readonly task: string;
+  /** IN-013: images that go with the task (image blocks, `data:` URLs). */
+  readonly images?: readonly ContentBlock[] | undefined;
   /** Model id to request. */
   readonly model?: UasId | undefined;
   /** Continue an existing session (created on demand when omitted). */
@@ -768,10 +771,14 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         return { tenant: c?.tenant ?? 'local', role: c?.role ?? (c?.tenant === undefined ? 'admin' : 'viewer') };
       })
     : budgeted;
+  // IN-013: offered only when Playwright is installed; network rules decide where it may go.
+  const browsing = playwrightInstalled();
   const makeExecutor = (root: string, extra: readonly Tool[] = []): ToolExecutor =>
     new ToolExecutor({
       root,
-      ...(extra.length > 0 ? { tools: [...BUILTIN_TOOLS, ...extra] } : {}),
+      ...(extra.length > 0 || browsing
+        ? { tools: [...BUILTIN_TOOLS, ...(browsing ? [browserTool] : []), ...extra] }
+        : {}),
       sandbox: new Sandbox({
         root,
         ...(options.sandboxBackend ? { backend: options.sandboxBackend } : {}),
@@ -1059,7 +1066,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
         ...(runOptions.tenant !== undefined ? { tenant: runOptions.tenant } : {}),
         ...(runOptions.role !== undefined ? { role: runOptions.role } : {}),
       };
-      result = await runContext.run(ctx, () => loop.run(runOptions.task));
+      result = await runContext.run(ctx, () => loop.run(runOptions.task, runOptions.images));
     } catch (err) {
       observer.end(false, String(err));
       throw err;

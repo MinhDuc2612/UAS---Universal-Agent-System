@@ -9,6 +9,10 @@ import { afterAll } from 'vitest';
 
 const realHome = homedir();
 process.env['DOCKER_CONFIG'] ??= join(realHome, '.docker'); // keep the Docker context for sandbox tests
+// Keep Playwright's browsers (browser-tool test); its default cache is under HOME.
+const cache =
+  process.platform === 'darwin' ? 'Library/Caches' : process.platform === 'win32' ? 'AppData/Local' : '.cache';
+process.env['PLAYWRIGHT_BROWSERS_PATH'] ??= join(realHome, cache, 'ms-playwright');
 for (const key of Object.keys(process.env)) if (key.startsWith('UAS_')) delete process.env[key];
 for (const who of ['AUTHOR', 'COMMITTER']) {
   process.env[`GIT_${who}_NAME`] ??= 'UAS Test';
