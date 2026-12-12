@@ -142,7 +142,7 @@
 | Session inspect | `scripts/session-inspect.js` | CC-014 | `uas session list` / `uas session inspect <id or latest> [--json]`: messages per role, tool calls, failures, task, last text. ECC's dmux-plan, Claude-history and `skills:*` targets are ECC-only sources | ✅ | `tests/unit/runtime/session-inspect.test.ts` |
 | Doctor | `scripts/doctor.js` | CC-001 | `src/control/cli/commands/doctor.ts` (`uas doctor`) | ✅ | `tests/integration/control/cli.test.ts` |
 | Profile | `scripts/profile.js` | CC-016 | `uas ecc profile show/preview/explain` (read-only) | ✅ | `tests/parity/manifests.test.ts` |
-| Feedback | `scripts/feedback.js` | CC-018 | — (Qwen job 1 in `memory.md`) | ⬜ | — |
+| Feedback | `scripts/feedback.js` | CC-018 | `src/control/cli/commands/feedback.ts` (`uas feedback [--json]`) | ✅ | `tests/unit/control/feedback.test.ts` |
 | Welcome | `scripts/welcome.js` | CC-019 | — (Qwen job 2 in `memory.md`) | ⬜ | — |
 | Install | `scripts/install-guided.js`, `install.sh` | CC-015 | `uas connect` with no tool = the guided list (tools + the settings files the project has); `uas connect cursor,codex` sets up several; `--dry-run` shows the change. Hook profile: `ecc.hookProfile` | ✅ | `tests/integration/interop/coding-tools.test.ts` |
 
@@ -201,10 +201,10 @@
 | Security & Governance | 11 | 11 | 0 | 0 | 0 | 0 |
 | Infrastructure | 7 | 6 | 0 | 0 | 1 | 0 |
 | Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
-| Control Center | 11 | 8 | 0 | 0 | 3 | 0 |
+| Control Center | 11 | 9 | 0 | 0 | 2 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 7 | 0 | 0 | 0 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **91** | **2** | **0** | **10** | **0** |
+| **Total** | **103** | **92** | **2** | **0** | **9** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
