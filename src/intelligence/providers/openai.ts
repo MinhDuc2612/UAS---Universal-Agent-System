@@ -77,6 +77,11 @@ interface OpenAIToolCall {
   function: { name: string; arguments: string };
 }
 
+/** The server root: OpenAI-style URLs are often given with `/v1`, which the adapters add themselves. */
+export function apiRoot(url: string): string {
+  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
 interface OpenAIChatResponse {
   id: string;
   model: string;
@@ -117,7 +122,7 @@ export class OpenAIAdapter implements ProviderAdapter {
 
   constructor(options: OpenAIOptions = {}) {
     this.auth = options.auth ?? (options.apiKey ? new ApiKeyAuth(options.apiKey) : new NoAuth());
-    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
+    this.baseUrl = apiRoot(options.baseUrl ?? DEFAULT_BASE_URL);
     this.modelMap = options.modelMap ?? {};
     this.fetch = options.fetch ?? defaultFetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -313,6 +318,13 @@ export class OpenAIAdapter implements ProviderAdapter {
   }
 
   private toResponse(model: UasId, data: OpenAIChatResponse): ChatResponse {
+    // Some servers (LM Studio) answer a wrong path with HTTP 200 and `{ error }`.
+    if (!Array.isArray(data.choices)) {
+      const detail = (data as { error?: unknown }).error ?? data;
+      throw toProviderErrorFromUnknown(
+        new Error(`The model server sent no answer: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`)
+      );
+    }
     const choice = data.choices[0];
     const message = choice?.message;
     const content: ContentBlock[] = [];

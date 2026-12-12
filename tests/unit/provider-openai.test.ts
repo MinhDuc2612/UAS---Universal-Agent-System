@@ -93,6 +93,16 @@ describe('OpenAIAdapter (IN-003)', () => {
     });
     await adapter.chat(req({ model: 'my-alias' }));
     expect(callBody(calls[0]!).model).toBe('llama3.1:8b');
+    // A base URL given with /v1 is not doubled.
+    expect(calls[0]?.url).toBe('http://localhost:1234/v1/chat/completions');
+  });
+
+  it('turns an HTTP 200 reply without choices into a clear error (LM Studio, wrong path)', async () => {
+    const { fetch } = mockFetch([jsonResponse({ error: 'Unexpected endpoint or method.' })]);
+    const adapter = new OpenAIAdapter({ baseUrl: 'http://localhost:1234', fetch });
+    await expect(adapter.chat(req({ model: 'local' }))).rejects.toMatchObject({
+      message: 'The model server sent no answer: Unexpected endpoint or method.',
+    });
   });
 
   it('maps tool_calls to toolCall content', async () => {

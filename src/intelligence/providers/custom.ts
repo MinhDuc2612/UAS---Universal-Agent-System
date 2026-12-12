@@ -16,7 +16,7 @@
  * mapping. No new wire protocol — the OpenAI-compatible contract is reused.
  */
 import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, StreamEvent, UasId } from './interface.js';
-import { OpenAIAdapter, type OpenAIOptions } from './openai.js';
+import { apiRoot, OpenAIAdapter, type OpenAIOptions } from './openai.js';
 import { detectProfile } from './capabilities.js';
 import { defaultFetch, type FetchFn } from './http.js';
 import type { ProviderAuth } from './auth.js';
@@ -56,7 +56,7 @@ export class CustomEndpointAdapter implements ProviderAdapter {
   constructor(options: CustomEndpointOptions = {}) {
     this.id = options.providerId ?? 'custom';
     this.name = options.name ?? 'Custom endpoint';
-    this.baseUrl = (options.baseUrl ?? '').replace(/\/$/, '');
+    this.baseUrl = apiRoot(options.baseUrl ?? '');
     this.fetch = options.fetch ?? defaultFetch;
     const innerOptions: OpenAIOptions = {
       ...(options.auth !== undefined ? { auth: options.auth } : {}),
