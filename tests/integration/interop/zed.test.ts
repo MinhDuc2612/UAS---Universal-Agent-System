@@ -119,7 +119,7 @@ describe('IP-001 integration: Zed ACP adapter (mocked Zed client)', () => {
     const init = await zed.rpc.request<Record<string, unknown>>('initialize', { protocolVersion: 2 });
     expect(init).toMatchObject({
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, promptCapabilities: { image: false } },
+      agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
       agentInfo: { name: 'uas' },
       authMethods: [],
     });

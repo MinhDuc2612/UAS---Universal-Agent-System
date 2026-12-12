@@ -37,6 +37,19 @@ export function callSignal(cancel: AbortSignal | undefined, timeoutMs: number): 
   return cancel === undefined ? limit : AbortSignal.any([cancel, limit]);
 }
 
+/** A `data:<type>;base64,<data>` image URL split into its parts; undefined for a web URL. */
+export function inlineImage(url: string): { mimeType: string; data: string } | undefined {
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  return m ? { mimeType: m[1]!, data: m[2]! } : undefined;
+}
+
+/** For a provider that takes only inline images (IN-013). */
+export function requireInlineImage(url: string, provider: string): { mimeType: string; data: string } {
+  const img = inlineImage(url);
+  if (img === undefined) throw new Error(`${provider} takes only inline images (a local file), not a web URL`);
+  return img;
+}
+
 /** Parse a JSON response body. */
 export async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;

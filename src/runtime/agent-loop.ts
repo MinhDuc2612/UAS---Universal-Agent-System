@@ -113,7 +113,7 @@ export class AgentLoop {
    * Run the loop on a task prompt until the model stops requesting tools, the
    * iteration cap is hit, or an error occurs.
    */
-  async run(task: string): Promise<AgentResult> {
+  async run(task: string, images: readonly ContentBlock[] = []): Promise<AgentResult> {
     const { provider, executor, context, model } = this.options;
     const maxIterations = this.options.maxIterations ?? 20;
 
@@ -135,7 +135,7 @@ export class AgentLoop {
     }
 
     // Seed the context with the task.
-    const userMessage: ChatMessage = { role: 'user', content: [{ type: 'text', text: task }] };
+    const userMessage: ChatMessage = { role: 'user', content: [{ type: 'text', text: task }, ...images] };
     context.append(userMessage);
     if (sessionId !== undefined) this.options.session?.appendMessage(sessionId, userMessage);
 

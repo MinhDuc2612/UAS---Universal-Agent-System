@@ -35,7 +35,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import type { UasId } from '../../types/index.js';
-import type { ChatMessage } from '../../intelligence/providers/interface.js';
+import type { ChatMessage, ContentBlock } from '../../intelligence/providers/interface.js';
 import type { AgentStopReason } from '../../runtime/agent-loop.js';
 import { runtimePolicy, type UasRuntime } from '../../runtime/factory.js';
 import { BUILTIN_TOOLS, ToolExecutor, type Executor, type Tool, type ToolResult } from '../../runtime/tool-executor.js';
@@ -179,9 +179,21 @@ function stdioServers(entries: readonly unknown[]): StdioServer[] {
     .map((e) => parse(stdioServerSchema, e));
 }
 
-/** Flatten an ACP prompt to the agent loop's task text. */
+/** ACP image blocks (base64 `data`) as image blocks for the model (IN-013). */
+export function promptImages(blocks: readonly Record<string, unknown>[]): ContentBlock[] {
+  return blocks.flatMap((b): ContentBlock[] =>
+    isImage(b) ? [{ type: 'image', url: `data:${b['mimeType']};base64,${b['data']}`, mimeType: b['mimeType'] }] : []
+  );
+}
+
+function isImage(b: Record<string, unknown>): b is { type: 'image'; data: string; mimeType: string } {
+  return b['type'] === 'image' && typeof b['data'] === 'string' && typeof b['mimeType'] === 'string';
+}
+
+/** Flatten an ACP prompt to the agent loop's task text (images go separately: promptImages). */
 export function promptToText(blocks: readonly Record<string, unknown>[]): string {
   return blocks
+    .filter((b) => !isImage(b))
     .map((b) => {
       if (b['type'] === 'text' && typeof b['text'] === 'string') return b['text'];
       if (b['type'] === 'resource_link' && typeof b['uri'] === 'string')
@@ -272,13 +284,13 @@ export class ZedAcpAgent {
     // We speak v1 only. Per the spec, answer with our version; a client that
     // cannot speak it disconnects. Advertise exactly what we do (see
     // tests/integration/interop/zed-capabilities.test.ts): embedded resources
-    // are inlined; image/audio are not forwarded; MCP is stdio only (no
-    // mcpCapabilities → http/sse unsupported).
+    // are inlined; images go to the model (IN-013); audio is not forwarded;
+    // MCP is stdio only (no mcpCapabilities → http/sse unsupported).
     return {
       protocolVersion: ACP_PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: true,
-        promptCapabilities: { image: false, audio: false, embeddedContext: true },
+        promptCapabilities: { image: true, audio: false, embeddedContext: true },
       },
       agentInfo: { name: this.options.name ?? 'uas', version: this.options.version ?? '0.1.0' },
       authMethods: [],
@@ -387,13 +399,15 @@ export class ZedAcpAgent {
     if (session.abort !== undefined)
       throw new RpcError(JSON_RPC.INVALID_REQUEST, 'A prompt is already running for this session');
     const task = promptToText(p.prompt);
-    if (task.trim() === '') throw new RpcError(JSON_RPC.INVALID_PARAMS, 'Empty prompt');
+    const images = promptImages(p.prompt);
+    if (task.trim() === '' && images.length === 0) throw new RpcError(JSON_RPC.INVALID_PARAMS, 'Empty prompt');
 
     const abort = new AbortController();
     session.abort = abort;
     try {
       const result = await this.runtime.runTask({
         task,
+        images,
         sessionId: p.sessionId,
         model: this.options.model,
         maxIterations: this.options.maxIterations,

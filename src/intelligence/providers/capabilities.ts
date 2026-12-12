@@ -56,8 +56,31 @@ const TABLES: Record<UasId, readonly KnownModel[]> = {
         maxOutputTokens: 4_096,
       },
     },
+    {
+      // Newer chat models (gpt-4.1, gpt-5, o-series) take images.
+      match: /^(gpt-|o\d|chatgpt-)/i,
+      profile: {
+        capabilities: { toolCalling: true, streaming: true, multimodal: true, structuredOutput: true },
+        maxContextTokens: 128_000,
+      },
+    },
   ],
   ollama: [
+    // Vision models first (IN-013): "qwen2.5vl:3b" is small but still sees images.
+    {
+      match: /llava|moondream/i,
+      profile: {
+        capabilities: { toolCalling: false, streaming: true, multimodal: true, structuredOutput: false },
+        maxContextTokens: 4_096,
+      },
+    },
+    {
+      match: /vision|-vl\b|vl:|minicpm-v|gemma3(?!:1b)/i,
+      profile: {
+        capabilities: { toolCalling: true, streaming: true, multimodal: true, structuredOutput: false },
+        maxContextTokens: 8_192,
+      },
+    },
     {
       match: /:2b|:3b|:1b/i,
       profile: {
@@ -112,6 +135,11 @@ export function detectProfile(providerId: UasId, modelId: UasId): CapabilityProf
     if (entry.match.test(modelId)) return entry.profile;
   }
   return { capabilities: CONSERVATIVE };
+}
+
+/** Whether a model takes images, from the tables; undefined when no table knows it (try it: it may). */
+export function seesImages(providerId: UasId, modelId: UasId): boolean | undefined {
+  return (TABLES[providerId] ?? []).find((e) => e.match.test(modelId))?.profile.capabilities.multimodal;
 }
 
 /** Detect the capabilities for a provider/model pair (never assumed). */
