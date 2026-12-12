@@ -15,23 +15,30 @@ import { MemoryView } from './views/MemoryView';
 import { MonitorView } from './views/MonitorView';
 import { PermissionsView } from './views/PermissionsView';
 import { OrgView } from './views/OrgView';
-import { footerMode } from './footerMode';
+import { footerMode, type FooterMode } from './footerMode';
+import { LanguagePicker, useT, type MessageKey } from './i18n';
 
 type ViewKey =
   'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions' | 'org';
 
-const NAV: Array<{ key: ViewKey; label: string }> = [
-  { key: 'status', label: 'Status' },
-  { key: 'agents', label: 'Agents' },
-  { key: 'models', label: 'Models' },
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'project', label: 'Project' },
-  { key: 'workflows', label: 'Workflows' },
-  { key: 'memory', label: 'Memory' },
-  { key: 'monitor', label: 'Monitor' },
-  { key: 'permissions', label: 'Permissions' },
-  { key: 'org', label: 'Org' },
+const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
+  { key: 'status', label: 'nav.status' },
+  { key: 'agents', label: 'nav.agents' },
+  { key: 'models', label: 'nav.models' },
+  { key: 'sessions', label: 'nav.sessions' },
+  { key: 'project', label: 'nav.project' },
+  { key: 'workflows', label: 'nav.workflows' },
+  { key: 'memory', label: 'nav.memory' },
+  { key: 'monitor', label: 'nav.monitor' },
+  { key: 'permissions', label: 'nav.permissions' },
+  { key: 'org', label: 'nav.org' },
 ];
+
+const MODE: Record<FooterMode, MessageKey> = {
+  'local-only': 'mode.local-only',
+  hybrid: 'mode.hybrid',
+  disconnected: 'mode.disconnected',
+};
 
 /** Views that use the list + side panel layout. */
 const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memory', 'monitor']);
@@ -45,6 +52,7 @@ const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memo
 export function App() {
   const [view, setView] = useState<ViewKey>('status');
   const { theme, toggle } = useTheme();
+  const t = useT();
   const { state, refresh, lastOk } = useConnection();
   const [remote, setRemote] = useState<readonly UasId[]>([]);
   const [signIn, setSignIn] = useState<readonly SignInMethod[]>([]);
@@ -93,13 +101,13 @@ export function App() {
       <header className="header">
         <div className="brand">
           <span className="logo">UAS</span>
-          <span className="tagline">Local · Secure · Cost-Smart</span>
+          <span className="tagline">{t('app.tagline')}</span>
         </div>
         {signIn.length === 0 && (
-          <nav className="nav" aria-label="Primary">
+          <nav className="nav" aria-label={t('nav.primary')}>
             {NAV.map((n) => (
               <button key={n.key} aria-current={view === n.key ? 'page' : undefined} onClick={() => setView(n.key)}>
-                {n.label}
+                {t(n.label)}
               </button>
             ))}
           </nav>
@@ -108,13 +116,14 @@ export function App() {
         <StatusPill state={state} />
         {signedInWithSso && signIn.length === 0 && (
           <button className="btn" onClick={signOut}>
-            Sign out
+            {t('app.signOut')}
           </button>
         )}
+        <LanguagePicker />
         <button
           className="icon-btn"
           onClick={toggle}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          aria-label={t(theme === 'dark' ? 'app.themeToLight' : 'app.themeToDark')}
         >
           {theme === 'dark' ? '☀' : '☾'}
         </button>
@@ -124,14 +133,12 @@ export function App() {
         <div className="banner" role="alert">
           <span>◌</span>
           <span>
-            Connection lost. Showing data from{' '}
-            <span className="mono">
-              {lastOk !== null ? lastOk.toLocaleTimeString() : 'before the connection was lost'}
-            </span>
-            . Retrying.
+            {t('app.connectionLost', {
+              time: lastOk !== null ? lastOk.toLocaleTimeString() : t('app.connectionLostBefore'),
+            })}
           </span>
           <button className="btn" onClick={() => void refresh()}>
-            Reconnect
+            {t('app.reconnect')}
           </button>
         </div>
       )}
@@ -158,11 +165,11 @@ export function App() {
       {/* Not before sign-in: the runtime mode is not known yet. */}
       {signIn.length === 0 && (
         <footer className="footer">
-          <span className={`mode ${mode}`}>{mode}</span>
-          <span>UAS native API (IP-004)</span>
+          <span className={`mode ${mode}`}>{t(MODE[mode])}</span>
+          <span>{t('app.footerApi')}</span>
           <div className="spacer" />
           <button className="btn" onClick={() => void refresh()}>
-            Refresh
+            {t('app.refresh')}
           </button>
         </footer>
       )}
