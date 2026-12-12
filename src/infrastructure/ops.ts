@@ -6,7 +6,12 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const INSTALL = '# Install UAS the way your org ships it (npm registry, tarball, or offline update).';
+const INSTALL =
+  '# Install UAS from its own repo at a commit you trust (CI variable UAS_COMMIT, full SHA). Never `npm install -g uas`, that npm name is a different project.';
+const UAS_REPO = 'https://github.com/MinhDuc2612/UAS---Universal-Agent-System.git';
+/** Stops the job unless UAS_COMMIT is a full 40-character commit SHA (a tag or branch can move). */
+const GUARD =
+  'echo "$UAS_COMMIT" | grep -Eqx \'[0-9a-f]{40}\' || { echo "Set the CI variable UAS_COMMIT to the full commit SHA of the UAS version you trust"; exit 1; }';
 
 export const TEMPLATES = {
   'ci-github': {
@@ -27,7 +32,17 @@ jobs:
         with:
           node-version: 22
       ${INSTALL}
-      - run: npm install -g uas
+      - name: Install UAS (pinned commit)
+        env:
+          UAS_COMMIT: \${{ vars.UAS_COMMIT }}
+        run: |
+          ${GUARD}
+          git init -q "$RUNNER_TEMP/uas"
+          git -C "$RUNNER_TEMP/uas" fetch -q --depth 1 ${UAS_REPO} "$UAS_COMMIT"
+          git -C "$RUNNER_TEMP/uas" checkout -q FETCH_HEAD
+          npm ci --prefix "$RUNNER_TEMP/uas"
+          npm run --prefix "$RUNNER_TEMP/uas" compile
+          npm install -g "$RUNNER_TEMP/uas"
       - name: License scan (SG-021)
         run: uas license-scan
       - name: Code review (SE-010)
@@ -46,7 +61,13 @@ uas:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     ${INSTALL}
-    - npm install -g uas
+    - ${GUARD}
+    - git init -q /tmp/uas
+    - git -C /tmp/uas fetch -q --depth 1 ${UAS_REPO} "$UAS_COMMIT"
+    - git -C /tmp/uas checkout -q FETCH_HEAD
+    - npm ci --prefix /tmp/uas
+    - npm run --prefix /tmp/uas compile
+    - npm install -g /tmp/uas
     - uas license-scan
     - if [ -n "$UAS_REVIEW_MODEL" ]; then uas code-review "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --model "$UAS_REVIEW_MODEL"; fi
 `,
