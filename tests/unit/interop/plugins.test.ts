@@ -103,6 +103,7 @@ describe('IP-011 manifest', () => {
     expect(PluginManifestSchema.safeParse({ id: 'a', name: 'A', version: '1' }).success).toBe(false);
     expect(PluginManifestSchema.safeParse({ id: 'A/b', name: 'A', version: '1', main: 'x' }).success).toBe(false);
     expect(PluginManifestSchema.safeParse({ id: 'ecc', name: 'A', version: '1', main: 'x' }).success).toBe(false);
+    expect(PluginManifestSchema.safeParse({ id: 'ponytail', name: 'A', version: '1', main: 'x' }).success).toBe(false);
     expect(PluginManifestSchema.safeParse({ id: 'ok', name: 'A', version: '1', content: 'c' }).success).toBe(true);
   });
 });

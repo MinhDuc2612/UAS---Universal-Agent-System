@@ -15,6 +15,8 @@ export type { EccAdapterOptions, EccKind } from '../src/ecosystem/adapters/ecc.j
 export { EccAdapter, createEccAdapter, ECC_KINDS, kindForSourcePath } from '../src/ecosystem/adapters/ecc.js';
 export type { SuperpowersAdapterOptions } from '../src/ecosystem/adapters/superpowers.js';
 export { SuperpowersAdapter, createSuperpowersAdapter } from '../src/ecosystem/adapters/superpowers.js';
+export { createGstackAdapter } from '../src/ecosystem/adapters/gstack.js';
+export { PonytailAdapter, createPonytailAdapter } from '../src/ecosystem/adapters/ponytail.js';
 export type { ImportOptions, ImportResult } from '../src/ecosystem/importer.js';
 export { importCapabilities, countByKind } from '../src/ecosystem/importer.js';
 export type { CapabilitySignature, SourceSignature, SourceTrust } from '../src/ecosystem/signing.js';

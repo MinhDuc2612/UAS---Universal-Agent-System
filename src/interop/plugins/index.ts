@@ -44,7 +44,7 @@ import { compareVersions } from '../../intelligence/prompts/registry.js';
 export const PLUGIN_MANIFEST = 'uas-plugin.json';
 
 /** Source ids a plugin may not take (they would shadow built-in content). */
-const RESERVED_IDS: ReadonlySet<string> = new Set(['ecc', 'uas', 'superpowers']);
+const RESERVED_IDS: ReadonlySet<string> = new Set(['ecc', 'uas', 'superpowers', 'gstack', 'ponytail']);
 
 export const PluginManifestSchema = z
   .object({

@@ -157,7 +157,8 @@ export class SuperpowersAdapter implements CapabilityAdapter {
     return validateCapability(capability, { 'SKILL.md': content });
   }
 
-  private version(rootDir: string): string {
+  /** Resolved source version: the option, else git HEAD of `rootDir`, else `unknown`. */
+  version(rootDir: string): string {
     if (this.opts.sourceVersion) return this.opts.sourceVersion;
     if (this.versionCache === undefined) this.versionCache = gitHead(rootDir) ?? 'unknown';
     return this.versionCache;

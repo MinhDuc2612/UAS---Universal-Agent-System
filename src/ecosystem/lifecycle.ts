@@ -38,6 +38,8 @@ import { compareVersions } from '../intelligence/prompts/registry.js';
 import { createEccAdapter, gitHead } from './adapters/ecc.js';
 import type { Capability, CapabilityAdapter } from './adapters/interface.js';
 import { createSuperpowersAdapter } from './adapters/superpowers.js';
+import { createGstackAdapter } from './adapters/gstack.js';
+import { createPonytailAdapter } from './adapters/ponytail.js';
 import { resolveDependencies, type MissingDependency } from './dependencies.js';
 import { importCapabilities } from './importer.js';
 import { InheritedContent, type InheritedContentOptions } from './inherited.js';
@@ -46,8 +48,13 @@ import { SIGNATURE_FILE, verifySource, type SourceTrust } from './signing.js';
 import { compileWorkflow } from './workflow-runner.js';
 
 /** Sources with their own format. Every other id uses the ECC layout (agents/, skills/, …). */
-const ADAPTERS: ReadonlyMap<string, (sourceVersion: string) => CapabilityAdapter> = new Map([
+const ADAPTERS: ReadonlyMap<string, (sourceVersion: string) => CapabilityAdapter> = new Map<
+  string,
+  (sourceVersion: string) => CapabilityAdapter
+>([
   ['superpowers', (sourceVersion: string) => createSuperpowersAdapter({ sourceVersion })],
+  ['gstack', (sourceVersion: string) => createGstackAdapter({ sourceVersion })],
+  ['ponytail', (sourceVersion: string) => createPonytailAdapter({ sourceVersion })],
 ]);
 
 function adapterFor(id: string, sourceVersion: string): CapabilityAdapter {

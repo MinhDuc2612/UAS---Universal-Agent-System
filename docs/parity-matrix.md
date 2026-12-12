@@ -74,9 +74,9 @@
 | Security validation | `tests/security/` | EC-006 | `src/ecosystem/validation.ts` (`scanFiles` + activation gate) | ✅ | `tests/unit/ecosystem-validation.test.ts` + `tests/parity/inherited.test.ts` |
 | Signing | — | EC-012 | `src/ecosystem/signing.ts` + `lifecycle.ts` (Ed25519 signature, quarantine, rollback) | ✅ | `tests/unit/ecosystem/lifecycle.test.ts` + `tests/unit/ecosystem/signing.test.ts` |
 | ECC adapter | (all of ECC) | EC-003 | `src/ecosystem/adapters/ecc.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
-| gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ⬜ | — |
+| gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ✅ | `tests/unit/ecosystem/gstack-adapter.test.ts` |
 | Superpowers adapter | (P2) | EC-010 | `src/ecosystem/adapters/superpowers.ts` | ✅ | `tests/unit/ecosystem/superpowers-adapter.test.ts` |
-| Ponytail adapter | (P2) | EC-011 | `src/ecosystem/adapters/ponytail.ts` | ⬜ | — |
+| Ponytail adapter | (P2) | EC-011 | `src/ecosystem/adapters/ponytail.ts` | ✅ | `tests/unit/ecosystem/ponytail-adapter.test.ts` |
 
 ---
 
@@ -197,7 +197,7 @@
 | ------------------------- | -------------- | ------- | ---------- | -------------- | -------------- | ---------------- |
 | Capability Assets | 12 | 7 | 1 | 0 | 4 | 0 |
 | Runtime & Providers | 17 | 16 | 0 | 0 | 1 | 0 |
-| Ecosystem & Import | 12 | 10 | 0 | 0 | 2 | 0 |
+| Ecosystem & Import | 12 | 12 | 0 | 0 | 0 | 0 |
 | Security & Governance | 11 | 9 | 0 | 0 | 2 | 0 |
 | Infrastructure | 7 | 4 | 0 | 0 | 3 | 0 |
 | Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
@@ -205,6 +205,6 @@
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 3 | 2 | 0 | 2 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **70** | **5** | **0** | **28** | **0** |
+| **Total** | **103** | **72** | **5** | **0** | **26** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
