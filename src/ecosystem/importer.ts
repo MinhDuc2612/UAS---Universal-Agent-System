@@ -21,7 +21,7 @@ export interface ImportResult {
   readonly imported: readonly Capability[];
   /** Capability ids that passed the scan + license gate (activatable). */
   readonly activatable: readonly UasId[];
-  /** Capability ids registered but not activatable (failed scan / blocked license). */
+  /** Capability ids registered but not activatable (failed scan / blocked license / quarantine). */
   readonly blocked: readonly UasId[];
   /** Signatures for the imported capabilities (EC-007). */
   readonly signatures: Readonly<Record<UasId, CapabilitySignature>>;
@@ -32,6 +32,8 @@ export interface ImportOptions {
   readonly capabilities?: readonly Capability[];
   /** Approve a restricted/unknown license for the whole import (EC-005). */
   readonly licenseApproved?: boolean;
+  /** The source is not trusted, and why (EC-012): register everything, activate nothing. */
+  readonly quarantine?: string;
 }
 
 /**
@@ -52,7 +54,11 @@ export async function importCapabilities(
   const blocked: UasId[] = [];
   const signatures: Record<UasId, CapabilitySignature> = {};
 
-  for (const capability of discovered) {
+  for (const found of discovered) {
+    const capability =
+      options.quarantine === undefined
+        ? found
+        : { ...found, provenance: { ...found.provenance, quarantine: options.quarantine } };
     // EC-005 + EC-006: activatable only when the license is importable and the
     // security scan passed. Blocked capabilities are still registered (audit).
     registry.register(capability);

@@ -68,6 +68,8 @@ export interface CapabilityProvenance {
   readonly contentHash: string;
   /** Import security scan (EC-006). Absent = unscanned, so it cannot be activated. */
   readonly securityScan?: SecurityScan;
+  /** Why the source is in quarantine (EC-012). Present = it cannot be activated. */
+  readonly quarantine?: string;
 }
 
 const COMPATIBILITY: Record<LicenseId, LicenseCompatibility> = {

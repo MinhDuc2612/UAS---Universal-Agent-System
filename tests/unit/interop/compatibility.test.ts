@@ -186,11 +186,10 @@ describe('compatibility engine (IP-010)', () => {
       expect(models.some((m) => !m.capabilities.toolCalling)).toBe(true);
     });
 
-    it('the built-in editors include Zed (implemented) and the P1 adapters (not)', () => {
-      const zed = EDITORS.find((e) => e.id === 'zed');
-      expect(zed?.implemented).toBe(true);
-      const cursor = EDITORS.find((e) => e.id === 'cursor');
-      expect(cursor?.implemented).toBe(false);
+    it('every built-in editor works with a full-capability model', () => {
+      expect(EDITORS.map((e) => e.id)).toEqual(['zed', 'cursor', 'vscode', 'claude-code', 'opencode', 'codex']);
+      const e = createCompatibilityEngine({ version: '0.1.0' });
+      for (const { id } of EDITORS) expect(e.check('claude-sonnet-4-5', id).gaps).toEqual([]);
     });
 
     it('createCompatibilityEngine builds a working engine end to end', () => {

@@ -70,13 +70,13 @@
 | Importer (all 7 kinds) | `scripts/agent-convert.js` | EC-003, EC-005 | `src/ecosystem/importer.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
 | Schema validation | `schemas/` | EC-001, EC-006 | `src/ecosystem/schema.ts` (zod record check on `register`) | ✅ | `tests/unit/ecosystem-validation.test.ts` |
 | Provenance tracking | — | EC-004 | `src/ecosystem/provenance.ts` | ✅ | `tests/unit/registry.test.ts` |
-| Lifecycle (updates) | `scripts/auto-update.js` | EC-008 | `src/ecosystem/lifecycle.ts` | ⬜ | `tests/unit/ecosystem/lifecycle.test.ts` |
+| Lifecycle (updates) | `scripts/auto-update.js` | EC-008, EC-013 | `src/ecosystem/lifecycle.ts` + `dependencies.ts` (`uas capability`) | ✅ | `tests/unit/ecosystem/lifecycle.test.ts` |
 | Security validation | `tests/security/` | EC-006 | `src/ecosystem/validation.ts` (`scanFiles` + activation gate) | ✅ | `tests/unit/ecosystem-validation.test.ts` + `tests/parity/inherited.test.ts` |
-| Signing | — | EC-012 | `src/ecosystem/signing.ts` | ⚠️ | `tests/unit/ecosystem/signing.test.ts` (signing only; quarantine + rollback not built) |
+| Signing | — | EC-012 | `src/ecosystem/signing.ts` + `lifecycle.ts` (Ed25519 signature, quarantine, rollback) | ✅ | `tests/unit/ecosystem/lifecycle.test.ts` + `tests/unit/ecosystem/signing.test.ts` |
 | ECC adapter | (all of ECC) | EC-003 | `src/ecosystem/adapters/ecc.ts` | ✅ | `tests/parity/ecc-adapter.test.ts` |
-| gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ⬜ | — |
+| gstack adapter | (P2) | EC-009 | `src/ecosystem/adapters/gstack.ts` | ✅ | `tests/unit/ecosystem/gstack-adapter.test.ts` |
 | Superpowers adapter | (P2) | EC-010 | `src/ecosystem/adapters/superpowers.ts` | ✅ | `tests/unit/ecosystem/superpowers-adapter.test.ts` |
-| Ponytail adapter | (P2) | EC-011 | `src/ecosystem/adapters/ponytail.ts` | ⬜ | — |
+| Ponytail adapter | (P2) | EC-011 | `src/ecosystem/adapters/ponytail.ts` | ✅ | `tests/unit/ecosystem/ponytail-adapter.test.ts` |
 
 ---
 
@@ -120,11 +120,11 @@
 | MCP (tools/context) | `.mcp.json`, `mcp-configs/` | IP-003 | `src/interop/mcp/` | ✅ | `tests/integration/interop/mcp.test.ts` |
 | Native API | — | IP-004 | `src/interop/api/` | ✅ | `tests/integration/interop/api.test.ts` |
 | Zed adapter | `.zed/` | IP-001 | `src/interop/adapters/zed.ts` + `uas acp` (`src/control/cli/commands/acp.ts`) | ✅ | `tests/integration/interop/zed.test.ts` |
-| Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/cursor.ts` | ⬜ | — |
-| VS Code adapter | `.vscode/` | IP-006 | `src/interop/adapters/vscode.ts` | ⬜ | — |
-| Claude Code adapter | `.claude/` | IP-007 | `src/interop/adapters/claude-code.ts` | ⬜ | — |
-| OpenCode adapter | `.opencode/` | IP-008 | `src/interop/adapters/opencode.ts` | ⬜ | — |
-| Codex adapter | `.codex/` | IP-009 | `src/interop/adapters/codex.ts` | ⬜ | — |
+| Cursor adapter | `.cursor/` | IP-005 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect cursor`) | ⚠️ | `tests/integration/interop/coding-tools.test.ts` (fake client; not yet run in the real app) |
+| VS Code adapter | `.vscode/` | IP-006 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect vscode`) | ⚠️ | `tests/integration/interop/coding-tools.test.ts` (fake client; not yet run in the real app) |
+| Claude Code adapter | `.claude/` | IP-007 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect claude-code`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
+| OpenCode adapter | `.opencode/` | IP-008 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect opencode`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
+| Codex adapter | `.codex/` | IP-009 | `src/interop/adapters/mcp-agent.ts` + `src/interop/connect.ts` (`uas mcp`, `uas connect codex`) | ✅ | `tests/integration/interop/coding-tools.test.ts` + real run `tests/e2e/coding-tools.mjs` |
 | Compatibility matrix | — | IP-010 | `src/interop/compatibility.ts` (CompatibilityEngine: models × editors × runtime × protocols/versions) | ✅ | `tests/unit/interop/compatibility.test.ts` + `tests/integration/interop/api.test.ts` |
 | Plugin system | `plugins/` | IP-011 | `src/interop/plugins/` | ✅ | `tests/unit/interop/plugins.test.ts` |
 
@@ -197,14 +197,14 @@
 | ------------------------- | -------------- | ------- | ---------- | -------------- | -------------- | ---------------- |
 | Capability Assets | 12 | 7 | 1 | 0 | 4 | 0 |
 | Runtime & Providers | 17 | 16 | 0 | 0 | 1 | 0 |
-| Ecosystem & Import | 12 | 8 | 1 | 0 | 3 | 0 |
+| Ecosystem & Import | 12 | 12 | 0 | 0 | 0 | 0 |
 | Security & Governance | 11 | 9 | 0 | 0 | 2 | 0 |
 | Infrastructure | 7 | 4 | 0 | 0 | 3 | 0 |
-| Interoperability | 11 | 6 | 0 | 0 | 5 | 0 |
+| Interoperability | 11 | 9 | 2 | 0 | 0 | 0 |
 | Control Center | 11 | 3 | 0 | 0 | 8 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 3 | 2 | 0 | 2 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **65** | **4** | **0** | **34** | **0** |
+| **Total** | **103** | **72** | **5** | **0** | **26** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.

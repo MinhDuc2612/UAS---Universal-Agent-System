@@ -76,13 +76,16 @@ export interface ZedAcpAgentOptions {
   readonly mcpTimeoutMs?: number | undefined;
   readonly name?: string | undefined;
   readonly version?: string | undefined;
+  /** Who runs the sessions, for their provenance (default `zed-acp`). */
+  readonly agentId?: string | undefined;
 }
 
 /**
  * Default editor policy: reads and searches run freely; file writes and shell
  * commands need the user's approval in the editor; network/config stay denied.
+ * `allowEdits` (the user's own choice) lets file writes run without a question.
  */
-export function editorPolicy(): PermissionRule[] {
+export function editorPolicy(allowEdits = false): PermissionRule[] {
   return [
     { name: 'allow-file-reads', effect: 'allow', kind: 'file', actions: ['read'] },
     {
@@ -90,7 +93,7 @@ export function editorPolicy(): PermissionRule[] {
       effect: 'allow',
       kind: 'file',
       actions: ['write', 'delete'],
-      requiresApproval: true,
+      requiresApproval: !allowEdits,
     },
     // MCP tools run outside the UAS sandbox. First matching allow wins, so this precedes allow-tools.
     { name: 'approve-mcp-tools', effect: 'allow', kind: 'tool', match: 'mcp__**', requiresApproval: true },
@@ -379,7 +382,7 @@ export class ZedAcpAgent {
     const model = this.options.model ?? 'default';
     const stored = this.runtime.sessions.createSession({
       model,
-      provenance: { agentId: 'zed-acp', model },
+      provenance: { agentId: this.options.agentId ?? 'zed-acp', model },
       metadata: { client: 'acp', cwd: p.cwd },
     });
     await this.open(stored.id, p.cwd, servers);
@@ -514,7 +517,7 @@ export class ZedAcpAgent {
     const id = session.acp.id;
     return {
       definitions: () => session.executor.definitions(),
-      execute: async (name, input): Promise<ToolResult> => {
+      execute: async (name, input, signal): Promise<ToolResult> => {
         const toolCallId = `call_${++this.callSeq}`;
         const path = typeof input['path'] === 'string' ? input['path'] : undefined;
         const abs = path !== undefined ? this.scopedPath(session, path) : undefined;
@@ -538,7 +541,7 @@ export class ZedAcpAgent {
         session.currentCall = call;
         let result: ToolResult;
         try {
-          result = await session.executor.execute(name, input);
+          result = await session.executor.execute(name, input, signal);
         } finally {
           session.currentCall = undefined;
           if (session.revokeOnce !== undefined) {

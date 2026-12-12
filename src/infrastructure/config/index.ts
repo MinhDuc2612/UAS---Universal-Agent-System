@@ -100,6 +100,12 @@ export const UasConfigSchema = z.object({
       reviewed: z.array(z.string()).default([]),
     })
     .default({ hooks: false, licenseApproved: false, reviewed: [] }),
+  /**
+   * EC-012: public keys (PEM) of capability publishers you trust. With one or
+   * more keys, a source or plugin without a good signature is in quarantine
+   * until you run `uas capability approve`.
+   */
+  capabilities: z.object({ trustedKeys: z.array(z.string()).default([]) }).default({ trustedKeys: [] }),
   /** Plugins (IP-011). Nothing loads unless its id is listed: a plugin is code that runs inside UAS. */
   plugins: z
     .object({

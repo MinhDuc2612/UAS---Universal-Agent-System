@@ -32,6 +32,11 @@ describe('parseFrontmatter', () => {
     expect(data).toEqual({ metadata: { origin: 'ECC', version: '1' } });
   });
 
+  it('parses long text on the next lines', () => {
+    const { data } = parseFrontmatter('---\na: >\n  one\n  two: 2\nb: |-\n  - one\n  two\nc: x\n---\n');
+    expect(data).toEqual({ a: 'one two: 2', b: '- one\ntwo', c: 'x' });
+  });
+
   it('mixes scalars, lists and nested blocks', () => {
     const { data } = parseFrontmatter('---\nname: x\ndescription: d\nmodel: opus\ntools:\n  - A\nmeta:\n  k: v\n---\n');
     expect(data).toEqual({ name: 'x', description: 'd', model: 'opus', tools: ['A'], meta: { k: 'v' } });

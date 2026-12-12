@@ -105,12 +105,14 @@ export function validateCapability(
 }
 
 /**
- * Activation gate (EC-006 + EC-005). Throws unless the capability passed its
- * security scan and its license is importable (or explicitly approved).
+ * Activation gate (EC-006 + EC-005 + EC-012). Throws unless the capability
+ * passed its security scan, its license is importable (or explicitly
+ * approved), and its source is not in quarantine.
  */
 export function assertActivatable(capability: Capability, options: { licenseApproved?: boolean } = {}): void {
-  const { securityScan, license } = capability.provenance;
+  const { securityScan, license, quarantine } = capability.provenance;
   const reasons: string[] = [];
+  if (quarantine !== undefined) reasons.push(`in quarantine: ${quarantine}`);
   if (securityScan === undefined) reasons.push('not security-scanned');
   else if (securityScan.status !== 'passed') {
     const rules = securityScan.findings.filter((f) => f.severity === 'block').map((f) => f.rule);

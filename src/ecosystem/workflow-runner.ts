@@ -56,9 +56,14 @@ export function limiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {
   };
 }
 
+/** Compile a workflow script without running it. Throws on a syntax error. */
+export function compileWorkflow(source: string): Script {
+  const body = source.replace(/^export\s+(?=const |let |function |async function )/gm, '');
+  return new Script(`(async () => {\n${body}\n})()`, { filename: 'workflow.js' });
+}
+
 /** Run a workflow script with `args`. Resolves to what the script returns. */
 export async function runWorkflow(source: string, args: unknown, host: WorkflowHost): Promise<unknown> {
-  const body = source.replace(/^export\s+(?=const |let |function |async function )/gm, '');
   const limit = limiter(Math.max(1, host.concurrency ?? 4));
   const log = (...parts: unknown[]): void => host.log?.(parts.map(String).join(' '));
   const context = createContext({
@@ -69,7 +74,7 @@ export async function runWorkflow(source: string, args: unknown, host: WorkflowH
     log,
     console: { log, info: log, warn: log, error: log },
   });
-  const script = new Script(`(async () => {\n${body}\n})()`, { filename: 'workflow.js' });
+  const script = compileWorkflow(source);
   const result: unknown = await script.runInContext(context, { timeout: host.syncTimeoutMs ?? 5000 });
   // Bring the result out of the script's realm as plain data.
   return result === undefined ? undefined : structuredClone(result);

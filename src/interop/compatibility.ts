@@ -24,6 +24,7 @@
  */
 import type { UasId } from '../types/index.js';
 import { detectProfile } from '../intelligence/providers/capabilities.js';
+import { MCP_PROTOCOL_VERSIONS } from './mcp/protocol.js';
 
 /** Capabilities a model declares (mirrors `ModelCapabilities`). */
 export interface ModelCaps {
@@ -54,7 +55,7 @@ export interface ProtocolSupport {
   /** Protocol name (e.g. `acp`). */
   readonly name: string;
   /** Protocol versions this endpoint speaks. */
-  readonly versions: readonly number[];
+  readonly versions: readonly (number | string)[];
 }
 
 /** A model and its detected capability profile. */
@@ -327,7 +328,25 @@ export function uasRuntimeProfile(version: string): RuntimeProfile {
     name: 'UAS',
     version,
     offers: { acp: true, mcp: true, restApi: true, sandbox: true, permissions: true, memory: true },
-    protocols: [{ name: 'acp', versions: [1] }],
+    protocols: [
+      { name: 'acp', versions: [1] },
+      { name: 'mcp', versions: MCP_PROTOCOL_VERSIONS },
+    ],
+  };
+}
+
+/** A coding tool that uses UAS through `uas mcp` (one answer per task, text only). */
+function mcpTool(id: UasId, name: string): EditorProfile {
+  return {
+    id,
+    name,
+    implemented: true,
+    requiresModel: { toolCalling: true },
+    wantsModel: {},
+    requires: { mcp: true, sandbox: true, permissions: true },
+    wants: { memory: true },
+    // The version that all five speak; `uas mcp` agrees on a newer one when both sides have it.
+    protocols: [{ name: 'mcp', versions: ['2025-06-18'] }],
   };
 }
 
@@ -343,56 +362,11 @@ export const EDITORS: readonly EditorProfile[] = [
     wants: { mcp: true, restApi: true },
     protocols: [{ name: 'acp', versions: [1] }],
   },
-  {
-    id: 'cursor',
-    name: 'Cursor',
-    implemented: false,
-    requiresModel: { toolCalling: true, streaming: true },
-    wantsModel: { multimodal: true },
-    requires: { restApi: true, mcp: true },
-    wants: { sandbox: true },
-    protocols: [{ name: 'acp', versions: [1] }],
-  },
-  {
-    id: 'vscode',
-    name: 'VS Code',
-    implemented: false,
-    requiresModel: { toolCalling: true, streaming: true },
-    wantsModel: { multimodal: true, structuredOutput: true },
-    requires: { restApi: true, mcp: true },
-    wants: { sandbox: true },
-    protocols: [{ name: 'acp', versions: [1] }],
-  },
-  {
-    id: 'claude-code',
-    name: 'Claude Code',
-    implemented: false,
-    requiresModel: { toolCalling: true, streaming: true },
-    wantsModel: { multimodal: true, structuredOutput: true },
-    requires: { restApi: true },
-    wants: { mcp: true },
-    protocols: [{ name: 'acp', versions: [1] }],
-  },
-  {
-    id: 'opencode',
-    name: 'OpenCode',
-    implemented: false,
-    requiresModel: { toolCalling: true, streaming: true },
-    wantsModel: { multimodal: true },
-    requires: { restApi: true, mcp: true },
-    wants: { sandbox: true },
-    protocols: [{ name: 'acp', versions: [1] }],
-  },
-  {
-    id: 'codex',
-    name: 'Codex',
-    implemented: false,
-    requiresModel: { toolCalling: true, streaming: true },
-    wantsModel: { structuredOutput: true },
-    requires: { restApi: true },
-    wants: { mcp: true },
-    protocols: [{ name: 'acp', versions: [1] }],
-  },
+  mcpTool('cursor', 'Cursor'),
+  mcpTool('vscode', 'VS Code'),
+  mcpTool('claude-code', 'Claude Code'),
+  mcpTool('opencode', 'OpenCode'),
+  mcpTool('codex', 'Codex'),
 ];
 
 /**
