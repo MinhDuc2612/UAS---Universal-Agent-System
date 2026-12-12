@@ -11,6 +11,8 @@
  *   uas policy sign <policy.json> --version <n> --key <private.pem> [--out <bundle.json>]
  *   uas policy install <bundle.json>  verify + install a signed org policy (SG-017)
  *   uas policy pull [--url <url>]     fetch from the UAS server (token: $UAS_API_KEY)
+ *   uas incident [list] [--all] [--json]   incidents from alerts and the kill switch (IF-010, SG-009)
+ *   uas incident show <id> | open <title> [--severity <s>] | resolve <id> --note <text>
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,6 +28,7 @@ import {
 import { generateSigningKeys } from '../../../security/signature.js';
 import { applyRetention, writeEvidencePackage } from '../../../security/compliance.js';
 import { listLicenseScans, scanLicenses, type FindingKind } from '../../../security/license-scan.js';
+import { INCIDENT_SEVERITIES, incidents, type Incident } from '../../../security/incidents.js';
 import { flagBool, flagString, runtimeFor } from '../index.js';
 import type { CliContext, Command, ParsedArgs } from '../index.js';
 
@@ -265,6 +268,88 @@ export const classifyCommand: Command = {
       c.set(path, level === 'clear' ? undefined : (level as ClassificationLevel), actorName());
       ctx.out(`${path}: ${c.levelOf(path)}`);
       return 0;
+    } finally {
+      if (close) runtime.close();
+    }
+  },
+};
+
+const INCIDENT_USAGE = `uas incident [list] [--all] [--json] | show <id> | open <title> [--severity ${INCIDENT_SEVERITIES.join('|')}] | resolve <id> --note <text>`;
+
+const incidentLine = (i: Incident): string =>
+  `${i.id}  ${i.status}  ${i.severity}  ${i.openedAt}  ${i.events.length} event(s)  ${i.title}`;
+
+export const incidentCommand: Command = {
+  name: 'incident',
+  description: 'incidents from alerts and the kill switch: list, show, open, resolve',
+  usage: INCIDENT_USAGE,
+  async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
+    const { runtime, close } = runtimeFor(ctx);
+    try {
+      const audit = runtime.audit;
+      const [action = 'list', ...rest] = args.positionals;
+      const all = incidents(audit.query());
+      const usage = (): number => {
+        ctx.err(`usage: ${INCIDENT_USAGE}`);
+        return 2;
+      };
+      switch (action) {
+        case 'list': {
+          const list = flagBool(args, 'all') ? all : all.filter((i) => i.status === 'open');
+          if (flagBool(args, 'json')) ctx.out(JSON.stringify(list));
+          else if (list.length === 0) ctx.out(flagBool(args, 'all') ? 'No incidents.' : 'No open incidents.');
+          else for (const i of list) ctx.out(incidentLine(i));
+          return 0;
+        }
+        case 'show': {
+          const i = all.find((x) => x.id === rest[0]);
+          if (i === undefined) {
+            ctx.err(`No incident "${rest[0] ?? ''}". See them all: uas incident --all`);
+            return 1;
+          }
+          ctx.out(incidentLine(i));
+          if (i.resolvedAt !== undefined) ctx.out(`resolved ${i.resolvedAt} by ${i.resolvedBy}: ${i.resolution ?? ''}`);
+          for (const e of i.events) {
+            ctx.out(`  #${e.seq} ${e.ts} ${e.action} ${e.actor ?? '?'} -> ${e.target ?? '?'} (${e.outcome ?? ''})`);
+          }
+          return 0;
+        }
+        case 'open': {
+          const title = rest.join(' ').trim();
+          const severity = flagString(args, 'severity') ?? 'medium';
+          if (title === '' || !(INCIDENT_SEVERITIES as readonly string[]).includes(severity)) return usage();
+          audit.record({
+            actor: actorName(),
+            action: 'incident.open',
+            target: 'manual',
+            outcome: severity,
+            context: { title, severity },
+          });
+          const id = incidents(audit.query()).at(-1)?.id ?? '?';
+          ctx.out(`Opened ${id}. When it is handled: uas incident resolve ${id} --note "<what was done>"`);
+          return 0;
+        }
+        case 'resolve': {
+          const note = flagString(args, 'note');
+          if (rest[0] === undefined || note === undefined) return usage();
+          const i = all.find((x) => x.id === rest[0]);
+          if (i === undefined || i.status !== 'open') {
+            ctx.err(`"${rest[0]}" is not an open incident. See them: uas incident`);
+            return 1;
+          }
+          audit.record({
+            actor: actorName(),
+            action: 'incident.resolve',
+            target: i.id,
+            outcome: 'ok',
+            context: { note },
+          });
+          ctx.out(`Resolved ${i.id}.`);
+          return 0;
+        }
+        default:
+          return usage();
+      }
     } finally {
       if (close) runtime.close();
     }
