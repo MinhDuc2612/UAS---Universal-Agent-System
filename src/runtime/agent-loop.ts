@@ -220,7 +220,18 @@ export class AgentLoop {
         for (const call of toolCalls) {
           const result = this.aborted()
             ? { ok: false, output: '', error: 'Cancelled' }
-            : await untilAborted(executor.execute(call.name, call.input, this.options.signal), this.options.signal);
+            : await untilAborted(
+                executor.execute(call.name, call.input, this.options.signal),
+                this.options.signal
+              ).catch(
+                // A tool that throws must not end the run with its call unanswered: the session
+                // could never resume (providers refuse a tool call with no result after it).
+                (err: unknown) => ({
+                  ok: false,
+                  output: '',
+                  error: `Tool failed: ${err instanceof Error ? err.message : String(err)}`,
+                })
+              );
           resultBlocks.push({
             type: 'toolResult',
             toolCallId: call.id,

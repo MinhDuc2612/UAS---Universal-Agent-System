@@ -1,5 +1,6 @@
 // Minimal MCP stdio server for tests (newline-delimited JSON-RPC 2.0).
-// Mode (argv[2]): "ok" (default) | "hang" (never answers) | "exit" (exits at once).
+// Mode (argv[2]): "ok" (default) | "hang" (never answers) | "exit" (exits at once)
+// | "crash-on-call" (starts, lists tools, dies on the first tools/call).
 // Tools: echo (text back), env (which test env vars it can see), pid (its process id).
 import { createInterface } from 'node:readline';
 
@@ -42,6 +43,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     case 'tools/list':
       return send({ id: msg.id, result: { tools } });
     case 'tools/call':
+      if (mode === 'crash-on-call') process.exit(4);
       return send({
         id: msg.id,
         result: { content: [{ type: 'text', text: call(msg.params.name, msg.params.arguments ?? {}) }] },
