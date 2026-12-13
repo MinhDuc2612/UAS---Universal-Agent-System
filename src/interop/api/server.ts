@@ -67,6 +67,7 @@ import type { SamlSso } from '../../security/saml.js';
 import { WorkItems } from '../../runtime/work-items.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
 import { capabilityRoute } from './capabilities.js';
+import { API_ROUTES } from './routes.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
 import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
 import {
@@ -756,6 +757,15 @@ export class UasApiServer {
       }
       if (reply !== undefined) return sendJson(res, reply.status, reply.body);
       return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
+    }
+
+    // CC-010: the API explorer's list, with what this caller's role may call.
+    if (path === '/api/v1/routes' && method === 'GET') {
+      const routes = API_ROUTES.map((r) => {
+        const permission = requiredPermission(r.method, r.path.split('?')[0]!);
+        return { ...r, permission, allowed: can(principal.user.role, permission) };
+      });
+      return sendJson(res, 200, { routes });
     }
 
     if (path === '/api/v1/status') {
