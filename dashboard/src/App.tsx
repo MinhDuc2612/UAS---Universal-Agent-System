@@ -19,6 +19,8 @@ import { MarketplaceView } from './views/MarketplaceView';
 import { ApiView } from './views/ApiView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
+import logoDark from './assets/uas-logo-dark.png';
+import logoLight from './assets/uas-logo-light.png';
 
 type ViewKey =
   | 'status'
@@ -58,11 +60,28 @@ const MODE: Record<FooterMode, MessageKey> = {
 /** Views that use the list + side panel layout. */
 const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memory', 'monitor']);
 
+/** HH:MM:SS (24 h, local time), the v3 clock and stale-time format. */
+function clockText(d: Date): string {
+  return d.toTimeString().slice(0, 8);
+}
+
+/** Header clock: the time, once a second; — while the data is not live. Its own component, so only it re-renders. */
+function Clock({ live }: { live: boolean }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!live) return;
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  return <div className="clock">{live ? clockText(now) : '—'}</div>;
+}
+
 /**
- * UAS Dashboard shell (CC-002, M10). Header (brand + nav + theme + connection
- * pill), the active core view, and a footer showing the runtime mode
- * (local-only / hybrid / disconnected — v3 rule 8). The side panel is dimmed
- * while the API is unreachable (v3 rule 2).
+ * UAS Dashboard shell (CC-002, v3 design CC-020). Sidebar (logo, 12 views,
+ * runtime mode + host), header (view title, clock, theme, Live state), the
+ * stale banner and the active view. The page dims and live actions lock while
+ * the API is unreachable (v3 rule 2).
  */
 export function App() {
   const [view, setView] = useState<ViewKey>('status');
@@ -104,24 +123,29 @@ export function App() {
   }, [state]);
 
   const mode = footerMode(state, remote);
+  const live = state === 'connected';
 
-  // While the API is unreachable, mark the document so the session side panel
-  // dims and live actions lock (v3 rule 2).
+  // While the API is unreachable, mark the document so the page dims, the
+  // session side panel locks and live actions lock (v3 rule 2).
   useEffect(() => {
-    document.body.classList.toggle('disconnected', state !== 'connected');
-  }, [state]);
+    document.body.classList.toggle('disconnected', !live);
+  }, [live]);
+
+  const signingIn = signIn.length > 0;
+  const title = NAV.find((n) => n.key === view)?.label ?? 'nav.status';
+  // The time goes in a mono span: split the translated sentence around it.
+  const [lostBefore = '', lostAfter = ''] = t('app.connectionLost', { time: '\u0000' }).split('\u0000');
 
   return (
     <div className="app">
       <a className="skip-link" href="#main">
         {t('app.skipToMain')}
       </a>
-      <header className="header">
-        <div className="brand">
-          <span className="logo">UAS</span>
-          <span className="tagline">{t('app.tagline')}</span>
+      <div className="side">
+        <div className="logo">
+          <img src={theme === 'dark' ? logoDark : logoLight} alt="UAS" />
         </div>
-        {signIn.length === 0 && (
+        {!signingIn && (
           <nav className="nav" aria-label={t('nav.primary')}>
             {NAV.map((n) => (
               <button key={n.key} aria-current={view === n.key ? 'page' : undefined} onClick={() => setView(n.key)}>
@@ -130,69 +154,79 @@ export function App() {
             ))}
           </nav>
         )}
-        <div className="spacer" />
-        <StatusPill state={state} />
-        {signedInWithSso && signIn.length === 0 && (
-          <button className="btn" onClick={signOut}>
-            {t('app.signOut')}
-          </button>
-        )}
-        <LanguagePicker />
-        <button
-          className="icon-btn"
-          onClick={toggle}
-          aria-label={t(theme === 'dark' ? 'app.themeToLight' : 'app.themeToDark')}
-        >
-          {theme === 'dark' ? '☀' : '☾'}
-        </button>
-      </header>
-
-      {state === 'disconnected' && (
-        <div className="banner" role="alert">
-          <span>◌</span>
-          <span>
-            {t('app.connectionLost', {
-              time: lastOk !== null ? lastOk.toLocaleTimeString() : t('app.connectionLostBefore'),
-            })}
-          </span>
-          <button className="btn" onClick={() => void refresh()}>
-            {t('app.reconnect')}
-          </button>
+        <div className="side-foot">
+          {/* Not before sign-in: the runtime mode is not known yet. */}
+          {!signingIn && (
+            <div>
+              <span className={mode === 'disconnected' ? 'glyph-off' : 'glyph-on'} aria-hidden="true">
+                {mode === 'disconnected' ? '◌' : '●'}
+              </span>{' '}
+              {t(MODE[mode])}
+              {mode === 'hybrid' && ` · ${t('mode.active', { providers: remote.join(', ') })}`}
+            </div>
+          )}
+          <div className="host">{window.location.host}</div>
+          <div className="tools">
+            <LanguagePicker />
+            {signedInWithSso && !signingIn && (
+              <button className="btn" onClick={signOut}>
+                {t('app.signOut')}
+              </button>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
-      <main className="main" id="main" tabIndex={-1}>
-        {signIn.length > 0 ? (
-          <SignIn methods={signIn} />
-        ) : (
-          <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
-            {view === 'status' && <StatusView connection={state} />}
-            {view === 'agents' && <AgentsView connection={state} />}
-            {view === 'models' && <ModelsView />}
-            {view === 'sessions' && <SessionsView />}
-            {view === 'project' && <ProjectView connection={state} />}
-            {view === 'workflows' && <WorkflowsView connection={state} />}
-            {view === 'memory' && <MemoryView connection={state} />}
-            {view === 'monitor' && <MonitorView />}
-            {view === 'permissions' && <PermissionsView />}
-            {view === 'org' && <OrgView />}
-            {view === 'marketplace' && <MarketplaceView connection={state} />}
-            {view === 'api' && <ApiView connection={state} />}
+      <div className="page">
+        <header className="topbar">
+          {!signingIn && <h1>{t(title)}</h1>}
+          <Clock live={live} />
+          <button
+            className="theme-btn"
+            onClick={toggle}
+            title={t(theme === 'dark' ? 'app.themeToLight' : 'app.themeToDark')}
+          >
+            <span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span>{' '}
+            {t(theme === 'dark' ? 'app.themeDark' : 'app.themeLight')}
+          </button>
+          <StatusPill state={state} />
+        </header>
+
+        {state === 'disconnected' && (
+          <div className="banner" role="alert">
+            <span aria-hidden="true">◌</span>
+            <span>
+              {lostBefore}
+              <span className="mono">{lastOk !== null ? clockText(lastOk) : t('app.connectionLostBefore')}</span>
+              {lostAfter}
+            </span>
+            <button className="link" onClick={() => void refresh()}>
+              {t('app.reconnect')}
+            </button>
           </div>
         )}
-      </main>
 
-      {/* Not before sign-in: the runtime mode is not known yet. */}
-      {signIn.length === 0 && (
-        <footer className="footer">
-          <span className={`mode ${mode}`}>{t(MODE[mode])}</span>
-          <span>{t('app.footerApi')}</span>
-          <div className="spacer" />
-          <button className="btn" onClick={() => void refresh()}>
-            {t('app.refresh')}
-          </button>
-        </footer>
-      )}
+        <main className="content" id="main" tabIndex={-1}>
+          {signingIn ? (
+            <SignIn methods={signIn} />
+          ) : (
+            <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
+              {view === 'status' && <StatusView connection={state} />}
+              {view === 'agents' && <AgentsView connection={state} />}
+              {view === 'models' && <ModelsView />}
+              {view === 'sessions' && <SessionsView />}
+              {view === 'project' && <ProjectView connection={state} />}
+              {view === 'workflows' && <WorkflowsView connection={state} />}
+              {view === 'memory' && <MemoryView connection={state} />}
+              {view === 'monitor' && <MonitorView />}
+              {view === 'permissions' && <PermissionsView />}
+              {view === 'org' && <OrgView />}
+              {view === 'marketplace' && <MarketplaceView connection={state} />}
+              {view === 'api' && <ApiView connection={state} />}
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

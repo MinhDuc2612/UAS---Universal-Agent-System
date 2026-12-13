@@ -27,18 +27,12 @@ function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-/** `share` of colour `a` over `b`, as `color-mix(in srgb, a share, transparent)` on `b` shows it. */
-function mix(a: string, b: string, share: number): string {
-  const part = (i: number): string =>
-    Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share))
-      .toString(16)
-      .padStart(2, '0');
-  return `#${part(1)}${part(3)}${part(5)}`;
-}
+/** Text that sits on its own fill colour (dark-on-cyan, white-on-amber), checked against that fill below. */
+const ON_FILL: Record<string, string> = { 'accent-contrast': 'accent', onok: 'ok', onwarn: 'warn' };
 
-/** Every token the CSS uses as a text colour (white-on-accent is checked on its own). */
+/** Every token the CSS uses as a text colour. */
 const TEXT = [...new Set([...styles.matchAll(/^\s*color: var\(--([\w-]+)\)/gm)].map((m) => m[1]!))].filter(
-  (token) => token !== 'accent-contrast'
+  (token) => !(token in ON_FILL)
 );
 
 describe('CC-010 a11y: dashboard text contrast', () => {
@@ -48,8 +42,10 @@ describe('CC-010 a11y: dashboard text contrast', () => {
     expect(TEXT.filter((token) => t[token] === undefined)).toEqual([]);
     const pairs: Array<[string, string, string]> = [
       ...TEXT.flatMap((fg) => ['bg', 'bg-elev', 'bg-elev-2'].map((bg): [string, string, string] => [fg, bg, t[bg]!])),
-      ['accent-contrast', 'accent', t['accent']!],
-      ['warn', 'the banner', mix(t['warn']!, t['bg']!, 0.1)], // .banner: warn text on a 10% warn tint
+      ...Object.entries(ON_FILL).map(([fg, fill]): [string, string, string] => [fg, fill, t[fill]!]),
+      ['warn', 'warnbg', t['warnbg']!], // stale banner
+      ['warn', 'gatebg', t['gatebg']!], // approval gate banner
+      ['ok', 'okbg', t['okbg']!], // ✓ Active model button
     ];
     const low = pairs
       .map(([fg, bgName, bg]) => ({ pair: `${fg} on ${bgName}`, ratio: Math.round(contrast(t[fg]!, bg) * 100) / 100 }))

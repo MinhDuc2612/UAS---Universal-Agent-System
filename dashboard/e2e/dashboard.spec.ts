@@ -9,7 +9,7 @@ import { E2E_KEY, E2E_ROOT } from './server';
 
 test('the token link opens the dashboard, and the key leaves the address bar', async ({ page }) => {
   await page.goto(`/#token=${E2E_KEY}`);
-  await expect(page.getByRole('status').first()).toHaveText(/Connected/);
+  await expect(page.getByRole('status').first()).toHaveText(/Live/);
   expect(new URL(page.url()).hash).toBe('');
   await expect(page.getByRole('heading', { name: 'Resources' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Checks \d+\/\d+$/ })).toBeVisible();

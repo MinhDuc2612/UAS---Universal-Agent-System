@@ -9,7 +9,7 @@ import { E2E_KEY, E2E_ROOT } from './server';
 
 async function open(page: Page, view: string): Promise<void> {
   await page.goto(`/#token=${E2E_KEY}`);
-  await expect(page.getByRole('status').first()).toHaveText(/Connected/);
+  await expect(page.getByRole('status').first()).toHaveText(/Live/);
   await page.getByRole('navigation').getByRole('button', { name: view, exact: true }).click();
 }
 

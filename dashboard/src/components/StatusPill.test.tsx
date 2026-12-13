@@ -8,7 +8,7 @@ import { useTheme } from '../hooks/useTheme';
 describe('StatusPill', () => {
   it('renders the connected state', () => {
     render(<StatusPill state="connected" />);
-    expect(screen.getByRole('status')).toHaveTextContent('Connected');
+    expect(screen.getByRole('status')).toHaveTextContent('Live');
   });
 
   it('renders the disconnected state', () => {
