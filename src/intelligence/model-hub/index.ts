@@ -20,6 +20,15 @@ export {
   type FitOptions,
 } from './hardware.js';
 export { OllamaEngine, OLLAMA_DEFAULT_BASE_URL, type OllamaEngineOptions } from './ollama-engine.js';
+export {
+  benchmark,
+  parseBenchCases,
+  DEFAULT_BENCH_CASES,
+  type BenchCase,
+  type BenchResult,
+  type BenchOptions,
+} from './benchmark.js';
+export { VllmLora, type LoraAdapter, type VllmLoraOptions } from './lora.js';
 export type {
   CatalogModel,
   DownloadProgress,
