@@ -6,7 +6,7 @@ You need:
 
 - Rust (`cargo`).
 - `uas` on your PATH, or `UAS_BIN` set to the `uas` program.
-- A dashboard build: `npm run dashboard:build`.
+- A fresh build of the `uas` folder: `npm run compile` (it builds the CLI and the dashboard). `uas serve` shows the dashboard build next to the CLI, so an old build shows an old dashboard.
 
 Run it: `cd desktop && cargo run`
 
