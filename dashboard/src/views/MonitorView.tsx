@@ -45,54 +45,49 @@ export function MonitorView() {
 
   return (
     <>
-      <div className="card">
-        <h2>{t('monitorView.runsLive')}</h2>
-        {error !== null && <p className="state error">{error}</p>}
-        {runs === null ? (
-          <p className="state">{t('monitorView.loading')}</p>
-        ) : runs.length === 0 ? (
-          <p className="state">{t('monitorView.noRuns')}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('monitorView.colTask')}</th>
-                <th>{t('monitorView.colState')}</th>
-                <th>{t('monitorView.colTools')}</th>
-                <th>{t('monitorView.colRisk')}</th>
-                <th>{t('monitorView.colUpdated')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((r) => (
-                <tr
-                  key={r.id}
-                  className="clickable"
-                  aria-selected={selected === r.id}
-                  tabIndex={0}
-                  onClick={() => setSelected(r.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') setSelected(r.id);
-                  }}
-                >
-                  <td>{r.note || <span className="mono">{r.id.slice(0, 8)}</span>}</td>
-                  <td>
-                    <StateBadge state={r.state} />
-                  </td>
-                  <td>{r.toolCalls}</td>
-                  <td className={r.risks > 0 ? 'risk' : undefined}>{r.risks}</td>
-                  <td className="mono">
-                    {r.updatedAt !== undefined ? new Date(r.updatedAt).toLocaleTimeString() : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div className="cli-hint">
-          <span className="prompt">$</span> ls .uas/traces
+      <section className="sec" aria-label={t('monitorView.runsLive')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('monitorView.runsLive')}</h2>
+          {runs !== null && <span className="count">{runs.length}</span>}
         </div>
-      </div>
+        {error !== null && <p className="line error">{error}</p>}
+        {runs === null ? (
+          <p className="line empty">{t('monitorView.loading')}</p>
+        ) : runs.length === 0 ? (
+          <p className="line empty">{t('monitorView.noRuns')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow run-row grow-head" aria-hidden="true">
+              <span>{t('monitorView.colState')}</span>
+              <span>{t('monitorView.colTask')}</span>
+              <span>{t('monitorView.colTools')}</span>
+              <span>{t('monitorView.colRisk')}</span>
+              <span>{t('monitorView.colUpdated')}</span>
+            </div>
+            {runs.map((r) => (
+              <button
+                key={r.id}
+                className="grow run-row"
+                aria-current={selected === r.id ? 'true' : undefined}
+                onClick={() => setSelected(r.id)}
+              >
+                <StateBadge state={r.state} />
+                <span className="ellipsis" dir="auto" title={r.note}>
+                  {r.note || <span className="mono faint">{r.id.slice(0, 8)}</span>}
+                </span>
+                <span className="mono dim">{r.toolCalls}</span>
+                <span className={r.risks > 0 ? 'mono err' : 'mono dim'}>{r.risks}</span>
+                <span className="mono dim">
+                  <bdi>{r.updatedAt !== undefined ? new Date(r.updatedAt).toLocaleTimeString() : '—'}</bdi>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> ls .uas/traces
+        </div>
+      </section>
 
       <aside className="panel" aria-label={t('monitorView.runTrace')}>
         <h2>{t('monitorView.trace')}</h2>
@@ -105,8 +100,9 @@ export function MonitorView() {
           <p className="empty">{t('monitorView.selectRun')}</p>
         ) : (
           <div>
-            <p>
-              {active.note} <StateBadge state={active.state} />
+            <p className="meta">
+              <StateBadge state={active.state} />
+              <span dir="auto">{active.note}</span>
             </p>
             <ol className="timeline">
               {events.map((e) => (

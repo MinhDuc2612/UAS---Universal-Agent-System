@@ -12,9 +12,10 @@ const SCOPES = ['project', 'team', 'user'];
 const EMPTY: MemoryInput = { title: '', body: '', kind: 'note', scope: 'project' };
 
 /**
- * Memory view (CC-008). Browse the whole vault (active and superseded),
- * search it, read one in the side panel, add a memory, or supersede one with
- * a new version (the vault is create-only: old versions stay, linked).
+ * Memory view (CC-008, re-planned CC-025). The vault (active and superseded)
+ * is the page: search sits in its title row, `+ Add memory` opens the form
+ * above the list, and a row opens the memory in the side panel. The vault is
+ * create-only: "Replace with new version" adds a version, the old one stays.
  */
 export function MemoryView({ connection }: { connection: ConnectionState }) {
   const [entries, setEntries] = useState<readonly MemoryEntry[] | null>(null);
@@ -22,6 +23,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<MemoryRead | null>(null);
   const [form, setForm] = useState<MemoryInput>(EMPTY);
+  const [editing, setEditing] = useState(false);
   /** Set when the form replaces the selected memory instead of adding one. */
   const [supersedes, setSupersedes] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,12 +55,17 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
     }
   }
 
+  const closeForm = (): void => {
+    setEditing(false);
+    setSupersedes(null);
+    setForm(EMPTY);
+  };
+
   async function save(): Promise<void> {
     setError(null);
     try {
       const { id } = supersedes !== null ? await api.supersedeMemory(supersedes, form) : await api.saveMemory(form);
-      setForm(EMPTY);
-      setSupersedes(null);
+      closeForm();
       load();
       await open(id);
     } catch (e) {
@@ -79,10 +86,10 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
 
   return (
     <>
-      <div>
-        <div className="card">
-          <h2>{t('memoryView.title')}</h2>
-          <div className="row">
+      <section className="sec" aria-label={t('memoryView.title')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('memoryView.title')}</h2>
+          <div className="sec-tools">
             <input
               aria-label={t('memoryView.searchLabel')}
               placeholder={t('memoryView.searchPlaceholder')}
@@ -92,12 +99,12 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                 if (e.key === 'Enter') void search();
               }}
             />
-            <button className="btn" onClick={() => void search()}>
+            <button className="row-btn" onClick={() => void search()}>
               {t('memoryView.search')}
             </button>
             {hits !== null && (
               <button
-                className="btn"
+                className="link-btn"
                 onClick={() => {
                   setHits(null);
                   setQuery('');
@@ -106,106 +113,114 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                 {t('memoryView.showAll')}
               </button>
             )}
-          </div>
-          {entries === null ? (
-            <p className="state">{t('memoryView.loading')}</p>
-          ) : rows.length === 0 ? (
-            <p className="state">{hits !== null ? t('memoryView.noMatches') : t('memoryView.empty')}</p>
-          ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('memoryView.colTitle')}</th>
-                  <th>{t('memoryView.colKind')}</th>
-                  <th>{t('memoryView.colStatus')}</th>
-                  <th>{hits !== null ? t('memoryView.colMatch') : t('memoryView.colScope')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr
-                    key={r.id}
-                    className="clickable"
-                    aria-selected={selected?.memory.id === r.id}
-                    tabIndex={0}
-                    onClick={() => void open(r.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void open(r.id);
-                    }}
-                  >
-                    <td>{r.title}</td>
-                    <td>{r.kind}</td>
-                    <td>
-                      <span className={`badge ${r.status === 'active' ? 'on' : 'off'}`}>{r.status}</span>
-                    </td>
-                    <td className="dim">{r.extra}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <div className="cli-hint">
-            <span className="prompt">$</span> uas memory search "query"
+            <button
+              className="link-btn acc"
+              aria-expanded={editing}
+              onClick={() => (editing ? closeForm() : setEditing(true))}
+            >
+              + {t('memoryView.addTitle')}
+            </button>
           </div>
         </div>
 
-        <div className="card">
-          <h2>{supersedes !== null ? t('memoryView.replaceTitle') : t('memoryView.addTitle')}</h2>
-          <div className="field">
-            <label htmlFor="mem-title">{t('memoryView.fieldTitle')}</label>
-            <input id="mem-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          </div>
-          <div className="field">
-            <label htmlFor="mem-body">{t('memoryView.fieldBody')}</label>
-            <textarea
-              id="mem-body"
-              rows={5}
-              value={form.body}
-              onChange={(e) => setForm({ ...form, body: e.target.value })}
-            />
-          </div>
-          <div className="row">
-            <div className="field">
-              <label htmlFor="mem-kind">{t('memoryView.fieldKind')}</label>
-              <select id="mem-kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-                {KINDS.map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
+        {editing && (
+          <div
+            className="editor"
+            role="group"
+            aria-label={supersedes !== null ? t('memoryView.replaceTitle') : t('memoryView.addTitle')}
+          >
+            {supersedes !== null && <p className="small warn">{t('memoryView.replaceTitle')}</p>}
+            <div className="form">
+              <div className="field grow-field">
+                <label htmlFor="mem-title">{t('memoryView.fieldTitle')}</label>
+                <input
+                  id="mem-title"
+                  dir="auto"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="mem-kind">{t('memoryView.fieldKind')}</label>
+                <select id="mem-kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+                  {KINDS.map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="mem-scope">{t('memoryView.fieldScope')}</label>
+                <select id="mem-scope" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })}>
+                  {SCOPES.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="field">
-              <label htmlFor="mem-scope">{t('memoryView.fieldScope')}</label>
-              <select id="mem-scope" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })}>
-                {SCOPES.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
+              <label htmlFor="mem-body">{t('memoryView.fieldBody')}</label>
+              <textarea
+                id="mem-body"
+                dir="auto"
+                rows={5}
+                value={form.body}
+                onChange={(e) => setForm({ ...form, body: e.target.value })}
+              />
             </div>
-          </div>
-          <div className="row">
-            <button
-              className="btn primary"
-              {...locked}
-              disabled={locked.disabled || form.title.trim() === '' || form.body.trim() === ''}
-              onClick={() => void save()}
-            >
-              {supersedes !== null ? t('memoryView.saveVersion') : t('memoryView.save')}
-            </button>
-            {supersedes !== null && (
-              <button
-                className="btn"
-                onClick={() => {
-                  setSupersedes(null);
-                  setForm(EMPTY);
-                }}
-              >
+            <div className="actions">
+              <button className="link-btn push" onClick={closeForm}>
                 {t('memoryView.cancel')}
               </button>
-            )}
+              <button
+                className="btn primary"
+                {...locked}
+                disabled={locked.disabled || form.title.trim() === '' || form.body.trim() === ''}
+                onClick={() => void save()}
+              >
+                {supersedes !== null ? t('memoryView.saveVersion') : t('memoryView.save')}
+              </button>
+            </div>
           </div>
-          {error !== null && <p className="state error">{error}</p>}
+        )}
+
+        {error !== null && <p className="line error">{error}</p>}
+        {entries === null ? (
+          <p className="line empty">{t('memoryView.loading')}</p>
+        ) : rows.length === 0 ? (
+          <p className="line empty">{hits !== null ? t('memoryView.noMatches') : t('memoryView.empty')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow mem-row grow-head" aria-hidden="true">
+              <span>{t('memoryView.colTitle')}</span>
+              <span>{t('memoryView.colKind')}</span>
+              <span>{t('memoryView.colStatus')}</span>
+              <span>{hits !== null ? t('memoryView.colMatch') : t('memoryView.colScope')}</span>
+            </div>
+            {rows.map((r) => (
+              <button
+                key={r.id}
+                className="grow mem-row"
+                aria-current={selected?.memory.id === r.id ? 'true' : undefined}
+                onClick={() => void open(r.id)}
+              >
+                <span className="ellipsis" dir="auto">
+                  {r.title}
+                </span>
+                <span>
+                  <span className="chip">{r.kind}</span>
+                </span>
+                <span className={r.status === 'active' ? 'ok' : 'faint'}>{r.status}</span>
+                <span className="dim ellipsis" dir="auto">
+                  {r.extra}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> uas memory search "query"
         </div>
-      </div>
+      </section>
 
       <aside className="panel" aria-label={t('memoryView.detail')}>
         <h2>{t('memoryView.panelTitle')}</h2>
@@ -218,22 +233,26 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
           <p className="empty">{t('memoryView.select')}</p>
         ) : (
           <div>
-            <p>
-              <strong>{selected.memory.title}</strong>{' '}
-              <span className={`badge ${selected.status === 'active' ? 'on' : 'off'}`}>{selected.status}</span>
+            <p className="meta">
+              <strong dir="auto">{selected.memory.title}</strong>
+              <span className={selected.status === 'active' ? 'ok small' : 'faint small'}>{selected.status}</span>
             </p>
-            <div className="mono dim">
-              {selected.memory.kind} · {selected.memory.scope} · {selected.memory.id}
-            </div>
+            <p className="meta mono faint small">
+              <span className="chip">{selected.memory.kind}</span>
+              <span>{selected.memory.scope}</span>
+              <span>{selected.memory.id}</span>
+            </p>
             {selected.supersededBy !== undefined && (
-              <p>
+              <p className="small">
                 {t('memoryView.replacedBy')}{' '}
-                <button className="btn" onClick={() => void open(selected.supersededBy!)}>
+                <button className="link-btn acc" onClick={() => void open(selected.supersededBy!)}>
                   {t('memoryView.openNewer')}
                 </button>
               </p>
             )}
-            <pre className="out">{selected.memory.body}</pre>
+            <pre className="out" dir="auto">
+              {selected.memory.body}
+            </pre>
             {selected.status === 'active' && (
               <button
                 className="btn"
@@ -246,6 +265,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                     kind: selected.memory.kind,
                     scope: selected.memory.scope,
                   });
+                  setEditing(true);
                 }}
               >
                 {t('memoryView.replace')}

@@ -34,8 +34,9 @@ function curl(method: string, path: string, body: string): string {
 }
 
 /**
- * API explorer (CC-010): every route of the native API, with what this tab's
- * role may call, and a form that sends one call with this tab's key.
+ * API explorer (CC-010, re-planned CC-025): every route of the native API as
+ * one list, with what this tab's role may call. A row opens the side panel,
+ * which sends that call with this tab's key and shows the answer.
  */
 export function ApiView({ connection }: Props) {
   const t = useT();
@@ -91,31 +92,84 @@ export function ApiView({ connection }: Props) {
 
   const needle = filter.trim().toLowerCase();
   const shown = (routes ?? []).filter((r) => `${r.method} ${r.path} ${r.summary}`.toLowerCase().includes(needle));
+  const isPicked = (r: ApiRouteInfo): boolean => picked?.method === r.method && picked.path === r.path;
 
   return (
-    <div>
-      <div className="card">
+    <>
+      <section className="sec" aria-label={t('apiView.routes')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('apiView.routes')}</h2>
+          <div className="sec-tools">
+            {routes !== null && <span className="count">{t('apiView.count', { count: shown.length })}</span>}
+            <input
+              aria-label={t('apiView.filter')}
+              placeholder={t('apiView.filter')}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
+        </div>
+        {routes === null ? (
+          <p className={error !== null ? 'line error' : 'line empty'}>{error ?? t('apiView.loading')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow route-row grow-head" aria-hidden="true">
+              <span>{t('apiView.method')}</span>
+              <span>{t('apiView.path')}</span>
+              <span>{t('apiView.summary')}</span>
+              <span>{t('apiView.role')}</span>
+            </div>
+            {shown.map((r) => (
+              <button
+                key={`${r.method} ${r.path}`}
+                className={r.allowed ? 'grow route-row' : 'grow route-row off'}
+                aria-current={isPicked(r) ? 'true' : undefined}
+                aria-label={t('apiView.tryRoute', { route: `${r.method} ${r.path}` })}
+                onClick={() => pick(r)}
+              >
+                <span className={`method method-${r.method.toLowerCase()}`}>{r.method}</span>
+                <span className="mono ellipsis">
+                  <bdi>{r.path}</bdi>
+                </span>
+                <span className="ellipsis" dir="auto">
+                  {r.summary}
+                </span>
+                <span className="mono dim">{r.permission}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <aside className="panel" aria-label={t('apiView.tryIt')}>
         <h2>{t('apiView.tryIt')}</h2>
+        {picked !== null && (
+          <button className="panel-close" aria-label={t('panel.close')} onClick={() => setPicked(null)}>
+            ×
+          </button>
+        )}
         {picked === null ? (
-          <p className="state">{t('apiView.pick')}</p>
+          <p className="empty">{t('apiView.pick')}</p>
         ) : (
           <>
-            <p className="state">
-              <span className="mono">{picked.method}</span> {picked.summary}
+            <p className="meta">
+              <span className={`method method-${picked.method.toLowerCase()}`}>{picked.method}</span>
+              <span>{picked.summary}</span>
             </p>
-            {!picked.allowed && <p className="state error">{t('apiView.notAllowed')}</p>}
-            {picked.method !== 'GET' && <p className="state">{t('apiView.changes')}</p>}
+            {!picked.allowed && <p className="err small">{t('apiView.notAllowed')}</p>}
+            {picked.method !== 'GET' && <p className="warn small">{t('apiView.changes')}</p>}
             <div className="field">
               <label htmlFor="api-path">{t('apiView.path')}</label>
-              <input id="api-path" className="mono" value={path} onChange={(e) => setPath(e.target.value)} />
+              <input id="api-path" className="mono" dir="ltr" value={path} onChange={(e) => setPath(e.target.value)} />
             </div>
-            {UNFILLED.test(path) && <p className="state">{t('apiView.fillIn')}</p>}
+            {UNFILLED.test(path) && <p className="dim small">{t('apiView.fillIn')}</p>}
             {picked.method !== 'GET' && (
               <div className="field">
                 <label htmlFor="api-body">{t('apiView.body')}</label>
                 <textarea
                   id="api-body"
                   className="mono"
+                  dir="ltr"
                   rows={6}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
@@ -130,72 +184,23 @@ export function ApiView({ connection }: Props) {
             >
               {sending ? t('apiView.sending') : t('apiView.send')}
             </button>
-            <div className="cli-hint">
+            <div className="cli-hint" dir="ltr">
               <span className="prompt">$</span> {curl(picked.method, path, body)}
             </div>
-            {error !== null && <p className="state error">{error}</p>}
+            {error !== null && <p className="err small">{error}</p>}
             {reply !== null && (
               <>
-                <p className="state" role="status">
+                <p className={reply.status < 400 ? 'ok small' : 'err small'} role="status">
                   {t('apiView.status', { status: reply.status })}
                 </p>
-                <pre className="mono">{pretty(reply.text)}</pre>
+                <pre className="out" dir="ltr">
+                  {pretty(reply.text)}
+                </pre>
               </>
             )}
           </>
         )}
-      </div>
-
-      <div className="card">
-        <h2>{t('apiView.routes')}</h2>
-        <input
-          aria-label={t('apiView.filter')}
-          placeholder={t('apiView.filter')}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        {routes === null ? (
-          <p className="state">{error ?? t('apiView.loading')}</p>
-        ) : (
-          <>
-            <p className="state">{t('apiView.count', { count: shown.length })}</p>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('apiView.method')}</th>
-                  <th>{t('apiView.path')}</th>
-                  <th>{t('apiView.summary')}</th>
-                  <th>{t('apiView.role')}</th>
-                  <th>
-                    <span className="sr-only">{t('apiView.actions')}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => (
-                  <tr key={`${r.method} ${r.path}`} className={r.allowed ? undefined : 'dim'}>
-                    <td className="mono">{r.method}</td>
-                    <td className="mono">
-                      <bdi>{r.path}</bdi>
-                    </td>
-                    <td>{r.summary}</td>
-                    <td className="mono">{r.permission}</td>
-                    <td>
-                      <button
-                        className="btn"
-                        aria-label={t('apiView.tryRoute', { route: `${r.method} ${r.path}` })}
-                        onClick={() => pick(r)}
-                      >
-                        {t('apiView.try')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
-      </div>
-    </div>
+      </aside>
+    </>
   );
 }

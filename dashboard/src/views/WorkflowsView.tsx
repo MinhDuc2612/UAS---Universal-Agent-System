@@ -38,6 +38,7 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
   const [name, setName] = useState('');
   const [agent, setAgent] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([{ kind: 'fanOut', tasks: '' }]);
+  const [editing, setEditing] = useState(false);
   const t = useT();
   const locked = lockedProps(connection, t);
 
@@ -80,6 +81,7 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
       setSelected(workflow.id);
       setName('');
       setDrafts([{ kind: 'fanOut', tasks: '' }]);
+      setEditing(false);
     });
   }
 
@@ -87,117 +89,128 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
 
   return (
     <>
-      <div>
-        <div className="card">
-          <h2>{t('workflowsView.newTitle')}</h2>
-          <div className="field">
-            <label htmlFor="wf-name">{t('workflowsView.name')}</label>
-            <input
-              id="wf-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="plan-review-build"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="wf-agent">{t('workflowsView.agent')}</label>
-            <select id="wf-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
-              <option value="">{t('workflowsView.defaultAgent')}</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {drafts.map((d, i) => (
-            <div className="field" key={i}>
-              <label htmlFor={`wf-stage-${i}`}>
-                {d.kind === 'fanOut'
-                  ? t('workflowsView.stageTasks', { n: i + 1 })
-                  : t('workflowsView.stageGate', { n: i + 1 })}
-              </label>
-              {d.kind === 'fanOut' ? (
-                <textarea
-                  id={`wf-stage-${i}`}
-                  rows={3}
-                  value={d.tasks}
-                  onChange={(e) => setDraft(i, { kind: 'fanOut', tasks: e.target.value })}
-                />
-              ) : (
-                <input
-                  id={`wf-stage-${i}`}
-                  value={d.name}
-                  onChange={(e) => setDraft(i, { kind: 'gate', name: e.target.value })}
-                />
-              )}
-              {drafts.length > 1 && (
-                <button className="btn" onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}>
-                  {t('workflowsView.removeStage', { n: i + 1 })}
-                </button>
-              )}
-            </div>
-          ))}
-          <div className="row">
-            <button className="btn" onClick={() => setDrafts([...drafts, { kind: 'fanOut', tasks: '' }])}>
-              {t('workflowsView.addTasks')}
-            </button>
-            <button className="btn" onClick={() => setDrafts([...drafts, { kind: 'gate', name: 'review' }])}>
-              {t('workflowsView.addGate')}
-            </button>
-            <button
-              className="btn primary"
-              onClick={() => void start()}
-              {...locked}
-              disabled={locked.disabled || name.trim() === '' || stages.length === 0}
-            >
-              {t('workflowsView.start')}
+      <section className="sec" aria-label={t('workflowsView.listTitle')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('workflowsView.listTitle')}</h2>
+          <div className="sec-tools">
+            {workflows !== null && <span className="count">{workflows.length}</span>}
+            <button className="link-btn acc" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+              + {t('workflowsView.newTitle')}
             </button>
           </div>
-          {error !== null && <p className="state error">{error}</p>}
         </div>
 
-        <div className="card">
-          <h2>{t('workflowsView.listTitle')}</h2>
-          {workflows === null ? (
-            <p className="state">{t('workflowsView.loading')}</p>
-          ) : workflows.length === 0 ? (
-            <p className="state">{t('workflowsView.none')}</p>
-          ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('workflowsView.colName')}</th>
-                  <th>{t('workflowsView.colStatus')}</th>
-                  <th>{t('workflowsView.colStages')}</th>
-                  <th>{t('workflowsView.colStarted')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {workflows.map((w) => (
-                  <tr
-                    key={w.id}
-                    className="clickable"
-                    aria-selected={selected === w.id}
-                    tabIndex={0}
-                    onClick={() => setSelected(w.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') setSelected(w.id);
-                    }}
-                  >
-                    <td>{w.name}</td>
-                    <td>
-                      <StateBadge state={w.status} />
-                    </td>
-                    <td>{w.stages.length}</td>
-                    <td className="mono">{new Date(w.createdAt).toLocaleTimeString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+        {editing && (
+          <div className="editor" role="group" aria-label={t('workflowsView.newTitle')}>
+            <div className="form">
+              <div className="field grow-field">
+                <label htmlFor="wf-name">{t('workflowsView.name')}</label>
+                <input
+                  id="wf-name"
+                  className="mono"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="plan-review-build"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="wf-agent">{t('workflowsView.agent')}</label>
+                <select id="wf-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+                  <option value="">{t('workflowsView.defaultAgent')}</option>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="stages">
+              {drafts.map((d, i) => (
+                <div className="field" key={i}>
+                  <div className="stage-head">
+                    <label htmlFor={`wf-stage-${i}`}>
+                      {d.kind === 'fanOut'
+                        ? t('workflowsView.stageTasks', { n: i + 1 })
+                        : t('workflowsView.stageGate', { n: i + 1 })}
+                    </label>
+                    {drafts.length > 1 && (
+                      <button className="link-btn" onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}>
+                        {t('workflowsView.removeStage', { n: i + 1 })}
+                      </button>
+                    )}
+                  </div>
+                  {d.kind === 'fanOut' ? (
+                    <textarea
+                      id={`wf-stage-${i}`}
+                      rows={3}
+                      value={d.tasks}
+                      onChange={(e) => setDraft(i, { kind: 'fanOut', tasks: e.target.value })}
+                    />
+                  ) : (
+                    <input
+                      id={`wf-stage-${i}`}
+                      className="mono"
+                      value={d.name}
+                      onChange={(e) => setDraft(i, { kind: 'gate', name: e.target.value })}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="actions">
+              <button className="link-btn acc" onClick={() => setDrafts([...drafts, { kind: 'fanOut', tasks: '' }])}>
+                {t('workflowsView.addTasks')}
+              </button>
+              <button className="link-btn acc" onClick={() => setDrafts([...drafts, { kind: 'gate', name: 'review' }])}>
+                {t('workflowsView.addGate')}
+              </button>
+              <button className="link-btn push" onClick={() => setEditing(false)}>
+                {t('agentsView.cancel')}
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => void start()}
+                {...locked}
+                disabled={locked.disabled || name.trim() === '' || stages.length === 0}
+              >
+                {t('workflowsView.start')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error !== null && <p className="line error">{error}</p>}
+        {workflows === null ? (
+          <p className="line empty">{t('workflowsView.loading')}</p>
+        ) : workflows.length === 0 ? (
+          <p className="line empty">{t('workflowsView.none')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow wf-row grow-head" aria-hidden="true">
+              <span>{t('workflowsView.colStatus')}</span>
+              <span>{t('workflowsView.colName')}</span>
+              <span>{t('workflowsView.colStages')}</span>
+              <span>{t('workflowsView.colStarted')}</span>
+            </div>
+            {workflows.map((w) => (
+              <button
+                key={w.id}
+                className="grow wf-row"
+                aria-current={selected === w.id ? 'true' : undefined}
+                onClick={() => setSelected(w.id)}
+              >
+                <StateBadge state={w.status} />
+                <span className="mono ellipsis">{w.name}</span>
+                <span className="mono dim">{w.stages.length}</span>
+                <span className="mono dim">
+                  <bdi>{new Date(w.createdAt).toLocaleTimeString()}</bdi>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
       <aside className="panel" aria-label={t('workflowsView.detail')}>
         <h2>{t('workflowsView.panelTitle')}</h2>
@@ -210,10 +223,11 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
           <p className="empty">{t('workflowsView.select')}</p>
         ) : (
           <div>
-            <p>
-              <strong>{current.name}</strong> <StateBadge state={current.status} />
+            <p className="meta">
+              <StateBadge state={current.status} />
+              <strong className="mono">{current.name}</strong>
             </p>
-            {current.error !== undefined && <p className="state error">{current.error}</p>}
+            {current.error !== undefined && <p className="err small">{current.error}</p>}
             <ol className="timeline">
               {current.stages.map((s) => (
                 <li key={s.id}>

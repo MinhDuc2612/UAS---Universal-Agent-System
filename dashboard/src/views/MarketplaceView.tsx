@@ -21,9 +21,9 @@ const RESULT: Record<InstallResult['state'], MessageKey> = {
 };
 
 /**
- * Marketplace (CC-011): browse what this server loaded, import a source
- * folder, approve / update / roll back / remove it, and sign (publish) a
- * folder. The local registry is folders on this computer: no central service.
+ * Marketplace (CC-011, re-planned CC-025): what this server loaded comes
+ * first, then the installed sources with their actions; import and sign
+ * (publish) a folder open from links in the sources title. The local registry is folders on this computer: no central service.
  * Changes need the admin role; they lock while the API is disconnected.
  */
 export function MarketplaceView({ connection }: Props) {
@@ -37,6 +37,9 @@ export function MarketplaceView({ connection }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [source, setSource] = useState({ id: '', from: '' });
   const [publish, setPublish] = useState({ folder: '', version: '', key: '' });
+  /** Which form is open under the sources title: none, import or sign. */
+  const [form, setForm] = useState<'' | 'import' | 'sign'>('');
+  const toggle = (f: 'import' | 'sign'): void => setForm(form === f ? '' : f);
 
   const load = (): void => {
     api
@@ -78,234 +81,260 @@ export function MarketplaceView({ connection }: Props) {
           : t('marketplaceView.notInUse');
 
   return (
-    <div>
-      {error !== null && <p className="state error">{error}</p>}
+    <div className="page">
+      {error !== null && <p className="lead err">{error}</p>}
       {notice !== null && (
-        <p className="state" role="status">
+        <p className="lead" role="status">
           {notice}
         </p>
       )}
 
-      <div className="card">
-        <h2>{t('marketplaceView.sources')}</h2>
-        {sources.length === 0 ? (
-          <p className="state">{t('marketplaceView.noSources')}</p>
+      <section className="sec" aria-label={t('marketplaceView.browse')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('marketplaceView.browse')}</h2>
+          <div className="sec-tools">
+            {capabilities !== null && (
+              <span className="count">{t('marketplaceView.count', { count: capabilities.length })}</span>
+            )}
+            <input
+              aria-label={t('marketplaceView.search')}
+              placeholder={t('marketplaceView.search')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select aria-label={t('marketplaceView.kind')} value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">{t('marketplaceView.allKinds')}</option>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        {capabilities === null ? (
+          <p className="line empty">{t('marketplaceView.loading')}</p>
+        ) : capabilities.length === 0 ? (
+          <p className="line empty">{t('marketplaceView.noCapabilities')}</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('marketplaceView.source')}</th>
-                <th>{t('marketplaceView.version')}</th>
-                <th>{t('marketplaceView.state')}</th>
-                <th>
-                  <span className="sr-only">{t('marketplaceView.actions')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map((s) => {
-                const shown = s.quarantined ?? s.current;
-                return (
-                  <tr key={s.id}>
-                    <td>
-                      {s.id}{' '}
-                      <span className="mono dim">
-                        <bdi>{s.from}</bdi>
+          <div className="grid-table">
+            <div className="grow cap-row grow-head" aria-hidden="true">
+              <span>{t('marketplaceView.name')}</span>
+              <span>{t('marketplaceView.kind')}</span>
+              <span>{t('marketplaceView.source')}</span>
+              <span>{t('marketplaceView.license')}</span>
+              <span>{t('marketplaceView.state')}</span>
+            </div>
+            {capabilities.map((c) => (
+              <div className="grow cap-row" key={c.id}>
+                <span className="cell-main">
+                  <span className="name" dir="auto">
+                    {c.name}
+                  </span>
+                  <span className="sub" dir="auto" title={c.description}>
+                    {c.description}
+                  </span>
+                </span>
+                <span>
+                  <span className="chip">{c.kind}</span>
+                </span>
+                <span className="mono dim ellipsis">
+                  <bdi>{c.source}</bdi>
+                </span>
+                <span className="mono dim">{c.license}</span>
+                {c.blocked !== undefined ? (
+                  <span className="warn">{t('marketplaceView.notUsed', { reason: c.blocked })}</span>
+                ) : (
+                  <span className="ok">{t('marketplaceView.usable')}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="sec" aria-label={t('marketplaceView.sources')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('marketplaceView.sources')}</h2>
+          <div className="sec-tools">
+            <button className="link-btn acc" aria-expanded={form === 'import'} onClick={() => toggle('import')}>
+              + {t('marketplaceView.import')}
+            </button>
+            <button className="link-btn acc" aria-expanded={form === 'sign'} onClick={() => toggle('sign')}>
+              {t('marketplaceView.publish')}
+            </button>
+          </div>
+        </div>
+
+        {form === 'import' && (
+          <div className="editor" role="group" aria-label={t('marketplaceView.import')}>
+            <div className="form">
+              <div className="field">
+                <label htmlFor="source-id">{t('marketplaceView.sourceId')}</label>
+                <input
+                  id="source-id"
+                  className="mono"
+                  value={source.id}
+                  onChange={(e) => setSource({ ...source, id: e.target.value })}
+                  {...locked}
+                />
+              </div>
+              <div className="field grow-field">
+                <label htmlFor="source-from">{t('marketplaceView.folder')}</label>
+                <input
+                  id="source-from"
+                  className="mono"
+                  dir="ltr"
+                  value={source.from}
+                  onChange={(e) => setSource({ ...source, from: e.target.value })}
+                  {...locked}
+                />
+              </div>
+              <button
+                className="btn primary"
+                disabled={locked.disabled || source.id.trim() === '' || source.from.trim() === ''}
+                onClick={() =>
+                  void act(async () => said((await api.importSource(source.id.trim(), source.from.trim())).result))
+                }
+              >
+                {t('marketplaceView.importButton')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {form === 'sign' && (
+          <div className="editor" role="group" aria-label={t('marketplaceView.publish')}>
+            <p className="dim">{t('marketplaceView.publishHelp')}</p>
+            <div className="form">
+              <div className="field grow-field">
+                <label htmlFor="publish-folder">{t('marketplaceView.folder')}</label>
+                <input
+                  id="publish-folder"
+                  className="mono"
+                  dir="ltr"
+                  value={publish.folder}
+                  onChange={(e) => setPublish({ ...publish, folder: e.target.value })}
+                  {...locked}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="publish-version">{t('marketplaceView.version')}</label>
+                <input
+                  id="publish-version"
+                  className="mono"
+                  value={publish.version}
+                  onChange={(e) => setPublish({ ...publish, version: e.target.value })}
+                  {...locked}
+                />
+              </div>
+              <div className="field grow-field">
+                <label htmlFor="publish-key">{t('marketplaceView.keyFile')}</label>
+                <input
+                  id="publish-key"
+                  className="mono"
+                  dir="ltr"
+                  value={publish.key}
+                  onChange={(e) => setPublish({ ...publish, key: e.target.value })}
+                  {...locked}
+                />
+              </div>
+              <button
+                className="btn primary"
+                disabled={locked.disabled || Object.values(publish).some((v) => v.trim() === '')}
+                onClick={() =>
+                  void act(async () => {
+                    const version = publish.version.trim();
+                    const r = await api.publish({ folder: publish.folder.trim(), version, key: publish.key.trim() });
+                    return t('marketplaceView.signedFiles', { files: r.result.files, version });
+                  }, false)
+                }
+              >
+                {t('marketplaceView.sign')}
+              </button>
+            </div>
+            <p className="mono faint small" dir="ltr">
+              $ uas capability keygen --out &lt;dir&gt;
+            </p>
+          </div>
+        )}
+
+        {sources.length === 0 ? (
+          <p className="line empty">{t('marketplaceView.noSources')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow src-row grow-head" aria-hidden="true">
+              <span>{t('marketplaceView.source')}</span>
+              <span>{t('marketplaceView.version')}</span>
+              <span>{t('marketplaceView.state')}</span>
+              <span />
+            </div>
+            {sources.map((s) => {
+              const shown = s.quarantined ?? s.current;
+              return (
+                <div className="grow src-row" key={s.id}>
+                  <span className="cell-main">
+                    <span className="name mono">{s.id}</span>
+                    <span className="sub mono" title={s.from}>
+                      <bdi>{s.from}</bdi>
+                    </span>
+                  </span>
+                  <span className="mono">
+                    {shown?.version ?? '—'}{' '}
+                    {shown !== undefined && (
+                      <span className={shown.signed ? 'ok small' : 'faint small'}>
+                        {t(shown.signed ? 'marketplaceView.signed' : 'marketplaceView.unsigned')}
                       </span>
-                    </td>
-                    <td className="mono">
-                      {shown?.version ?? '—'}{' '}
-                      {shown !== undefined && (
-                        <span className={`badge ${shown.signed ? 'on' : 'off'}`}>
-                          {t(shown.signed ? 'marketplaceView.signed' : 'marketplaceView.unsigned')}
-                        </span>
-                      )}
-                    </td>
-                    <td>{stateOf(s)}</td>
-                    <td className="row">
-                      {s.quarantined !== undefined && (
-                        <button className="btn primary" {...locked} onClick={() => void run(s.id, 'approve')}>
-                          {t('marketplaceView.approve')}
-                        </button>
-                      )}
-                      <button className="btn" {...locked} onClick={() => void run(s.id, 'update')}>
-                        {t('marketplaceView.update')}
+                    )}
+                  </span>
+                  <span className={s.quarantined !== undefined ? 'warn' : s.blocked !== undefined ? 'err' : 'dim'}>
+                    {stateOf(s)}
+                  </span>
+                  <span className="row-actions">
+                    {s.quarantined !== undefined && (
+                      <button className="row-btn on" {...locked} onClick={() => void run(s.id, 'approve')}>
+                        {t('marketplaceView.approve')}
                       </button>
-                      {s.previous !== undefined && (
-                        <button
-                          className="btn"
-                          {...locked}
-                          onClick={() =>
-                            void act(async () => {
-                              const r = (await api.sourceAction(s.id, 'rollback')).result as { to: string };
-                              return t('marketplaceView.rolledBack', { id: s.id, version: r.to });
-                            })
-                          }
-                        >
-                          {t('marketplaceView.rollback')}
-                        </button>
-                      )}
+                    )}
+                    <button className="row-btn" {...locked} onClick={() => void run(s.id, 'update')}>
+                      {t('marketplaceView.update')}
+                    </button>
+                    {s.previous !== undefined && (
                       <button
-                        className="btn"
+                        className="row-btn"
                         {...locked}
                         onClick={() =>
                           void act(async () => {
-                            await api.removeSource(s.id);
-                            return t('marketplaceView.removed', { id: s.id });
+                            const r = (await api.sourceAction(s.id, 'rollback')).result as { to: string };
+                            return t('marketplaceView.rolledBack', { id: s.id, version: r.to });
                           })
                         }
                       >
-                        {t('marketplaceView.remove')}
+                        {t('marketplaceView.rollback')}
                       </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    )}
+                    <button
+                      className="link-btn"
+                      {...locked}
+                      onClick={() =>
+                        void act(async () => {
+                          await api.removeSource(s.id);
+                          return t('marketplaceView.removed', { id: s.id });
+                        })
+                      }
+                    >
+                      {t('marketplaceView.remove')}
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         )}
-      </div>
-
-      <div className="card">
-        <h2>{t('marketplaceView.import')}</h2>
-        <div className="field">
-          <label htmlFor="source-id">{t('marketplaceView.sourceId')}</label>
-          <input
-            id="source-id"
-            value={source.id}
-            onChange={(e) => setSource({ ...source, id: e.target.value })}
-            {...locked}
-          />
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> uas capability install &lt;name&gt; &lt;folder&gt;
         </div>
-        <div className="field">
-          <label htmlFor="source-from">{t('marketplaceView.folder')}</label>
-          <input
-            id="source-from"
-            value={source.from}
-            onChange={(e) => setSource({ ...source, from: e.target.value })}
-            {...locked}
-          />
-        </div>
-        <button
-          className="btn primary"
-          disabled={locked.disabled || source.id.trim() === '' || source.from.trim() === ''}
-          onClick={() =>
-            void act(async () => said((await api.importSource(source.id.trim(), source.from.trim())).result))
-          }
-        >
-          {t('marketplaceView.importButton')}
-        </button>
-        <div className="cli-hint">
-          <span className="prompt">$</span> uas capability install &lt;name&gt; &lt;folder&gt;
-        </div>
-      </div>
-
-      <div className="card">
-        <h2>{t('marketplaceView.browse')}</h2>
-        <div className="row">
-          <input
-            aria-label={t('marketplaceView.search')}
-            placeholder={t('marketplaceView.search')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select aria-label={t('marketplaceView.kind')} value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="">{t('marketplaceView.allKinds')}</option>
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </div>
-        {capabilities === null ? (
-          <p className="state">{t('marketplaceView.loading')}</p>
-        ) : capabilities.length === 0 ? (
-          <p className="state">{t('marketplaceView.noCapabilities')}</p>
-        ) : (
-          <>
-            <p className="state">{t('marketplaceView.count', { count: capabilities.length })}</p>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('marketplaceView.name')}</th>
-                  <th>{t('marketplaceView.kind')}</th>
-                  <th>{t('marketplaceView.source')}</th>
-                  <th>{t('marketplaceView.license')}</th>
-                  <th>{t('marketplaceView.state')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {capabilities.map((c) => (
-                  <tr key={c.id}>
-                    <td>
-                      {c.name} <span className="dim">{c.description}</span>
-                    </td>
-                    <td>{c.kind}</td>
-                    <td className="mono">
-                      <bdi>{c.source}</bdi>
-                    </td>
-                    <td className="mono">{c.license}</td>
-                    <td>
-                      {c.blocked !== undefined
-                        ? t('marketplaceView.notUsed', { reason: c.blocked })
-                        : t('marketplaceView.usable')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
-      </div>
-
-      <div className="card">
-        <h2>{t('marketplaceView.publish')}</h2>
-        <p className="state">{t('marketplaceView.publishHelp')}</p>
-        <div className="field">
-          <label htmlFor="publish-folder">{t('marketplaceView.folder')}</label>
-          <input
-            id="publish-folder"
-            value={publish.folder}
-            onChange={(e) => setPublish({ ...publish, folder: e.target.value })}
-            {...locked}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="publish-version">{t('marketplaceView.version')}</label>
-          <input
-            id="publish-version"
-            value={publish.version}
-            onChange={(e) => setPublish({ ...publish, version: e.target.value })}
-            {...locked}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="publish-key">{t('marketplaceView.keyFile')}</label>
-          <input
-            id="publish-key"
-            value={publish.key}
-            onChange={(e) => setPublish({ ...publish, key: e.target.value })}
-            {...locked}
-          />
-        </div>
-        <button
-          className="btn primary"
-          disabled={locked.disabled || Object.values(publish).some((v) => v.trim() === '')}
-          onClick={() =>
-            void act(async () => {
-              const version = publish.version.trim();
-              const r = await api.publish({ folder: publish.folder.trim(), version, key: publish.key.trim() });
-              return t('marketplaceView.signedFiles', { files: r.result.files, version });
-            }, false)
-          }
-        >
-          {t('marketplaceView.sign')}
-        </button>
-        <div className="cli-hint">
-          <span className="prompt">$</span> uas capability keygen --out &lt;dir&gt;
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

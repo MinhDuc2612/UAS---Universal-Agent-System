@@ -61,7 +61,7 @@ const MODE: Record<FooterMode, MessageKey> = {
 };
 
 /** Views with their own list + side panel layout (the session panel is App's third column). */
-const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['workflows', 'memory', 'monitor']);
+const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['workflows', 'memory', 'monitor', 'api']);
 
 /** How long a toast stays (v3: 2.4 s). */
 const TOAST_MS = 2400;
