@@ -25,6 +25,7 @@ import type { SessionStore } from './state.js';
 import type { TaskLifecycle } from './task-lifecycle.js';
 import type { Executor } from './tool-executor.js';
 import { toProviderErrorFromUnknown } from '../intelligence/providers/http.js';
+import { debug, short } from '../infrastructure/debug.js';
 
 /** Minimal inference contract satisfied by `ProviderAdapter` and `ModelRouter`. */
 export interface InferenceEngine {
@@ -170,9 +171,14 @@ export class AgentLoop {
         };
 
         let response: ChatResponse;
+        const started = Date.now();
         try {
           response = await provider.chat(request);
         } catch (err) {
+          debug(
+            'provider',
+            `${model} failed ${Date.now() - started}ms: ${short(toProviderErrorFromUnknown(err).message)}`
+          );
           return this.finish({
             ok: false,
             finalText,
@@ -186,6 +192,10 @@ export class AgentLoop {
           });
         }
 
+        debug(
+          'provider',
+          `${model} ${response.stopReason} ${Date.now() - started}ms in=${response.usage.inputTokens} out=${response.usage.outputTokens}`
+        );
         inputTokens += response.usage.inputTokens;
         outputTokens += response.usage.outputTokens;
 

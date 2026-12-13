@@ -15,7 +15,10 @@
  * testable and safe to run offline.
  */
 
+import { debug, debugOn, short } from '../debug.js';
+
 /** The 8 canonical hook events. */
+
 export const HOOK_EVENTS = Object.freeze([
   'SessionStart',
   'SessionEnd',
@@ -129,22 +132,29 @@ export class HooksEngine {
     const seq = ++this.seq;
 
     for (const hook of hooks) {
+      const label = hook.name ?? hook.id;
+      const started = Date.now();
       try {
         await hook.handler({ event, data, seq });
         results.push({ id: hook.id, ok: true });
+        debug('hooks', `${event} ${label} ok ${Date.now() - started}ms`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         results.push({ id: hook.id, ok: false, error: message });
         if (error instanceof HookBlockedError) {
+          debug('hooks', `${event} ${label} blocked ${Date.now() - started}ms: ${short(message)}`);
           blocked = message;
           aborted = true;
           break; // A veto stops the event in any profile.
         }
+        debug('hooks', `${event} ${label} failed ${Date.now() - started}ms: ${short(message)}`);
         if (this.profile === 'strict') {
           aborted = true;
           break; // Fail-fast: stop the event.
         }
-        // standard: record and continue.
+        // standard: record and continue, but say so: no caller reads a non-veto error,
+        // so without this line a plugin's broken hook fails in silence.
+        if (!debugOn('hooks')) process.stderr.write(`[uas] hook ${label} failed on ${event}: ${short(message)}\n`);
       }
     }
 
