@@ -11,6 +11,7 @@
  */
 import type { Executor, ToolResult } from '../../runtime/tool-executor.js';
 import type { HooksEngine } from './index.js';
+import { debug, short } from '../debug.js';
 
 /** Payload of the tool events. `result` is present on `PostToolUse` only. */
 export interface ToolHookData {
@@ -36,9 +37,12 @@ export class HookedExecutor implements Executor {
         : undefined;
     if (pre?.aborted === true) {
       const reason = pre.blocked ?? pre.results.find((r) => !r.ok)?.error ?? 'hook failed';
+      debug('tools', `${name} blocked by a hook: ${short(reason)}`);
       return { ok: false, output: '', error: `Blocked by a PreToolUse hook: ${reason}` };
     }
+    const started = Date.now();
     const result = await this.inner.execute(name, input, signal);
+    debug('tools', `${name} ${result.ok ? 'ok' : `error: ${short(result.error ?? '')}`} ${Date.now() - started}ms`);
     if (this.hooks.countFor('PostToolUse') > 0) {
       await this.hooks.emit<ToolHookData>('PostToolUse', { tool: name, input, result });
     }
