@@ -4,6 +4,7 @@ import type { ProjectInfo, SessionSummary } from '../api/types';
 import { lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 /**
  * Project view (CC-006). The project `uas serve` runs in: its git branch and
@@ -16,7 +17,8 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[] | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const locked = lockedProps(connection);
+  const t = useT();
+  const locked = lockedProps(connection, t);
 
   const load = (): void => {
     api
@@ -44,50 +46,56 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
     <div>
       {error !== null && <p className="state error">{error}</p>}
       <div className="card">
-        <h2>Project</h2>
+        <h2>{t('projectView.title')}</h2>
         {project === null ? (
-          <p className="state">Loading…</p>
+          <p className="state">{t('projectView.loading')}</p>
         ) : (
           <div className="grid">
             <div className="stat">
-              <div className="label">Name</div>
+              <div className="label">{t('projectView.name')}</div>
               <div className="value">{project.name}</div>
             </div>
             <div className="stat">
-              <div className="label">Branch</div>
-              <div className="value mono">{project.git?.branch ?? 'not a git repo'}</div>
+              <div className="label">{t('projectView.branch')}</div>
+              <div className="value mono">{project.git?.branch ?? t('projectView.notGit')}</div>
             </div>
             <div className="stat">
-              <div className="label">Sessions</div>
+              <div className="label">{t('projectView.sessions')}</div>
               <div className="value">{project.sessions}</div>
             </div>
             <div className="stat">
-              <div className="label">Tasks</div>
+              <div className="label">{t('projectView.tasks')}</div>
               <div className="value">{project.tasks}</div>
             </div>
           </div>
         )}
-        {project !== null && <div className="mono dim">{project.cwd}</div>}
+        {project !== null && (
+          <div className="mono dim">
+            <bdi>{project.cwd}</bdi>
+          </div>
+        )}
       </div>
 
       <div className="card">
-        <h2>Worktrees</h2>
+        <h2>{t('projectView.worktrees')}</h2>
         {project === null || project.git === null ? (
-          <p className="state">No git worktrees (not a git repo).</p>
+          <p className="state">{t('projectView.noWorktrees')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Path</th>
-                <th>Branch</th>
+                <th>{t('projectView.colPath')}</th>
+                <th>{t('projectView.colBranch')}</th>
                 <th>HEAD</th>
               </tr>
             </thead>
             <tbody>
               {project.git.worktrees.map((w) => (
                 <tr key={w.path}>
-                  <td className="mono">{w.path}</td>
-                  <td>{w.detached === true ? 'detached' : (w.branch ?? '—')}</td>
+                  <td className="mono">
+                    <bdi>{w.path}</bdi>
+                  </td>
+                  <td>{w.detached === true ? t('projectView.detached') : (w.branch ?? '—')}</td>
                   <td className="mono">{w.head?.slice(0, 8) ?? '—'}</td>
                 </tr>
               ))}
@@ -100,21 +108,21 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
       </div>
 
       <div className="card">
-        <h2>Sessions</h2>
+        <h2>{t('projectView.sessionsTitle')}</h2>
         {sessions === null ? (
-          <p className="state">Loading…</p>
+          <p className="state">{t('projectView.loading')}</p>
         ) : sessions.length === 0 ? (
-          <p className="state">No sessions.</p>
+          <p className="state">{t('projectView.noSessions')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Session</th>
-                <th>Model</th>
-                <th>Messages</th>
-                <th>Updated</th>
+                <th>{t('projectView.colSession')}</th>
+                <th>{t('projectView.colModel')}</th>
+                <th>{t('projectView.colMessages')}</th>
+                <th>{t('projectView.colUpdated')}</th>
                 <th>
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t('projectView.colActions')}</span>
                 </th>
               </tr>
             </thead>
@@ -122,22 +130,22 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
               {sessions.map((s) => (
                 <tr key={s.id}>
                   <td className="mono">{s.id.slice(0, 8)}</td>
-                  <td>{s.model ?? '—'}</td>
+                  <td className="mono">{s.model ?? '—'}</td>
                   <td>{s.messageCount}</td>
                   <td className="mono">{new Date(s.updatedAt).toLocaleString()}</td>
                   <td>
                     {confirming === s.id ? (
                       <span className="row">
                         <button className="btn danger" {...locked} onClick={() => void remove(s.id)}>
-                          Confirm delete
+                          {t('projectView.confirmDelete')}
                         </button>
                         <button className="btn" onClick={() => setConfirming(null)}>
-                          Cancel
+                          {t('projectView.cancel')}
                         </button>
                       </span>
                     ) : (
                       <button className="btn" {...locked} onClick={() => setConfirming(s.id)}>
-                        Delete
+                        {t('projectView.delete')}
                       </button>
                     )}
                   </td>

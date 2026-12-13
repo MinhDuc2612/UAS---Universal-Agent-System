@@ -9,16 +9,21 @@
 import type {
   AgentDefinition,
   AgentInput,
+  ApiRouteInfo,
   ApprovalDecision,
   CostInfo,
   DoctorCheck,
   HardwareInfo,
   HealthInfo,
+  InstallResult,
+  MarketCapability,
+  MarketSource,
   MemoryEntry,
   MemoryHit,
   MemoryInput,
   MemoryRead,
   ModelInfo,
+  ModelPrice,
   PendingApproval,
   PermissionsInfo,
   AuditEntry,
@@ -35,6 +40,7 @@ import type {
   RunSummary,
   SessionDetail,
   SessionSummary,
+  TaskInfo,
   StatusInfo,
   TraceEvent,
   UasId,
@@ -155,11 +161,18 @@ export const api = {
   hardware(): Promise<HardwareInfo> {
     return get('/api/v1/hardware');
   },
-  models(): Promise<{ models: readonly ModelInfo[] }> {
+  models(): Promise<{ models: readonly ModelInfo[]; prices?: Readonly<Record<string, ModelPrice>> }> {
     return get('/api/v1/models');
   },
   workItems(): Promise<{ workItems: readonly WorkItem[] }> {
     return get('/api/v1/work-items');
+  },
+  tasks(): Promise<{ tasks: readonly TaskInfo[] }> {
+    return get('/api/v1/tasks');
+  },
+  /** Stop a task; one that waits for approval is stopped through its approval. Its trace: `run(taskId)`. */
+  stopTask(id: string): Promise<{ id: string; stopping: boolean }> {
+    return post(`/api/v1/tasks/${enc(id)}/stop`, {});
   },
   sessions(): Promise<{ sessions: readonly SessionSummary[] }> {
     return get('/api/v1/sessions');
@@ -279,5 +292,42 @@ export const api = {
   },
   costs(): Promise<CostReport> {
     return get('/api/v1/admin/costs');
+  },
+
+  // ── Marketplace (CC-011) ──
+  capabilities(filter: {
+    query?: string;
+    kind?: string;
+  }): Promise<{ capabilities: readonly MarketCapability[]; sources: readonly MarketSource[] }> {
+    const q = new URLSearchParams();
+    if (filter.query) q.set('query', filter.query);
+    if (filter.kind) q.set('kind', filter.kind);
+    return get(`/api/v1/capabilities?${q.toString()}`);
+  },
+  importSource(id: string, from: string): Promise<{ result: InstallResult }> {
+    return post('/api/v1/capabilities/sources', { id, from });
+  },
+  sourceAction(id: string, action: 'update' | 'approve' | 'rollback'): Promise<{ result: unknown }> {
+    return post(`/api/v1/capabilities/sources/${enc(id)}/${action}`, {});
+  },
+  removeSource(id: string): Promise<{ result: boolean }> {
+    return send('DELETE', `/api/v1/capabilities/sources/${enc(id)}`);
+  },
+  publish(body: { folder: string; version: string; key: string }): Promise<{ result: { files: number } }> {
+    return post('/api/v1/capabilities/publish', body);
+  },
+
+  // ── API explorer (CC-010) ──
+  routes(): Promise<{ routes: readonly ApiRouteInfo[] }> {
+    return get('/api/v1/routes');
+  },
+  /** Any call, as it is: the status and the text of the answer, also for an error. */
+  async call(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: headers(),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, text: await res.text() };
   },
 };

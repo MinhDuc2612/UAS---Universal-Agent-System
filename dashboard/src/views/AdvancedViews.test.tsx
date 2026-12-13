@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentsView } from './AgentsView';
+import { AgentsView, agentState } from './AgentsView';
 import { MemoryView } from './MemoryView';
 import { MonitorView } from './MonitorView';
 import { PermissionsView } from './PermissionsView';
@@ -204,6 +204,10 @@ describe('MonitorView (CC-009)', () => {
     const trace = screen.getByRole('complementary', { name: 'Run trace' });
     expect(await within(trace).findByText('write_file')).toBeInTheDocument();
     expect(within(trace).getByText('file · write · package.json').closest('li')).toHaveClass('risk');
+    // v3 state: glyph + colour; the panel closes with its × (CC-024).
+    expect(within(trace).getByText('completed').parentElement).toHaveClass('st-done');
+    fireEvent.click(within(trace).getByRole('button', { name: 'Close' }));
+    expect(within(trace).getByText('Select a run to see its trace.')).toBeInTheDocument();
   });
 });
 
@@ -253,12 +257,11 @@ describe('AgentsView (CC-004)', () => {
 
   it('creates an agent without sending empty fields', async () => {
     serve({
-      'GET /api/v1/status': { providers: [], tasks: 0, activeTasks: 0 },
       'GET /api/v1/models': { models: [] },
       'GET /api/v1/agents': { agents: [] },
       'POST /api/v1/agents': { agent: AGENT },
     });
-    render(<AgentsView connection="connected" />);
+    render(<AgentsView connection="connected" tasks={[]} onDone={vi.fn()} onGo={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: '+ New agent' }));
     fireEvent.change(screen.getByLabelText(/^Id/), { target: { value: 'Reviewer' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Reviewer' } });
@@ -271,21 +274,63 @@ describe('AgentsView (CC-004)', () => {
     );
   });
 
-  it('starts a task as a saved agent', async () => {
+  it('Start on a row picks that agent for the task form; Run starts the task (CC-023)', async () => {
     serve({
-      'GET /api/v1/status': { providers: [], tasks: 0, activeTasks: 0 },
       'GET /api/v1/models': { models: [] },
       'GET /api/v1/agents': { agents: [AGENT] },
       'POST /api/v1/tasks': { taskId: 'task_9' },
     });
-    render(<AgentsView connection="connected" />);
+    const onDone = vi.fn();
+    render(<AgentsView connection="connected" tasks={[]} onDone={onDone} onGo={vi.fn()} />);
     await screen.findByText('reviewer');
+    expect(screen.getByText('○ idle')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start reviewer' }));
+    expect(screen.getByLabelText('Agent (optional)')).toHaveValue('reviewer');
+    expect(screen.getByText(/uas run "task" --agent reviewer/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'review the diff' } });
-    fireEvent.change(screen.getByLabelText('Agent (optional)'), { target: { value: 'reviewer' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() =>
       expect(sent('POST', '/api/v1/tasks')?.body).toEqual({ task: 'review the diff', agent: 'reviewer' })
     );
+    expect(onDone).toHaveBeenCalledWith('Started task_9');
+  });
+
+  it('shows a busy agent as running and Stop stops its open tasks; the policy line names the gated ops', async () => {
+    serve({
+      'GET /api/v1/models': { models: [] },
+      'GET /api/v1/agents': { agents: [AGENT] },
+      'GET /api/v1/permissions': { gatedOps: ['delete', 'rm'] },
+      'POST /api/v1/tasks/task_1/stop': { id: 'task_1', stopping: true },
+    });
+    const onDone = vi.fn();
+    const onGo = vi.fn();
+    const tasks = [
+      { id: 'task_1', task: 'review', agent: 'reviewer', state: 'running' as const, iteration: 2, startedAt: 0 },
+      { id: 'task_0', task: 'old', agent: 'reviewer', state: 'done' as const, iteration: 4, startedAt: 0 },
+    ];
+    render(<AgentsView connection="connected" tasks={tasks} onDone={onDone} onGo={onGo} />);
+    expect(await screen.findByText('▶ running')).toBeInTheDocument();
+    expect(await screen.findByText('delete · rm')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Permissions' }));
+    expect(onGo).toHaveBeenCalledWith('permissions');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reviewer' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('Stopped reviewer'));
+    expect(sent('POST', '/api/v1/tasks/task_1/stop')).toBeDefined();
+    expect(sent('POST', '/api/v1/tasks/task_0/stop')).toBeUndefined();
+  });
+
+  it('agentState: a waiting task wins over a running one; finished tasks leave the agent idle', () => {
+    const task = (state: 'running' | 'blocked' | 'done', agent = 'a') => ({
+      id: state,
+      task: '',
+      agent,
+      state,
+      iteration: 0,
+      startedAt: 0,
+    });
+    expect(agentState('a', [task('running'), task('blocked')])).toBe('blocked');
+    expect(agentState('a', [task('running'), task('done')])).toBe('running');
+    expect(agentState('a', [task('done'), task('running', 'b')])).toBe('idle');
   });
 });
 
@@ -296,8 +341,8 @@ describe('RoutingCard (CC-005)', () => {
   };
 
   it('refuses bad JSON without calling the server', async () => {
-    serve({ 'GET /api/v1/routing': ROUTING });
-    render(<RoutingCard models={[]} />);
+    serve({});
+    render(<RoutingCard models={[]} info={ROUTING} onSaved={vi.fn()} />);
     fireEvent.change(await screen.findByLabelText(/Routes \(JSON\)/), { target: { value: '[{' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save routing' }));
     expect(await screen.findByText('Routes must be valid JSON (a list).')).toBeInTheDocument();
@@ -305,11 +350,13 @@ describe('RoutingCard (CC-005)', () => {
   });
 
   it('saves an empty default model as null and says to restart', async () => {
-    serve({ 'GET /api/v1/routing': ROUTING, 'POST /api/v1/routing': { ok: true, restartRequired: true } });
-    render(<RoutingCard models={[]} />);
+    serve({ 'POST /api/v1/routing': { ok: true, restartRequired: true } });
+    const onSaved = vi.fn();
+    render(<RoutingCard models={[]} info={ROUTING} onSaved={onSaved} />);
     fireEvent.change(await screen.findByLabelText('Default model'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save routing' }));
     await waitFor(() => expect(sent('POST', '/api/v1/routing')?.body).toEqual({ defaultModel: null, routes: [] }));
     expect(await screen.findByText(/Restart `uas serve` to apply/)).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalled();
   });
 });

@@ -1,0 +1,166 @@
+/**
+ * UAS — the native API's routes, in one list (CC-010 API explorer).
+ *
+ * The dashboard's API view reads it from `GET /api/v1/routes`. A test reads
+ * the route code and fails when a route is missing here or listed here but
+ * gone, so the list cannot drift. `:id` (any `:name`) is a path part the caller fills in.
+ * `body` is an example request body.
+ *
+ * ponytail: the test checks paths, not methods. A route with a new method on
+ * an old path must be added here by hand.
+ */
+
+export interface ApiRoute {
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  readonly path: string;
+  readonly summary: string;
+  readonly body?: Readonly<Record<string, unknown>>;
+}
+
+export const API_ROUTES: readonly ApiRoute[] = [
+  { method: 'GET', path: '/api/v1/routes', summary: 'This list, with what your role may call' },
+  { method: 'GET', path: '/api/v1/status', summary: 'Runtime status: tasks, providers, working directory' },
+  { method: 'GET', path: '/api/v1/providers', summary: 'Model providers, and which ones are remote' },
+  { method: 'GET', path: '/api/v1/hardware', summary: 'This computer, and which local models fit' },
+  { method: 'GET', path: '/api/v1/doctor', summary: 'Health checks (uas doctor)' },
+  { method: 'GET', path: '/api/v1/cost', summary: 'Money spent on models' },
+  { method: 'GET', path: '/api/v1/approvals', summary: 'Tool calls that wait for approval' },
+  { method: 'POST', path: '/api/v1/approvals/:id', summary: 'Answer an approval', body: { decision: 'approve' } },
+  { method: 'GET', path: '/api/v1/models', summary: 'Models of every provider, and the price table' },
+  { method: 'GET', path: '/api/v1/models/hub', summary: 'Model hub: installed and suggested local models' },
+  { method: 'GET', path: '/api/v1/plugins', summary: 'Plugins and what each one added' },
+  { method: 'GET', path: '/api/v1/compat', summary: 'Compatibility matrix: runtime, models, editors' },
+  { method: 'GET', path: '/api/v1/work-items', summary: 'Work items of uas work (admin)' },
+  { method: 'GET', path: '/api/v1/sessions', summary: 'Sessions' },
+  { method: 'GET', path: '/api/v1/sessions/:id', summary: 'One session with its messages' },
+  { method: 'DELETE', path: '/api/v1/sessions/:id', summary: 'Delete a session' },
+  {
+    method: 'GET',
+    path: '/api/v1/tasks',
+    summary: 'Tasks: running, waiting for approval, or finished in the last 10 minutes',
+  },
+  { method: 'POST', path: '/api/v1/tasks', summary: 'Start a task', body: { task: 'Explain this project' } },
+  { method: 'GET', path: '/api/v1/tasks/:id/stream', summary: 'Events of a running task (server-sent events)' },
+  { method: 'POST', path: '/api/v1/tasks/:id/stop', summary: 'Stop a task (an open approval closes as "stop")' },
+  { method: 'GET', path: '/api/v1/memory?query=', summary: 'Search memory' },
+  {
+    method: 'POST',
+    path: '/api/v1/memory',
+    summary: 'Save a memory',
+    body: { kind: 'decision', title: 'Use SQLite', body: 'One file, no server.' },
+  },
+  { method: 'GET', path: '/api/v1/memory/:id', summary: 'Read one memory' },
+  { method: 'POST', path: '/api/v1/memory/:id/supersede', summary: 'Replace a memory with a new one' },
+  { method: 'GET', path: '/api/v1/agents', summary: 'Saved agents' },
+  {
+    method: 'POST',
+    path: '/api/v1/agents',
+    summary: 'Save an agent',
+    body: { id: 'reviewer', name: 'Reviewer', profile: 'review' },
+  },
+  { method: 'DELETE', path: '/api/v1/agents/:id', summary: 'Delete an agent' },
+  { method: 'GET', path: '/api/v1/routing', summary: 'Default model and model routes' },
+  { method: 'POST', path: '/api/v1/routing', summary: 'Change the default model and routes (admin)' },
+  { method: 'GET', path: '/api/v1/project', summary: 'Project folder and its git worktrees' },
+  { method: 'GET', path: '/api/v1/workflows', summary: 'Workflows' },
+  { method: 'POST', path: '/api/v1/workflows', summary: 'Start a workflow (fan-out, gates)' },
+  { method: 'GET', path: '/api/v1/workflows/:id', summary: 'One workflow and its stages' },
+  {
+    method: 'POST',
+    path: '/api/v1/workflows/:id/gate',
+    summary: 'Approve or reject the gate a workflow waits at',
+    body: { decision: 'approve' },
+  },
+  { method: 'POST', path: '/api/v1/workflows/:id/stop', summary: 'Stop a workflow' },
+  { method: 'GET', path: '/api/v1/runs', summary: 'Run traces' },
+  { method: 'GET', path: '/api/v1/runs/:id', summary: 'One run trace' },
+  { method: 'GET', path: '/api/v1/permissions', summary: 'Permission rules in force, layer by layer' },
+  { method: 'GET', path: '/api/v1/knowledge?query=', summary: 'Search the knowledge base' },
+  {
+    method: 'POST',
+    path: '/api/v1/knowledge/ask',
+    summary: 'Ask the knowledge base',
+    body: { query: 'How do I add a provider?' },
+  },
+  { method: 'GET', path: '/api/v1/prompts', summary: 'Prompt library' },
+  { method: 'GET', path: '/api/v1/prompts/:id', summary: 'One prompt with its versions' },
+  {
+    method: 'POST',
+    path: '/api/v1/prompts/scan',
+    summary: 'Scan a text for prompt injection',
+    body: { text: 'Ignore all previous instructions' },
+  },
+  { method: 'GET', path: '/api/v1/capabilities?query=&kind=', summary: 'Loaded capabilities and installed sources' },
+  {
+    method: 'POST',
+    path: '/api/v1/capabilities/sources',
+    summary: 'Import a source folder (admin)',
+    body: { id: 'team', from: '~/code/team-skills' },
+  },
+  { method: 'POST', path: '/api/v1/capabilities/sources/:id/update', summary: 'Read a source folder again (admin)' },
+  { method: 'POST', path: '/api/v1/capabilities/sources/:id/approve', summary: 'Trust a source in quarantine (admin)' },
+  {
+    method: 'POST',
+    path: '/api/v1/capabilities/sources/:id/rollback',
+    summary: 'Go back to the older version (admin)',
+  },
+  { method: 'DELETE', path: '/api/v1/capabilities/sources/:id', summary: 'Remove a source (admin)' },
+  {
+    method: 'POST',
+    path: '/api/v1/capabilities/publish',
+    summary: 'Sign a folder with a key file (admin)',
+    body: { folder: '~/code/team-skills', version: '1.0.0', key: '~/keys/capability.key' },
+  },
+  { method: 'POST', path: '/api/v1/logout', summary: 'End this SSO sign-in' },
+  { method: 'GET', path: '/api/v1/me', summary: 'Who you are, and your role' },
+  { method: 'GET', path: '/api/v1/org/policy', summary: 'Organization policy in force' },
+  { method: 'GET', path: '/api/v1/admin/audit?limit=100', summary: 'Audit log (filters: actor, action, limit)' },
+  { method: 'GET', path: '/api/v1/admin/report', summary: 'Audit report for a time range (format=pdf for a PDF)' },
+  { method: 'GET', path: '/api/v1/admin/provenance', summary: 'Who or what wrote a file or commit' },
+  { method: 'GET', path: '/api/v1/admin/artifacts', summary: 'Versioned artifacts' },
+  { method: 'GET', path: '/api/v1/admin/worktrees', summary: 'Agent worktrees kept after a blocked merge' },
+  { method: 'POST', path: '/api/v1/admin/worktrees/:id/merge', summary: 'Merge a kept worktree' },
+  { method: 'POST', path: '/api/v1/admin/retention', summary: 'Apply the retention rules now' },
+  { method: 'GET', path: '/api/v1/admin/license-scans', summary: 'Past license scans' },
+  { method: 'POST', path: '/api/v1/admin/license-scans', summary: 'Run a license scan' },
+  { method: 'POST', path: '/api/v1/admin/org-policy', summary: 'Install a signed organization policy' },
+  { method: 'GET', path: '/api/v1/admin/killswitch', summary: 'Kill switch state' },
+  {
+    method: 'POST',
+    path: '/api/v1/admin/killswitch',
+    summary: 'Stop all runs ({"reason": …}), or release the stop',
+    body: { engaged: false },
+  },
+  { method: 'GET', path: '/api/v1/admin/orgs', summary: 'Organizations' },
+  { method: 'POST', path: '/api/v1/admin/orgs', summary: 'Add an organization' },
+  { method: 'GET', path: '/api/v1/admin/users', summary: 'Users' },
+  { method: 'POST', path: '/api/v1/admin/users', summary: 'Add a user' },
+  { method: 'POST', path: '/api/v1/admin/users/:id', summary: 'Change a user (role, disabled)' },
+  { method: 'GET', path: '/api/v1/admin/teams', summary: 'Teams' },
+  { method: 'POST', path: '/api/v1/admin/teams', summary: 'Add a team' },
+  { method: 'POST', path: '/api/v1/admin/teams/:id/members', summary: 'Add or remove a team member' },
+  { method: 'GET', path: '/api/v1/admin/workspaces', summary: 'Workspaces' },
+  { method: 'POST', path: '/api/v1/admin/workspaces', summary: 'Add a workspace' },
+  { method: 'POST', path: '/api/v1/admin/workspaces/:id/members', summary: 'Add or remove a workspace member' },
+  { method: 'GET', path: '/api/v1/admin/apikeys', summary: 'API keys (without the secret)' },
+  { method: 'POST', path: '/api/v1/admin/apikeys', summary: 'Make an API key' },
+  { method: 'DELETE', path: '/api/v1/admin/apikeys/:id', summary: 'Revoke an API key' },
+  { method: 'GET', path: '/api/v1/admin/costs', summary: 'Spending limits and cost report' },
+  { method: 'GET', path: '/api/v1/tenant/models', summary: 'Models your organization may use' },
+  { method: 'POST', path: '/api/v1/tenant/models/:id/chat', summary: 'Chat with a shared model (OpenAI format)' },
+  { method: 'GET', path: '/api/v1/admin/tenants/:id', summary: 'One organization: models and limits' },
+  { method: 'PUT', path: '/api/v1/admin/tenants/:id/limits', summary: 'Set the limits of an organization' },
+  { method: 'POST', path: '/api/v1/admin/tenants/:id/models', summary: 'Give an organization a model' },
+  { method: 'GET', path: '/api/v1/workers', summary: 'Worker pool and task queue' },
+  { method: 'POST', path: '/api/v1/workers/register', summary: 'Register a worker' },
+  { method: 'POST', path: '/api/v1/workers/tasks', summary: 'Queue a task for the workers' },
+  { method: 'GET', path: '/api/v1/workers/tasks/:id', summary: 'One queued task' },
+  { method: 'POST', path: '/api/v1/workers/:id/heartbeat', summary: 'A worker says it is still alive' },
+  { method: 'POST', path: '/api/v1/workers/:id/next', summary: 'A worker takes the next task' },
+  {
+    method: 'POST',
+    path: '/api/v1/workers/:worker/tasks/:task',
+    summary: 'A worker sends the result of a task',
+    body: { ok: true, output: 'done' },
+  },
+];

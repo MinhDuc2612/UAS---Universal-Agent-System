@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StatusPill } from './components/StatusPill';
 import { useConnection } from './hooks/useConnection';
+import { useWork } from './hooks/useWork';
+import { approvalOf, sessionRows, shortId } from './components/status';
 import { useTheme } from './hooks/useTheme';
 import { api, signedInWithSso, UNAUTHORIZED, type SignInMethod } from './api/client';
 import { SignIn } from './components/SignIn';
@@ -9,17 +11,33 @@ import { StatusView } from './views/StatusView';
 import { AgentsView } from './views/AgentsView';
 import { ModelsView } from './views/ModelsView';
 import { SessionsView } from './views/SessionsView';
+import { SessionPanel } from './views/SessionPanel';
 import { ProjectView } from './views/ProjectView';
 import { WorkflowsView } from './views/WorkflowsView';
 import { MemoryView } from './views/MemoryView';
 import { MonitorView } from './views/MonitorView';
 import { PermissionsView } from './views/PermissionsView';
 import { OrgView } from './views/OrgView';
+import { MarketplaceView } from './views/MarketplaceView';
+import { ApiView } from './views/ApiView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
+import logoDark from './assets/uas-logo-dark.png';
+import logoLight from './assets/uas-logo-light.png';
 
 type ViewKey =
-  'status' | 'agents' | 'models' | 'sessions' | 'project' | 'workflows' | 'memory' | 'monitor' | 'permissions' | 'org';
+  | 'status'
+  | 'agents'
+  | 'models'
+  | 'sessions'
+  | 'project'
+  | 'workflows'
+  | 'memory'
+  | 'monitor'
+  | 'permissions'
+  | 'org'
+  | 'marketplace'
+  | 'api';
 
 const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'status', label: 'nav.status' },
@@ -32,6 +50,8 @@ const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'monitor', label: 'nav.monitor' },
   { key: 'permissions', label: 'nav.permissions' },
   { key: 'org', label: 'nav.org' },
+  { key: 'marketplace', label: 'nav.marketplace' },
+  { key: 'api', label: 'nav.api' },
 ];
 
 const MODE: Record<FooterMode, MessageKey> = {
@@ -40,14 +60,35 @@ const MODE: Record<FooterMode, MessageKey> = {
   disconnected: 'mode.disconnected',
 };
 
-/** Views that use the list + side panel layout. */
-const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memory', 'monitor']);
+/** Views with their own list + side panel layout (the session panel is App's third column). */
+const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['workflows', 'memory', 'monitor']);
+
+/** How long a toast stays (v3: 2.4 s). */
+const TOAST_MS = 2400;
+
+/** HH:MM:SS (24 h, local time), the v3 clock and stale-time format. */
+function clockText(d: Date): string {
+  return d.toTimeString().slice(0, 8);
+}
+
+/** Header clock: the time, once a second; — while the data is not live. Its own component, so only it re-renders. */
+function Clock({ live }: { live: boolean }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!live) return;
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  return <div className="clock">{live ? clockText(now) : '—'}</div>;
+}
 
 /**
- * UAS Dashboard shell (CC-002, M10). Header (brand + nav + theme + connection
- * pill), the active core view, and a footer showing the runtime mode
- * (local-only / hybrid / disconnected — v3 rule 8). The side panel is dimmed
- * while the API is unreachable (v3 rule 2).
+ * UAS Dashboard shell (CC-002, v3 design CC-020). Sidebar (logo, 12 views,
+ * runtime mode + host), header (view title, clock, theme, Live state), the
+ * stale banner, the gate banner and the active view; the session side panel
+ * (CC-022) is the third column on any view. The page dims and live actions
+ * lock while the API is unreachable (v3 rule 2).
  */
 export function App() {
   const [view, setView] = useState<ViewKey>('status');
@@ -89,89 +130,185 @@ export function App() {
   }, [state]);
 
   const mode = footerMode(state, remote);
+  const live = state === 'connected';
+  const work = useWork(live);
+  // The selected session: a row key, or the task id it had before its session was known.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  // While the API is unreachable, mark the document so the session side panel
-  // dims and live actions lock (v3 rule 2).
+  const rows =
+    work.sessions === null && work.tasks === null
+      ? null
+      : sessionRows(work.sessions ?? [], work.tasks ?? [], work.approvals);
+  const selectedRow = rows?.find((r) => r.key === selected || r.taskId === selected);
+  const blocked = rows?.filter((r) => r.state === 'blocked').length ?? 0;
+  const gate = work.approvals[0];
+  const gateRow = gate !== undefined ? rows?.find((r) => approvalOf(r, [gate]) !== undefined) : undefined;
+
+  const say = (message: string): void => {
+    setToast(message);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), TOAST_MS);
+    work.refresh();
+  };
+
+  // Esc closes the session panel.
   useEffect(() => {
-    document.body.classList.toggle('disconnected', state !== 'connected');
-  }, [state]);
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // While the API is unreachable, mark the document so the page dims, the
+  // session side panel locks and live actions lock (v3 rule 2).
+  useEffect(() => {
+    document.body.classList.toggle('disconnected', !live);
+  }, [live]);
+
+  const signingIn = signIn.length > 0;
+  const title = NAV.find((n) => n.key === view)?.label ?? 'nav.status';
+  // The time goes in a mono span: split the translated sentence around it.
+  const [lostBefore = '', lostAfter = ''] = t('app.connectionLost', { time: '\u0000' }).split('\u0000');
 
   return (
     <div className="app">
-      <header className="header">
-        <div className="brand">
-          <span className="logo">UAS</span>
-          <span className="tagline">{t('app.tagline')}</span>
+      <a className="skip-link" href="#main">
+        {t('app.skipToMain')}
+      </a>
+      <div className="side">
+        <div className="logo">
+          <img src={theme === 'dark' ? logoDark : logoLight} alt="UAS" />
         </div>
-        {signIn.length === 0 && (
+        {!signingIn && (
           <nav className="nav" aria-label={t('nav.primary')}>
             {NAV.map((n) => (
               <button key={n.key} aria-current={view === n.key ? 'page' : undefined} onClick={() => setView(n.key)}>
                 {t(n.label)}
+                {n.key === 'sessions' && blocked > 0 && (
+                  <>
+                    <span className="count" aria-hidden="true">
+                      {blocked}
+                    </span>
+                    <span className="sr-only"> {t('app.blockedCount', { count: blocked })}</span>
+                  </>
+                )}
               </button>
             ))}
           </nav>
         )}
-        <div className="spacer" />
-        <StatusPill state={state} />
-        {signedInWithSso && signIn.length === 0 && (
-          <button className="btn" onClick={signOut}>
-            {t('app.signOut')}
-          </button>
-        )}
-        <LanguagePicker />
-        <button
-          className="icon-btn"
-          onClick={toggle}
-          aria-label={t(theme === 'dark' ? 'app.themeToLight' : 'app.themeToDark')}
-        >
-          {theme === 'dark' ? '☀' : '☾'}
-        </button>
-      </header>
-
-      {state === 'disconnected' && (
-        <div className="banner" role="alert">
-          <span>◌</span>
-          <span>
-            {t('app.connectionLost', {
-              time: lastOk !== null ? lastOk.toLocaleTimeString() : t('app.connectionLostBefore'),
-            })}
-          </span>
-          <button className="btn" onClick={() => void refresh()}>
-            {t('app.reconnect')}
-          </button>
+        <div className="side-foot">
+          {/* Not before sign-in: the runtime mode is not known yet. */}
+          {!signingIn && (
+            <div>
+              <span className={mode === 'disconnected' ? 'glyph-off' : 'glyph-on'} aria-hidden="true">
+                {mode === 'disconnected' ? '◌' : '●'}
+              </span>{' '}
+              {t(MODE[mode])}
+              {mode === 'hybrid' && ` · ${t('mode.active', { providers: remote.join(', ') })}`}
+            </div>
+          )}
+          <div className="host">{window.location.host}</div>
+          <div className="tools">
+            <LanguagePicker />
+            {signedInWithSso && !signingIn && (
+              <button className="btn" onClick={signOut}>
+                {t('app.signOut')}
+              </button>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
-      <main className="main">
-        {signIn.length > 0 ? (
-          <SignIn methods={signIn} />
-        ) : (
-          <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
-            {view === 'status' && <StatusView connection={state} />}
-            {view === 'agents' && <AgentsView connection={state} />}
-            {view === 'models' && <ModelsView />}
-            {view === 'sessions' && <SessionsView />}
-            {view === 'project' && <ProjectView connection={state} />}
-            {view === 'workflows' && <WorkflowsView connection={state} />}
-            {view === 'memory' && <MemoryView connection={state} />}
-            {view === 'monitor' && <MonitorView />}
-            {view === 'permissions' && <PermissionsView />}
-            {view === 'org' && <OrgView />}
+      <div className="page">
+        <header className="topbar">
+          {!signingIn && <h1>{t(title)}</h1>}
+          <Clock live={live} />
+          <button
+            className="theme-btn"
+            onClick={toggle}
+            title={t(theme === 'dark' ? 'app.themeToLight' : 'app.themeToDark')}
+          >
+            <span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span>{' '}
+            {t(theme === 'dark' ? 'app.themeDark' : 'app.themeLight')}
+          </button>
+          <StatusPill state={state} />
+        </header>
+
+        {state === 'disconnected' && (
+          <div className="banner" role="alert">
+            <span aria-hidden="true">◌</span>
+            <span>
+              {lostBefore}
+              <span className="mono">{lastOk !== null ? clockText(lastOk) : t('app.connectionLostBefore')}</span>
+              {lostAfter}
+            </span>
+            <button className="link" onClick={() => void refresh()}>
+              {t('app.reconnect')}
+            </button>
           </div>
         )}
-      </main>
 
-      {/* Not before sign-in: the runtime mode is not known yet. */}
-      {signIn.length === 0 && (
-        <footer className="footer">
-          <span className={`mode ${mode}`}>{t(MODE[mode])}</span>
-          <span>{t('app.footerApi')}</span>
-          <div className="spacer" />
-          <button className="btn" onClick={() => void refresh()}>
-            {t('app.refresh')}
-          </button>
-        </footer>
+        {!signingIn && gate !== undefined && gateRow !== undefined && (
+          <div className="gate-banner" role="region" aria-label={t('approvalsCard.aria')}>
+            <span className="gate-chip">{t('gate.blocked')}</span>
+            <span className="gate-text" dir="ltr">
+              {shortId(gateRow.key)}
+              {'  '}
+              {gate.kind} {gate.action ?? ''}
+              {'  →  '}
+              {gate.target}
+            </span>
+            <button className="gate-open" onClick={() => setSelected(gateRow.key)}>
+              {t('gate.review')}
+            </button>
+          </div>
+        )}
+
+        <main className="content" id="main" tabIndex={-1}>
+          {signingIn ? (
+            <SignIn methods={signIn} />
+          ) : (
+            <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
+              {view === 'status' && (
+                <StatusView connection={state} tasks={work.tasks} onGo={setView} onOpen={setSelected} />
+              )}
+              {view === 'agents' && (
+                <AgentsView connection={state} tasks={work.tasks} onDone={say} onGo={() => setView('permissions')} />
+              )}
+              {view === 'models' && <ModelsView connection={state} onDone={say} />}
+              {view === 'sessions' && (
+                <SessionsView rows={rows} live={live} selected={selectedRow?.key ?? null} onOpen={setSelected} />
+              )}
+              {view === 'project' && <ProjectView connection={state} />}
+              {view === 'workflows' && <WorkflowsView connection={state} />}
+              {view === 'memory' && <MemoryView connection={state} />}
+              {view === 'monitor' && <MonitorView />}
+              {view === 'permissions' && <PermissionsView />}
+              {view === 'org' && <OrgView />}
+              {view === 'marketplace' && <MarketplaceView connection={state} />}
+              {view === 'api' && <ApiView connection={state} />}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {!signingIn && selectedRow !== undefined && (
+        <SessionPanel
+          row={selectedRow}
+          approval={approvalOf(selectedRow, work.approvals)}
+          connection={state}
+          onClose={() => setSelected(null)}
+          onDone={say}
+        />
+      )}
+
+      {toast !== '' && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
       )}
     </div>
   );

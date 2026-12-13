@@ -1,119 +1,135 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { HardwareInfo } from '../api/types';
+import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
-const gb = (bytes: number): string => `${(bytes / 2 ** 30).toFixed(1)} GB`;
+const num = (bytes: number): string => (bytes / 2 ** 30).toFixed(1);
+const gb = (bytes: number): string => `${num(bytes)} GB`;
+const pct = (share: number): string => `${Math.round(share * 100)}%`;
+/** From this share on, the bar is `--warn` (v3: "high"). */
+export const HIGH = 0.8;
+
+/** One cell of the strip; no `share` = nothing real to measure, so no bar and `—`. */
+export interface Resource {
+  k: string;
+  v: string;
+  share?: number;
+  sub: string;
+}
+
+/** The strip's cells from what the server detected: CPU, RAM, then each GPU. Never guessed. */
+export function resources(hw: HardwareInfo, t: ReturnType<typeof useT>): Resource[] {
+  const { memory, cpu, gpus, loadedModels } = hw;
+  const temp = (c: number | undefined): string => (c !== undefined ? ` · ${c.toFixed(0)} °C` : '');
+  const used = memory.totalBytes - memory.freeBytes;
+  // A model bigger than its VRAM runs partly from RAM (discrete memory only).
+  const spill =
+    memory.kind === 'discrete'
+      ? (loadedModels ?? []).reduce((sum, m) => sum + Math.max(0, m.sizeBytes - m.vramBytes), 0)
+      : 0;
+  const out: Resource[] = [
+    {
+      k: t('resourcesCard.cpu'),
+      v: `${cpu.load1.toFixed(1)} / ${cpu.cores}`,
+      share: Math.min(1, cpu.load1 / cpu.cores),
+      sub: `${cpu.model} · ${t('resourcesCard.cores', { count: cpu.cores })}${temp(cpu.temperatureC)}`,
+    },
+    {
+      k: t('resourcesCard.ram'),
+      v: `${num(used)} / ${gb(memory.totalBytes)}`,
+      share: used / memory.totalBytes,
+      sub:
+        memory.kind === 'unified'
+          ? `${t('resourcesCard.unified')} · ${t('resourcesCard.gpuMayUse')} ${
+              memory.gpuLimitBytes !== undefined ? gb(memory.gpuLimitBytes) : t('resourcesCard.macosDefault')
+            }`
+          : [
+              t('resourcesCard.free', { size: gb(memory.freeBytes) }),
+              ...(spill > 0 ? [t('resourcesCard.runsFromRam', { size: gb(spill) })] : []),
+            ].join(' · '),
+    },
+  ];
+  if (gpus.length === 0) out.push({ k: t('resourcesCard.gpu'), v: '—', sub: t('resourcesCard.noGpu') });
+  for (const g of gpus) {
+    if (g.vendor === 'apple') {
+      out.push({ k: t('resourcesCard.gpu'), v: '—', sub: `${g.name} · ${t('resourcesCard.sharesUnified')}` });
+      continue;
+    }
+    const busy = g.utilizationPct !== undefined ? ` · ${t('resourcesCard.busy', { pct: g.utilizationPct })}` : '';
+    out.push(
+      g.totalBytes !== undefined && g.usedBytes !== undefined
+        ? {
+            k: t('resourcesCard.gpu'),
+            v: `${num(g.usedBytes)} / ${gb(g.totalBytes)}`,
+            share: g.usedBytes / g.totalBytes,
+            sub: `VRAM · ${g.name}${busy}${temp(g.temperatureC)}`,
+          }
+        : {
+            k: t('resourcesCard.gpu'),
+            v: '—',
+            sub: `${g.name} · ${t('resourcesCard.vramNotDetected')}${busy}${temp(g.temperatureC)}`,
+          }
+    );
+  }
+  return out;
+}
 
 /**
- * Resources card (memory.md log #41). Shows what the server detected on this
- * machine: unified vs discrete memory, each GPU, the CPU, and which Ollama
- * models spill out of VRAM. A value the server could not read is shown as
- * "not detected", never guessed.
+ * Resources strip (memory.md log #41; v3 layout CC-021): CPU load, RAM and
+ * each GPU's VRAM as a bar, the values, and a line with the details (unified
+ * vs discrete memory, a model that spills to RAM). Read again on reconnect.
  */
-export function ResourcesCard() {
+export function ResourcesCard({ live = true }: { live?: boolean }) {
   const [hw, setHw] = useState<HardwareInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
+    if (!live) return;
     let alive = true;
     api
       .hardware()
       .then((h) => {
-        if (alive) setHw(h);
+        if (alive) {
+          setHw(h);
+          setError(null);
+        }
       })
       .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setError(errText(e));
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [live]);
 
-  if (error !== null) {
-    return (
-      <div className="card">
-        <h2>Resources</h2>
-        <p className="state error">Failed to read hardware: {error}</p>
-      </div>
-    );
-  }
-  if (hw === null) {
-    return (
-      <div className="card">
-        <h2>Resources</h2>
-        <p className="state">Reading hardware…</p>
-      </div>
-    );
-  }
-
-  const { memory, cpu, gpus, loadedModels } = hw;
   return (
-    <div className="card">
-      <h2>Resources</h2>
-      <div className="grid">
-        <div className="stat">
-          <div className="label">{memory.kind === 'unified' ? 'Unified memory' : 'RAM'}</div>
-          <div className="value">{gb(memory.totalBytes)}</div>
-          <div className="label">{gb(memory.freeBytes)} free</div>
-        </div>
-        {memory.kind === 'unified' && (
-          <div className="stat">
-            <div className="label">GPU may use</div>
-            <div className="value">
-              {memory.gpuLimitBytes !== undefined ? gb(memory.gpuLimitBytes) : 'macOS default'}
+    <section className="sec res">
+      <h2 className="res-label">{t('resourcesCard.title')}</h2>
+      {error !== null ? (
+        <p className="res-note error">{t('resourcesCard.failed', { error })}</p>
+      ) : hw === null ? (
+        <p className="res-note">{t('resourcesCard.loading')}</p>
+      ) : (
+        resources(hw, t).map((r, i) => (
+          <div key={i} className="res-cell">
+            <span className="ink2">{r.k}</span>
+            <div className={r.share !== undefined && r.share >= HIGH ? 'bar high' : 'bar'} aria-hidden="true">
+              {r.share !== undefined && <div style={{ width: pct(r.share) }} />}
             </div>
-            <div className="label">sysctl iogpu.wired_limit_mb</div>
+            <span className="v">
+              <bdi dir="ltr">{r.v}</bdi>
+            </span>
+            <span className="pct">
+              <bdi dir="ltr">{r.share !== undefined ? pct(r.share) : '—'}</bdi>
+            </span>
+            <span className="sub" title={r.sub} dir="auto">
+              {r.sub}
+            </span>
           </div>
-        )}
-        <div className="stat">
-          <div className="label">CPU</div>
-          <div className="value">{cpu.cores} cores</div>
-          <div className="label">
-            {cpu.model} · load {cpu.load1.toFixed(1)}
-            {cpu.temperatureC !== undefined ? ` · ${cpu.temperatureC.toFixed(0)} °C` : ''}
-          </div>
-        </div>
-      </div>
-
-      <div className="label">GPUs</div>
-      {gpus.length === 0 ? (
-        <p className="state">No GPU detected (no nvidia-smi, rocm-smi or mthreads-gmi answered).</p>
-      ) : (
-        <ul className="mono">
-          {gpus.map((g) => (
-            <li key={`${g.vendor}-${g.index}`}>
-              {g.name}
-              {g.vendor === 'apple'
-                ? ' · shares unified memory'
-                : [
-                    g.totalBytes !== undefined
-                      ? ` · VRAM ${g.usedBytes !== undefined ? gb(g.usedBytes) : '?'} / ${gb(g.totalBytes)}`
-                      : ' · VRAM not detected',
-                    g.utilizationPct !== undefined ? ` · ${g.utilizationPct}% busy` : '',
-                    g.temperatureC !== undefined ? ` · ${g.temperatureC.toFixed(0)} °C` : '',
-                  ].join('')}
-            </li>
-          ))}
-        </ul>
+        ))
       )}
-
-      <div className="label">Loaded models (Ollama)</div>
-      {loadedModels === undefined ? (
-        <p className="state">Ollama is not running on this machine.</p>
-      ) : loadedModels.length === 0 ? (
-        <p className="state">No model loaded.</p>
-      ) : (
-        <ul className="mono">
-          {loadedModels.map((m) => (
-            <li key={m.name}>
-              {m.name} · {gb(m.sizeBytes)}
-              {m.sizeBytes > m.vramBytes && memory.kind === 'discrete' && (
-                <span className="warn"> · {gb(m.sizeBytes - m.vramBytes)} runs from RAM (slower)</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </section>
   );
 }

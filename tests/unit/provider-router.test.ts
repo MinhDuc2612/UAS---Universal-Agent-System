@@ -291,6 +291,6 @@ describe('ModelRouter.listModels', () => {
     const bad = new StubAdapter('openai');
     vi.spyOn(bad, 'listModels').mockRejectedValue(new Error('offline'));
     const router = new ModelRouter().register(bad).register(good);
-    expect((await router.listModels()).map((m) => m.id)).toEqual(['ollama:qwen3']);
+    expect((await router.listModels()).map((m) => [m.id, m.provider])).toEqual([['ollama:qwen3', 'ollama']]);
   });
 });

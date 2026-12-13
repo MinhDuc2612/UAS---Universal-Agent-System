@@ -109,7 +109,10 @@ export class ModelRouter {
 
   /** Models of every registered adapter; one adapter failing does not hide the others. */
   async listModels(): Promise<readonly ModelInfo[]> {
-    const lists = await Promise.allSettled(this.adapters.map((a) => a.listModels()));
+    // Model ids are provider-scoped (`llama3.1:8b` has no provider in it), so say which adapter serves each one.
+    const lists = await Promise.allSettled(
+      this.adapters.map(async (a) => (await a.listModels()).map((m) => ({ ...m, provider: a.id })))
+    );
     return lists.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   }
 

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { RunSummary, TraceEvent } from '../api/types';
+import { ST, traceText } from '../components/status';
 import { errText, usePoll } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 const LIVE_MS = 2000;
 
@@ -15,6 +17,7 @@ export function MonitorView() {
   const [selected, setSelected] = useState<string | null>(null);
   const [events, setEvents] = useState<readonly TraceEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   usePoll(() => {
     api
@@ -43,21 +46,21 @@ export function MonitorView() {
   return (
     <>
       <div className="card">
-        <h2>Runs (live)</h2>
+        <h2>{t('monitorView.runsLive')}</h2>
         {error !== null && <p className="state error">{error}</p>}
         {runs === null ? (
-          <p className="state">Loading runs…</p>
+          <p className="state">{t('monitorView.loading')}</p>
         ) : runs.length === 0 ? (
-          <p className="state">No runs yet. Start a task or a workflow.</p>
+          <p className="state">{t('monitorView.noRuns')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Task</th>
-                <th>State</th>
-                <th>Tools</th>
-                <th>Risk</th>
-                <th>Updated</th>
+                <th>{t('monitorView.colTask')}</th>
+                <th>{t('monitorView.colState')}</th>
+                <th>{t('monitorView.colTools')}</th>
+                <th>{t('monitorView.colRisk')}</th>
+                <th>{t('monitorView.colUpdated')}</th>
               </tr>
             </thead>
             <tbody>
@@ -91,10 +94,15 @@ export function MonitorView() {
         </div>
       </div>
 
-      <aside className="panel" aria-label="Run trace">
-        <h2>Trace</h2>
+      <aside className="panel" aria-label={t('monitorView.runTrace')}>
+        <h2>{t('monitorView.trace')}</h2>
+        {selected !== null && (
+          <button className="panel-close" aria-label={t('panel.close')} onClick={() => setSelected(null)}>
+            ×
+          </button>
+        )}
         {active === undefined ? (
-          <p className="empty">Select a run to see its trace.</p>
+          <p className="empty">{t('monitorView.selectRun')}</p>
         ) : (
           <div>
             <p>
@@ -104,7 +112,7 @@ export function MonitorView() {
               {events.map((e) => (
                 <li key={e.seq} className={e.kind === 'risk' || e.kind === 'error' ? 'risk' : undefined}>
                   <span className="mono">{new Date(e.ts).toLocaleTimeString()}</span> <strong>{e.kind}</strong>{' '}
-                  <span className="dim">{summarize(e)}</span>
+                  <span className="dim">{traceText(e)}</span>
                 </li>
               ))}
             </ol>
@@ -115,28 +123,21 @@ export function MonitorView() {
   );
 }
 
-/** A state as a colored badge (shared by Monitor and Workflows). */
+/** A run, workflow or stage state the v3 way: ST glyph and colour, then the word (shared by Monitor and Workflows). */
 export function StateBadge({ state }: { state: string }) {
-  const tone =
+  const st =
     state === 'completed' || state === 'done' || state === 'approved'
-      ? 'on'
-      : state === 'failed' || state === 'rejected' || state === 'stopped'
-        ? 'err'
-        : state === 'waiting'
-          ? 'wait'
-          : '';
-  return <span className={`badge ${tone}`}>{state}</span>;
-}
-
-/** One short line for a trace event. */
-function summarize(e: TraceEvent): string {
-  const d = e.data;
-  if (e.kind === 'tool.call') return String(d['tool'] ?? '');
-  if (e.kind === 'tool.result')
-    return `${String(d['tool'] ?? '')} ${d['ok'] === true ? 'ok' : String(d['error'] ?? 'error')}`;
-  if (e.kind === 'risk') return [d['category'], d['action'], d['target']].filter(Boolean).join(' · ');
-  if (e.kind === 'iteration') return `#${String(d['iteration'])} ${((d['toolCalls'] as string[]) ?? []).join(', ')}`;
-  if (e.kind === 'status') return String(d['state'] ?? '');
-  if (e.kind === 'run.end') return d['ok'] === true ? 'ok' : String(d['note'] ?? 'failed');
-  return typeof d['note'] === 'string' ? d['note'] : '';
+      ? ST.done
+      : state === 'failed' || state === 'rejected'
+        ? ST.failed
+        : state === 'waiting' || state === 'blocked'
+          ? ST.blocked
+          : state === 'running'
+            ? ST.running
+            : ST.idle;
+  return (
+    <span className={`nowrap ${st.cls}`}>
+      <span aria-hidden="true">{st.glyph}</span> <span>{state}</span>
+    </span>
+  );
 }

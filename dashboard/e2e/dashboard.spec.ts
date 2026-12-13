@@ -9,10 +9,12 @@ import { E2E_KEY, E2E_ROOT } from './server';
 
 test('the token link opens the dashboard, and the key leaves the address bar', async ({ page }) => {
   await page.goto(`/#token=${E2E_KEY}`);
-  await expect(page.getByRole('status').first()).toHaveText(/Connected/);
+  await expect(page.getByRole('status').first()).toHaveText(/Live/);
   expect(new URL(page.url()).hash).toBe('');
   await expect(page.getByRole('heading', { name: 'Resources' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /^Checks \d+\/\d+$/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'uas doctor' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Checks \d+\/\d+/ })).toBeVisible();
+  await page.getByRole('button', { name: /^Cost \$/ }).click();
   await expect(page.getByText('Spent since start')).toBeVisible();
 });
 
@@ -29,24 +31,41 @@ test('approval gate: a task waits, shows why and impact, Approve lets it write',
   });
   expect(started.status()).toBe(202);
 
-  const gate = page.getByRole('region', { name: 'Waiting for approval' });
-  await expect(gate).toContainText('package.json');
+  // CC-022: the gate banner names the call; Review & decide opens the session panel with the gate.
+  const banner = page.getByRole('region', { name: 'Waiting for approval' });
+  await expect(banner).toContainText('file write');
+  await expect(banner).toContainText('package.json');
+  // GET /api/v1/tasks: the waiting task is "blocked" in Active sessions (CC-021).
+  await expect(page.getByRole('button', { name: /⏸ blocked edit package\.json/ })).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'Sessions 1 blocked' })).toBeVisible();
+  await banner.getByRole('button', { name: 'Review & decide' }).click();
+  const panel = page.getByRole('complementary', { name: 'Session detail' });
+  const gate = panel.getByRole('group', { name: 'Waiting for approval' });
   await expect(gate).toContainText('Changes package.json on disk');
   expect(existsSync(join(E2E_ROOT, 'package.json'))).toBe(false);
 
   await gate.getByRole('button', { name: 'Approve once' }).click();
-  await expect(gate).toBeHidden();
+  await expect(page.getByText('Approved. Session resumed')).toBeVisible();
+  await expect(banner).toBeHidden();
   await expect.poll(() => existsSync(join(E2E_ROOT, 'package.json'))).toBe(true);
   expect(readFileSync(join(E2E_ROOT, 'package.json'), 'utf8')).toBe('{}');
+  // The trace is the task's run (GET /api/v1/runs/<taskId>): the write call is in it.
+  await expect(panel.getByText('write package.json')).toBeVisible();
 });
 
-test('Esc closes the session panel', async ({ page }) => {
+test('Esc closes the session panel', async ({ page, request }) => {
+  await request.post('/api/v1/tasks', {
+    headers: { authorization: `Bearer ${E2E_KEY}` },
+    data: { task: 'e2e esc check', model: 'mock' },
+  });
   await page.goto(`/#token=${E2E_KEY}`);
-  await page.getByRole('button', { name: 'Sessions' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Sessions' }).click();
+  await page
+    .getByRole('button', { name: /e2e esc check/ })
+    .first()
+    .click();
   const panel = page.getByRole('complementary', { name: 'Session detail' });
-  await page.locator('tbody tr').first().click();
-  // The session id shows once the detail has loaded.
-  await expect(panel.locator('div.mono').first()).toBeVisible();
+  await expect(panel.getByText('e2e esc check')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(panel.getByText('Select a session to view its messages.')).toBeVisible();
+  await expect(panel).toBeHidden();
 });

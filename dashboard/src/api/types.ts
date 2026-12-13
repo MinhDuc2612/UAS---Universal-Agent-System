@@ -21,6 +21,14 @@ export interface ModelInfo {
   capabilities: ModelCapabilities;
   maxContextTokens?: number;
   maxOutputTokens?: number;
+  /** The provider that serves it (absent when the runtime has a single provider, not a router). */
+  provider?: UasId;
+}
+
+/** USD per 1M tokens, from the config's `prices` (Phase 7b, CC-023). */
+export interface ModelPrice {
+  inputPerMTokens: number;
+  outputPerMTokens: number;
 }
 
 export interface StatusInfo {
@@ -86,12 +94,29 @@ export interface PendingApproval {
   createdAt: number;
 }
 
+/** `GET /api/v1/tasks`: a server task (running, waiting for approval, or finished in the last 10 minutes). */
+/** `stopped` = the user stopped it (POST /api/v1/tasks/:id/stop or the approval's Stop). */
+export type TaskState = 'running' | 'blocked' | 'done' | 'failed' | 'stopped';
+
+export interface TaskInfo {
+  id: string;
+  task: string;
+  agent?: string;
+  /** The session it runs in; a new session is known when the task ends. */
+  sessionId?: UasId;
+  state: TaskState;
+  iteration: number;
+  startedAt: number;
+}
+
 export interface SessionSummary {
   id: UasId;
   createdAt: number;
   updatedAt: number;
   model?: UasId;
   messageCount: number;
+  /** The first user message, cut to 120 characters. */
+  title?: string;
 }
 
 export type ContentBlock =
@@ -335,4 +360,55 @@ export interface WorkItem {
   priority?: string;
   owner?: string;
   updatedAt: string;
+}
+
+// ── Marketplace (CC-011) ──
+
+/** A capability this server loaded. `blocked` says why a run may not use it. */
+export interface MarketCapability {
+  id: string;
+  name: string;
+  kind: string;
+  source: string;
+  description: string;
+  version: string;
+  license: string;
+  blocked?: string;
+}
+
+export interface SourceVersion {
+  version: string;
+  signed: boolean;
+  installedAt: string;
+}
+
+/** An imported source folder (`uas capability install`). */
+export interface MarketSource {
+  id: string;
+  from: string;
+  current?: SourceVersion;
+  previous?: SourceVersion;
+  quarantined?: SourceVersion & { reason?: string };
+  blocked?: string;
+}
+
+export interface InstallResult {
+  state: 'installed' | 'unchanged' | 'quarantined' | 'refused';
+  id: string;
+  version: string;
+  signed: boolean;
+  reason?: string;
+  check?: { problems: readonly string[]; warnings: readonly string[] };
+}
+
+// ── API explorer (CC-010) ──
+
+/** One API route; `allowed` says if this tab's role may call it. */
+export interface ApiRouteInfo {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  summary: string;
+  body?: Record<string, unknown>;
+  permission: string;
+  allowed: boolean;
 }

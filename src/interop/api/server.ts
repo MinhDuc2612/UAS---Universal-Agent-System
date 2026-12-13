@@ -16,14 +16,16 @@
  *   GET  /api/v1/cost         — calls, tokens, cost used + policy limits
  *   GET  /api/v1/approvals    — tool calls waiting for the user
  *   POST /api/v1/approvals/:id — decide one ({decision: approve|deny|stop})
- *   GET  /api/v1/models       — models across providers
+ *   GET  /api/v1/models       — models across providers, and the config's price table (USD per 1M tokens)
  *   GET  /api/v1/models/hub   — Local Model Hub: installed + engine models, resources, endpoint
  *   GET  /api/v1/compat       — capability compatibility matrix + gaps (IP-010)
  *   GET  /api/v1/plugins      — discovered plugins and their state (IP-011)
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
+ *   GET  /api/v1/tasks        — tasks: running, blocked on an approval, or finished in the last 10 minutes
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
  *   GET  /api/v1/tasks/:id/stream — SSE stream of a running task's events
+ *   POST /api/v1/tasks/:id/stop — stop a task (its open approvals close as "stop"); its trace is GET /api/v1/runs/:id
  *   GET  /api/v1/memory?query= — search the memory vault
  *   GET  /api/v1/knowledge?query=&topK=&alpha= — hybrid search the knowledge base
  *   POST /api/v1/knowledge/ask — RAG: {query, model?} → grounded answer + citations
@@ -36,6 +38,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { ChatMessage } from '../../intelligence/providers/interface.js';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import { providerEndpoint, resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
@@ -66,6 +69,8 @@ import type { OidcClient, PendingLogin } from '../../security/oidc.js';
 import type { SamlSso } from '../../security/saml.js';
 import { WorkItems } from '../../runtime/work-items.js';
 import { adminRoute, type AdminContext, type AdminHandler } from './admin.js';
+import { capabilityRoute } from './capabilities.js';
+import { API_ROUTES } from './routes.js';
 import { WorkerPool, workerRoute } from '../../infrastructure/distributed/index.js';
 import type { TenantEngines } from '../../infrastructure/tenant-engines.js';
 import {
@@ -289,6 +294,17 @@ function resolveStaticFile(root: string, urlPath: string): string | null {
 /** A tracked in-flight task and its SSE subscribers. */
 interface ActiveTask {
   readonly id: string;
+  /** What the user asked, the agent that runs it, who asked, and when (`GET /api/v1/tasks`). */
+  readonly task: string;
+  readonly agent?: string;
+  readonly actor?: string;
+  readonly startedAt: number;
+  /** The session: the one given, else the one the run made (known when it ends). */
+  sessionId?: string | undefined;
+  iteration: number;
+  /** Set when the run ends (`cancelled` = stopped by the user). */
+  ok?: boolean;
+  stopReason?: string;
   readonly result: Promise<AgentResult>;
   readonly events: Array<{ type: string; [key: string]: unknown }>;
   readonly listeners: Set<(event: { type: string; [key: string]: unknown }) => void>;
@@ -301,6 +317,19 @@ interface ActiveTask {
 const MAX_BODY_BYTES = 1024 * 1024;
 /** How long a finished task stays available for stream replay. */
 const FINISHED_TASK_TTL_MS = 10 * 60_000;
+
+/** A session's title for lists: its first user text, cut to 120 characters (Phase 7b, CC-022). */
+function titleOf(messages: readonly ChatMessage[]): { title?: string } {
+  for (const m of messages) {
+    if (m.role !== 'user') continue;
+    const text = m.content
+      .map((b) => (b.type === 'text' ? b.text : ''))
+      .join(' ')
+      .trim();
+    if (text !== '') return { title: text.length > 120 ? `${text.slice(0, 119)}…` : text };
+  }
+  return {};
+}
 /** Hosts that only this machine can reach. */
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -531,6 +560,13 @@ export class UasApiServer {
     return this.identity.canAccessSession(principal.user, metadata as SessionAccess | undefined);
   }
 
+  /** A task is visible to whoever may use its session; a task with no session yet, to who started it. */
+  private canUseTask(principal: Principal, task: ActiveTask): boolean {
+    if (this.identity === undefined || principal.via === 'bootstrap') return true;
+    if (task.sessionId === undefined) return task.actor === principal.user.id;
+    return this.canUseSession(principal, this.runtime.sessions.getSession(task.sessionId)?.metadata);
+  }
+
   /** SSO: GET /auth/login (redirect to the IdP) and GET /auth/callback (back from it). */
   private async handleSso(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> {
     if (this.oidc === undefined || this.identity === undefined) {
@@ -757,6 +793,15 @@ export class UasApiServer {
       return sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }
 
+    // CC-010: the API explorer's list, with what this caller's role may call.
+    if (path === '/api/v1/routes' && method === 'GET') {
+      const routes = API_ROUTES.map((r) => {
+        const permission = requiredPermission(r.method, r.path.split('?')[0]!);
+        return { ...r, permission, allowed: can(principal.user.role, permission) };
+      });
+      return sendJson(res, 200, { routes });
+    }
+
     if (path === '/api/v1/status') {
       return sendJson(res, 200, {
         cwd: this.runtime.cwd,
@@ -834,7 +879,8 @@ export class UasApiServer {
 
     if (path === '/api/v1/models') {
       const models = await this.runtime.listModels();
-      return sendJson(res, 200, { models });
+      // Phase 7b (CC-023): the config's price table (USD per 1M tokens) for the Models page.
+      return sendJson(res, 200, { models, prices: this.runtime.config.prices });
     }
 
     if (path === '/api/v1/models/hub') {
@@ -843,6 +889,14 @@ export class UasApiServer {
 
     if (path === '/api/v1/plugins') {
       return sendJson(res, 200, { plugins: await this.runtime.plugins.load() });
+    }
+
+    // CC-011: marketplace (browse, import, publish).
+    if (path === '/api/v1/capabilities' || path.startsWith('/api/v1/capabilities/')) {
+      const reply = await capabilityRoute(method, path, url, this.runtime, () => readJsonBody(req));
+      return reply
+        ? sendJson(res, reply.status, reply.body)
+        : sendJson(res, 404, { error: `Not found: ${method} ${path}` });
     }
 
     if (path === '/api/v1/compat') {
@@ -872,6 +926,7 @@ export class UasApiServer {
           updatedAt: s.updatedAt,
           model: s.model,
           messageCount: s.messages.length,
+          ...titleOf(s.messages),
           ...(s.metadata?.['owner'] !== undefined ? { owner: s.metadata['owner'] } : {}),
           ...(s.metadata?.['workspaceId'] !== undefined ? { workspaceId: s.metadata['workspaceId'] } : {}),
         }));
@@ -933,6 +988,49 @@ export class UasApiServer {
         stream: `/api/v1/tasks/${active.id}/stream`,
         ...(sessionId !== undefined ? { sessionId } : {}),
       });
+    }
+
+    // Phase 7b (CC-021): the server's tasks, running and finished in the last 10 minutes, newest
+    // first; blocked = a tool call waits for approval. Server mode: only tasks of sessions you may use.
+    if (path === '/api/v1/tasks' && method === 'GET') {
+      const waiting = new Set((this.approvals?.list() ?? []).map((a) => a.taskId));
+      const tasks = [...this.tasks.values()]
+        .filter((t) => this.canUseTask(principal, t))
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .map((t) => ({
+          id: t.id,
+          task: t.task,
+          ...(t.agent !== undefined ? { agent: t.agent } : {}),
+          ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),
+          state: !t.done
+            ? waiting.has(t.id)
+              ? 'blocked'
+              : 'running'
+            : t.ok === true
+              ? 'done'
+              : t.stopReason === 'cancelled'
+                ? 'stopped'
+                : 'failed',
+          iteration: t.iteration,
+          startedAt: t.startedAt,
+        }));
+      return sendJson(res, 200, { tasks });
+    }
+
+    // Phase 7b (CC-022): the dashboard's "Stop session". A task that waits for approval is stopped
+    // through its approval, so the approval closes too; a running task is cancelled.
+    const stopMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stop$/);
+    if (stopMatch && method === 'POST') {
+      const task = this.tasks.get(decodeURIComponent(stopMatch[1]!));
+      if (task === undefined || !this.canUseTask(principal, task)) {
+        return sendJson(res, 404, { error: 'Task not found' });
+      }
+      if (!task.done) {
+        const waiting = (this.approvals?.list() ?? []).filter((a) => a.taskId === task.id);
+        for (const a of waiting) this.approvals?.decide(a.id, 'stop');
+        if (waiting.length === 0) task.abort.abort();
+      }
+      return sendJson(res, 200, { id: task.id, stopping: !task.done });
     }
 
     const streamMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stream$/);
@@ -1232,6 +1330,8 @@ export class UasApiServer {
     const run = (): Promise<AgentResult> =>
       runtime.runTask({
         task,
+        // The trace file is named after the task: GET /api/v1/runs/<taskId> (dashboard side panel).
+        runId: id,
         signal: abort.signal,
         ...(on.actor !== undefined ? { actor: on.actor } : {}),
         ...(on.tenant !== undefined ? { tenant: on.tenant } : {}),
@@ -1244,6 +1344,14 @@ export class UasApiServer {
             event.type === 'iteration'
               ? { type: 'iteration', iteration: event.iteration, toolCalls: [...event.toolCalls] }
               : { type: 'result', result: event.result };
+          if (event.type === 'iteration') {
+            active.iteration = event.iteration;
+            active.sessionId ??= event.sessionId;
+          } else {
+            active.ok = event.result.ok;
+            active.stopReason = event.result.stopReason;
+            active.sessionId ??= event.result.sessionId;
+          }
           active.events.push(record);
           for (const listener of active.listeners) listener(record);
           if (event.type === 'result') active.done = true;
@@ -1251,6 +1359,12 @@ export class UasApiServer {
       });
     const active: ActiveTask = {
       id,
+      task,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(on.actor !== undefined ? { actor: on.actor } : {}),
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      startedAt: Date.now(),
+      iteration: 0,
       events: [],
       listeners: new Set(),
       done: false,
@@ -1265,6 +1379,7 @@ export class UasApiServer {
     active.result.then(forget, (err: unknown) => {
       const record = { type: 'result', result: { ok: false, stopReason: 'error', error: String(err) } };
       active.events.push(record);
+      active.ok = false;
       active.done = true;
       for (const listener of active.listeners) listener(record);
       forget();

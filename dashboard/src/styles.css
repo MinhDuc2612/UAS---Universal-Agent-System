@@ -1,53 +1,218 @@
-/* UAS Dashboard — styles (CC-002, M10).
- * Design tokens follow the final v3 design (memory.md log #26): dark + light
- * themes, Geist / Geist Mono, dark --dim #85858D (>=4.5:1), focus-visible
- * outlines, side panel clamp(320px, 30vw, 400px). */
+/* UAS Dashboard — styles (CC-002, M10; v3 design CC-020).
+ * Tokens, shell and patterns follow `UAS Dashboard v3 PC.html` (Phase 7b brief:
+ * .claude/design-v3/BRIEF.md). Old token names stay, because the views use
+ * them; they carry the v3 values. Geist / Geist Mono ship in ./fonts. */
+
+/* Geist + Geist Mono (SIL OFL 1.1: dashboard/public/fonts/*-OFL.txt), variable weight. */
+/* Geist cyrillic-ext */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/Geist-cyrillic-ext.woff2') format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+
+/* Geist cyrillic */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/Geist-cyrillic.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+/* Geist vietnamese */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/Geist-vietnamese.woff2') format('woff2');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309,
+    U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+
+/* Geist latin-ext */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/Geist-latin-ext.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Geist latin */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/Geist-latin.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Geist Mono cyrillic-ext */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-cyrillic-ext.woff2') format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+
+/* Geist Mono cyrillic */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-cyrillic.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+/* Geist Mono symbols2 */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-symbols2.woff2') format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+
+/* Geist Mono vietnamese */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-vietnamese.woff2') format('woff2');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309,
+    U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+
+/* Geist Mono latin-ext */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-latin-ext.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Geist Mono latin */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/GeistMono-latin.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 :root {
-  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* The design's header buttons use this stack (its ● and ☾ glyphs come from the sans-serif fallback). */
+  --font-ui: 'Geist', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius: 10px;
-  --radius-sm: 6px;
+  --radius: 2px;
+  --radius-sm: 2px;
   --panel-w: clamp(320px, 30vw, 400px);
 }
 
-/* Dark theme (default). */
+/* Dark theme (default). v3 THEME.dark; old name = v3 name in the comment. */
 :root,
 [data-theme='dark'] {
-  --bg: #0a0a0b;
-  --bg-elev: #141416;
-  --bg-elev-2: #1c1c1f;
-  --border: #26262a;
-  --text: #f4f4f5;
-  --dim: #85858d;
-  --accent: #6b4bd0;
-  --accent-contrast: #ffffff;
-  --ok: #30d158;
-  --warn: #ffd60a;
-  --err: #ff453a;
-  --dlp: #7c4ddb;
-  --audit: #30b0d1;
-  --focus: #7c9cff;
-  --shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+  --bg: #09090b;
+  --side: #09090b;
+  --bg-elev: #111113; /* surface */
+  --bg-elev-2: #17171a; /* hover */
+  --border: #222226; /* rule */
+  --rule2: #1a1a1d;
+  --rule3: #303036;
+  --text: #ededef; /* ink */
+  --ink2: #b4b4ba;
+  --dim: #8e8e96; /* mut */
+  --faint: #85858d; /* dim */
+  --accent: #22d3ee; /* acc */
+  --accent-contrast: #04161a; /* onok */
+  --focus: #22d3ee;
+  --ok: #22d3ee;
+  --warn: #e5a94d;
+  --err: #e5706b; /* bad */
+  --info: #a1a1aa;
+  --hi: #e88a5a;
+  --vio: #a1a1aa;
+  --dlp: #a78bfa;
+  --audit: #85858d; /* dim */
+  --warnbg: #1a1409;
+  --warnrule: #4a3a17;
+  --gatebg: #1e1608;
+  --gaterule: #7a5a1c;
+  --okbg: #0a1a1e;
+  --okrule: #14616f;
+  --badrule: #5a2a28;
+  --track: #222226;
+  --onok: #04161a;
+  --onwarn: #1a1204;
+  --shadow: -12px 0 32px #000000aa;
 }
 
-/* Light theme. */
+/* Light theme. v3 THEME.light. Darker than v3 (same hue, smallest step to 4.5:1
+ * on bg, surface and hover; WCAG 1.4.3): mut #6b7079, dim #737a85, acc/info
+ * #2e6bc9, ok #1b7f45, bad #c93f4a, hi #b3540c. */
 [data-theme='light'] {
-  --bg: #f5f5f7;
-  --bg-elev: #ffffff;
-  --bg-elev-2: #f0f0f2;
-  --border: #e2e2e6;
-  --text: #1d1d1f;
-  --dim: #6e6e73;
-  --accent: #5b3fc4;
+  color-scheme: light;
+  --bg: #ffffff;
+  --side: #f5f7fa;
+  --bg-elev: #f5f7fa;
+  --bg-elev-2: #e9edf2;
+  --border: #e4e8ed;
+  --rule2: #edf0f3;
+  --rule3: #c9cfd6;
+  --text: #1a1c20;
+  --ink2: #3c414a;
+  --dim: #666b74;
+  --faint: #656b75;
+  --accent: #2d69c6;
   --accent-contrast: #ffffff;
-  --ok: #1f9d4d;
-  --warn: #b58900;
-  --err: #d70015;
-  --dlp: #6a3fd6;
-  --audit: #0a86ad;
-  --focus: #2563eb;
-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --focus: #2d69c6;
+  --ok: #1a7b43;
+  --warn: #9a5b00;
+  --err: #bf3c46;
+  --info: #2d69c6;
+  --hi: #ad510c;
+  --vio: #6b4bd0;
+  --dlp: #7c4ddb;
+  --audit: #656b75;
+  --warnbg: #fff4e0;
+  --warnrule: #ebcb8c;
+  --gatebg: #fff8ea;
+  --gaterule: #ddb566;
+  --okbg: #e8f6ee;
+  --okrule: #8fcba8;
+  --badrule: #e5a9ae;
+  --track: #e4e8ed;
+  --onok: #ffffff;
+  --onwarn: #ffffff;
+  --shadow: -12px 0 32px #000000aa;
 }
 
 * {
@@ -62,83 +227,231 @@ body,
 }
 
 body {
-  font-family: var(--font-sans);
+  font: 13px/1.45 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
-  font-size: 14px;
-  line-height: 1.5;
+}
+
+a {
+  color: var(--accent);
 }
 
 .mono {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
-/* ---- App shell ---- */
+/* ---- App shell (v3: sidebar 212px, page column, side panel) ---- */
 .app {
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  height: 100%;
+  grid-template-columns: 212px minmax(0, 1fr) auto;
+  height: 100vh;
+  overflow: hidden;
 }
 
-.header {
+.side {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-elev);
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 0;
+  background: var(--side);
+  border-inline-end: 1px solid var(--border);
 }
 
-.brand {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
+.side .logo {
+  flex: none;
+  margin: 0 14px 30px;
+  padding: 6px;
+  border-radius: 3px;
+  background: var(--side);
 }
 
-.brand .logo {
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: 0.3px;
-}
-
-.brand .tagline {
-  color: var(--dim);
-  font-size: 12px;
+.side .logo img {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .nav {
   display: flex;
-  gap: 4px;
-  margin-left: 12px;
+  flex-direction: column;
 }
 
 .nav button {
   appearance: none;
-  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
   background: transparent;
   color: var(--dim);
   font: inherit;
-  font-size: 13px;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
+  font-weight: 500;
+  text-align: start;
   cursor: pointer;
 }
 
 .nav button:hover {
-  color: var(--text);
   background: var(--bg-elev-2);
 }
 
 .nav button[aria-current='page'] {
   color: var(--text);
   background: var(--bg-elev-2);
-  border-color: var(--border);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.header .spacer {
+[dir='rtl'] .nav button[aria-current='page'] {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+.nav .count {
+  margin-inline-start: auto;
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--warn);
+  color: var(--onwarn);
+  font: 500 11px var(--font-mono);
+}
+
+.side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: auto;
+  padding: 12px 16px 0;
+  border-top: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.side-foot .host {
+  color: var(--faint);
+  font: 11px var(--font-mono);
+}
+
+.side-foot .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.side-foot .btn {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.glyph-on {
+  color: var(--accent);
+}
+
+.glyph-off {
+  color: var(--warn);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.topbar .clock {
+  margin-inline-start: auto;
+  color: var(--faint);
+  font: 12px var(--font-mono);
+}
+
+.theme-btn {
+  appearance: none;
+  padding: 3px 10px;
+  border: 1px solid var(--rule3);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--dim);
+  font: 500 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.theme-btn:hover {
+  color: var(--text);
+}
+
+/* Connection state: ● Live / ◌ Disconnected (v3 header). */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--ok);
+  font: 500 12px var(--font-ui);
+}
+
+.live.disconnected {
+  color: var(--warn);
+}
+
+.live.connecting {
+  color: var(--faint);
+}
+
+/* Stale banner: "◌ Connection lost. Showing data from … Retrying. Reconnect". */
+.banner {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  padding: 8px 24px;
+  background: var(--warnbg);
+  border-bottom: 1px solid var(--warnrule);
+  color: var(--warn);
+}
+
+.banner .link {
+  appearance: none;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.content {
   flex: 1;
+  overflow: auto;
+  padding: 24px;
+}
+
+/* While the API is unreachable the page dims (v3 rule 2). */
+body.disconnected .content {
+  opacity: 0.6;
 }
 
 /* ---- Buttons ---- */
@@ -149,6 +462,8 @@ button {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -156,18 +471,17 @@ input:focus-visible,
 
 .btn {
   appearance: none;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--rule3);
   border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: 500 12px var(--font-ui);
   cursor: pointer;
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--dim);
+  background: var(--bg-elev-2);
 }
 
 .btn.primary {
@@ -178,34 +492,15 @@ input:focus-visible,
 
 .btn:disabled,
 .btn[aria-disabled='true'] {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.icon-btn {
-  appearance: none;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: 14px;
-}
-
 /* ---- Main / layout ---- */
-.main {
-  overflow: auto;
-  padding: 20px;
-}
-
 .view {
   display: grid;
   grid-template-columns: 1fr var(--panel-w);
   gap: 20px;
-  max-width: 1200px;
-  margin: 0 auto;
   width: 100%;
 }
 
@@ -213,13 +508,13 @@ input:focus-visible,
   grid-template-columns: 1fr;
 }
 
-/* ---- Cards ---- */
+/* ---- Cards: a v3 section (title row, then the body; CC-024) ---- */
 .card {
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-  margin-bottom: 16px;
+  border-radius: 0;
+  padding: 0 12px 12px;
+  margin-bottom: 12px;
 }
 
 /* ---- Sign-in page (server mode with SSO) ---- */
@@ -251,36 +546,55 @@ input:focus-visible,
 }
 
 .card h2 {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 600;
+  margin: 0 -12px 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font: 500 11px var(--font-ui);
   color: var(--dim);
   text-transform: uppercase;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.08em;
 }
 
+/* Tables and the stat strip run edge to edge in a card, like v3 rows. */
+.card > .table,
+.card > .grid {
+  width: calc(100% + 24px);
+  margin-inline: -12px;
+}
+
+.card > h2 + .table,
+.card > .grid {
+  margin-top: -10px;
+}
+
+/* Stats: the v3 summary strip (cells split by rules). */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  border-bottom: 1px solid var(--border);
 }
 
 .stat {
-  background: var(--bg-elev-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.stat:last-child {
+  border-inline-end: 0;
 }
 
 .stat .label {
-  color: var(--dim);
-  font-size: 12px;
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .stat .value {
-  font-size: 20px;
-  font-weight: 600;
-  margin-top: 2px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  font: 500 13px var(--font-mono);
 }
 
 /* ---- Tables / lists ---- */
@@ -291,18 +605,19 @@ input:focus-visible,
 
 .table th,
 .table td {
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  text-align: start;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--rule2);
   font-size: 13px;
 }
 
 .table th {
-  color: var(--dim);
-  font-weight: 500;
-  font-size: 12px;
+  padding-block: 7px;
+  border-bottom-color: var(--border);
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
   text-transform: uppercase;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.08em;
 }
 
 .table tr.clickable {
@@ -317,20 +632,26 @@ input:focus-visible,
   background: var(--bg-elev-2);
 }
 
-/* ---- Badges ---- */
+/* ---- Badges: v3 chips ---- */
+/* A chip takes its direction from its own text, so `.env` stays `.env` in Arabic. */
+.badge,
+.chip {
+  unicode-bidi: plaintext;
+}
+
 .badge {
   display: inline-block;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 0 6px;
   border: 1px solid var(--border);
-  color: var(--dim);
-  margin-right: 4px;
+  border-radius: 2px;
+  color: var(--ink2);
+  font: 11px var(--font-mono);
+  margin-inline-end: 4px;
 }
 
 .badge.on {
   color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  border-color: var(--okrule);
 }
 
 .badge.off {
@@ -338,60 +659,53 @@ input:focus-visible,
   opacity: 0.6;
 }
 
-/* ---- Connection pill ---- */
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-}
-
-.pill .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--dim);
-}
-
-.pill.connected .dot {
-  background: var(--ok);
-}
-
-.pill.disconnected .dot {
-  background: var(--err);
-}
-
-.pill.connecting .dot {
-  background: var(--warn);
-}
-
 /* ---- Side panel ---- */
 .panel {
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
+  border-radius: 0;
+  padding: 0 12px 12px;
   height: fit-content;
   position: sticky;
   top: 0;
 }
 
 .panel h2 {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 600;
+  margin: 0 -12px 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font: 500 11px var(--font-ui);
   color: var(--dim);
   text-transform: uppercase;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.08em;
 }
 
 .panel.dimmed {
   opacity: 0.5;
   pointer-events: none;
+}
+
+.panel-close {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 6px;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.panel-close:hover {
+  color: var(--text);
+}
+
+/* Below 1200px the panel covers the page, so it shows only when something is picked. */
+@media (max-width: 1200px) {
+  .panel:has(> .empty) {
+    display: none;
+  }
 }
 
 /* While the API is unreachable, dim the side panel (v3 rule 2). */
@@ -407,19 +721,16 @@ body.disconnected .panel {
 
 /* ---- Messages (session detail) ---- */
 .msg {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  background: var(--bg-elev-2);
+  border-bottom: 1px solid var(--rule2);
+  padding: 6px 0;
 }
 
 .msg .role {
-  font-size: 11px;
+  font: 500 11px var(--font-ui);
   text-transform: uppercase;
-  letter-spacing: 0.4px;
-  color: var(--dim);
-  margin-bottom: 4px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  margin-bottom: 2px;
 }
 
 .msg .body {
@@ -428,46 +739,14 @@ body.disconnected .panel {
   font-size: 13px;
 }
 
-/* ---- Footer ---- */
-.footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 20px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--dim);
-  font-size: 12px;
-}
-
-.footer .mode {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-
-.footer .mode.local-only {
-  color: var(--ok);
-}
-
-.footer .mode.hybrid {
-  color: var(--warn);
-}
-
-.footer .mode.disconnected {
-  color: var(--err);
-}
-
 /* ---- CLI command hint ---- */
 .cli-hint {
   font-family: var(--font-mono);
   font-size: 12px;
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  border: 1px solid var(--rule2);
+  border-radius: 2px;
+  padding: 6px 10px;
   color: var(--dim);
   margin-top: 10px;
   overflow-x: auto;
@@ -479,6 +758,24 @@ body.disconnected .panel {
 }
 
 /* ---- Forms ---- */
+/* Every text field and select looks the same (v3, CC-024); :where() has no weight, so a page's own rule wins. */
+:where(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+/* A button next to a field has the field's height. */
+.row:has(> input, > select, > .field) > .btn {
+  box-sizing: border-box;
+  min-height: 36px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -511,12 +808,12 @@ body.disconnected .panel {
   .panel {
     position: fixed;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     height: 100%;
     width: var(--panel-w);
     max-width: 90vw;
     border-radius: 0;
-    border-left: 1px solid var(--border);
+    border-inline-start: 1px solid var(--border);
     box-shadow: var(--shadow);
     overflow-y: auto;
     z-index: 20;
@@ -527,7 +824,7 @@ body.disconnected .panel {
 .state {
   color: var(--dim);
   font-size: 13px;
-  padding: 12px 0;
+  padding: 4px 0;
 }
 
 .state.error {
@@ -539,26 +836,12 @@ body.disconnected .panel {
   color: var(--warn);
 }
 
-/* Connection-lost banner (v3: "Connection lost. Showing data from … Retrying."). */
-.banner {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 8px 24px;
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
-}
-
-.banner .btn {
-  margin-left: auto;
-}
-
-/* Approval gate: what, why, impact, then Approve / Deny / Stop task. */
+/* A workflow's approval gate: the v3 gate box. */
 .gate {
-  border-top: 1px solid var(--border);
   margin-top: 12px;
-  padding-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--gaterule);
+  background: var(--gatebg);
 }
 
 .gate-grid {
@@ -573,11 +856,828 @@ body.disconnected .panel {
   margin-top: 12px;
 }
 
-/* ---- Advanced views (CC-004 … CC-009) ---- */
-.nav {
-  flex-wrap: wrap;
+/* Arabic: no letter spacing (it breaks the joined letters). Geist Mono has no
+   Arabic; after a mono font Chrome falls back to a mono Arabic font (Courier
+   New, stretched), so name proportional Arabic fonts first (macOS, Windows, Linux). */
+[dir='rtl'] {
+  --font-mono: 'Geist Mono', 'Geeza Pro', 'Segoe UI', 'Noto Sans Arabic', Tahoma, sans-serif;
 }
 
+[dir='rtl'] .cell-key,
+[dir='rtl'] .sec-title,
+[dir='rtl'] .res-label,
+[dir='rtl'] .sess-head,
+[dir='rtl'] .grow-head,
+[dir='rtl'] .card h2,
+[dir='rtl'] .panel h2,
+[dir='rtl'] .msg .role,
+[dir='rtl'] .table th,
+[dir='rtl'] .stat .label {
+  letter-spacing: 0;
+}
+
+/* ---- Status page (v3, CC-021): summary strip, sections, doctor, resources ---- */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.cell {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 12px;
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cell:hover,
+.cell[aria-expanded='true'] {
+  background: var(--bg-elev-2);
+}
+
+.cell[aria-expanded='true'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.cell-key,
+.sec-title,
+.res-label {
+  margin: 0;
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cell-key {
+  color: var(--faint);
+}
+
+.cell-value {
+  font: 500 13px var(--font-mono);
+}
+
+.cell-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 12px var(--font-mono);
+  color: var(--dim);
+}
+
+.caret {
+  margin-inline-start: auto;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.sec {
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sec-title,
+.res-label {
+  color: var(--dim);
+}
+
+.detail {
+  flex: none;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.detail .sec-head {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.link-btn.acc {
+  color: var(--accent);
+}
+
+.line {
+  display: grid;
+  gap: 12px;
+  align-items: baseline;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 5px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--rule2);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+}
+
+button.line {
+  cursor: pointer;
+}
+
+button.line:hover {
+  background: var(--bg-elev-2);
+}
+
+.line.empty {
+  display: block;
+  color: var(--dim);
+}
+
+.line.error {
+  color: var(--err);
+}
+
+.detail-row {
+  grid-template-columns: 150px 112px minmax(0, 1fr) 170px;
+}
+
+.active-row {
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.doctor-row {
+  grid-template-columns: 14px 80px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.work-row {
+  grid-template-columns: 120px 92px minmax(0, 1fr);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+  align-items: stretch;
+}
+
+.res {
+  display: grid;
+  grid-template-columns: auto repeat(auto-fit, minmax(260px, 1fr));
+  flex: none;
+}
+
+.res-label {
+  padding: 9px 12px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.res-note {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--dim);
+}
+
+.res-note.error {
+  color: var(--err);
+}
+
+.res-cell {
+  display: grid;
+  grid-template-columns: 44px minmax(60px, 1fr) 104px 34px;
+  gap: 3px 10px;
+  align-items: center;
+  padding: 7px 12px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.res-cell .v,
+.res-cell .pct {
+  font: 12px var(--font-mono);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.res-cell .v {
+  color: var(--dim);
+}
+
+.res-cell .pct {
+  color: var(--text);
+}
+
+.res-cell .sub {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--font-mono);
+  color: var(--faint);
+}
+
+.bar {
+  height: 4px;
+  background: var(--track);
+}
+
+.bar > div {
+  height: 4px;
+  background: var(--accent);
+}
+
+.bar.high > div {
+  background: var(--warn);
+}
+
+/* Colour and layout helpers (v3 colour names: acc, ink2; v3 dim is --faint). */
+.acc {
+  color: var(--accent);
+}
+
+.ink2 {
+  color: var(--ink2);
+}
+
+.faint {
+  color: var(--faint);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.end {
+  text-align: end;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ST: one colour per task state (components/status.ts). */
+.st-running {
+  color: var(--ok);
+}
+
+.st-blocked {
+  color: var(--warn);
+}
+
+.st-failed {
+  color: var(--err);
+}
+
+.st-idle {
+  color: var(--dim);
+}
+
+.st-stale {
+  color: var(--faint);
+}
+
+.st-done {
+  color: var(--info);
+}
+
+/* ---- Sessions, session side panel, gate banner, toast (v3, CC-022) ---- */
+.gate-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 24px;
+  background: var(--gatebg);
+  border-bottom: 1px solid var(--gaterule);
+  flex: none;
+}
+
+.gate-chip {
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: var(--warn);
+  color: var(--onwarn);
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.gate-text {
+  flex: 1;
+  min-width: 0;
+  font: 500 13px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gate-open,
+.btn-ok,
+.btn-bad,
+.sp-close,
+.filters button,
+.sess-row {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gate-open {
+  padding: 4px 14px;
+  border-radius: 2px;
+  background: var(--warn);
+  color: var(--onwarn);
+  font-weight: 600;
+}
+
+.filters {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filters button {
+  padding: 0 0 9px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.filters button[aria-pressed='true'] {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.sess-table {
+  overflow: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.sess-row {
+  display: grid;
+  grid-template-columns: 116px 84px minmax(180px, 2fr) 1fr 56px 64px;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  min-width: 720px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--rule2);
+  text-align: start;
+}
+
+button.sess-row:hover,
+.sess-row[aria-current='true'] {
+  background: var(--bg-elev-2);
+}
+
+.sess-row.sess-head {
+  padding: 7px 12px;
+  border-bottom-color: var(--border);
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: default;
+}
+
+/* The session side panel: the page's third column, on any view. */
+.sp {
+  width: var(--panel-w);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border-inline-start: 1px solid var(--border);
+}
+
+body.disconnected .sp {
+  opacity: 0.6;
+}
+
+.sp-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sp-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-task {
+  margin: 3px 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sp-close {
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 18px;
+}
+
+.sp-gate {
+  margin: 14px 18px 0;
+  padding: 13px;
+  border: 1px solid var(--gaterule);
+  background: var(--gatebg);
+}
+
+.sp-gate b {
+  display: block;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.sp-gate-grid {
+  display: grid;
+  grid-template-columns: minmax(56px, max-content) 1fr;
+  gap: 5px 10px;
+  font-size: 12px;
+}
+
+.sp-gate-grid .mono,
+.break {
+  word-break: break-all;
+}
+
+.sp-gate-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.sp-gate-actions button {
+  flex: 1;
+  padding: 7px 0;
+}
+
+.btn-ok {
+  border-radius: 2px;
+  background: var(--ok);
+  color: var(--onok);
+  font-weight: 600;
+}
+
+.btn-bad {
+  padding: 5px 14px;
+  border: 1px solid var(--badrule);
+  border-radius: 2px;
+  color: var(--err);
+}
+
+.btn-ok:disabled,
+.btn-bad:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sp-note {
+  margin: 9px 0 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.sp-sec {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 16px 18px 6px;
+  font-size: 11px;
+}
+
+.sp-body {
+  flex: 1;
+  overflow: auto;
+  padding: 0 18px 12px;
+}
+
+.sp-event {
+  display: grid;
+  grid-template-columns: 60px 54px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule2);
+  font-size: 12px;
+}
+
+.sp-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.sp-foot > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sp-foot > span {
+  min-width: 0;
+  margin-inline-start: auto;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* v3 KC: trace kinds. */
+.kc-read {
+  color: var(--dim);
+}
+.kc-edit {
+  color: var(--accent);
+}
+.kc-bash,
+.kc-gate {
+  color: var(--warn);
+}
+.kc-plan {
+  color: var(--ok);
+}
+.kc-err {
+  color: var(--err);
+}
+.kc-llm {
+  color: var(--vio);
+}
+.kc-dlp {
+  color: var(--dlp);
+}
+.kc-audit {
+  color: var(--faint);
+}
+
+/* Centred, so the same in both text directions. */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 9px 16px;
+  border: 1px solid var(--rule3);
+  border-radius: 2px;
+  background: var(--bg-elev-2);
+  box-shadow: 0 8px 28px #000000aa;
+}
+
+@media (max-width: 1200px) {
+  .sp {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 20;
+    max-width: 100vw;
+    box-shadow: var(--shadow);
+  }
+
+  [dir='rtl'] .sp,
+  [dir='rtl'] .panel {
+    box-shadow: 12px 0 32px #000000aa;
+  }
+}
+
+/* ---- Agents and Models (v3, CC-023). Grid tables, chips, row buttons and
+   section forms; the other views use them too. ---- */
+.ok {
+  color: var(--ok);
+}
+
+.err {
+  color: var(--err);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.lead {
+  margin: 0;
+  color: var(--dim);
+}
+
+.grid-table {
+  overflow-x: auto;
+}
+
+.grow {
+  display: grid;
+  gap: 14px;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule2);
+}
+
+.grow-head {
+  padding: 7px 12px;
+  border-bottom-color: var(--border);
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.agent-row {
+  grid-template-columns: minmax(150px, 1.2fr) minmax(120px, 1.3fr) 110px 2fr 48px 72px;
+  min-width: 820px;
+}
+
+.model-row {
+  grid-template-columns: minmax(160px, 1.3fr) 2fr 56px 1.2fr 112px;
+  min-width: 700px;
+}
+
+.name {
+  font-size: 13px;
+}
+
+.agent-row .name {
+  display: block;
+  font-weight: 500;
+}
+
+.agent-row .sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: var(--ink2);
+  font: 11px var(--font-mono);
+}
+
+.row-btn {
+  appearance: none;
+  padding: 3px 6px;
+  border: 1px solid var(--rule3);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.row-btn:hover:not(:disabled) {
+  background: var(--bg-elev-2);
+}
+
+.row-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.row-btn.on {
+  border-color: var(--okrule);
+  background: var(--okbg);
+  color: var(--ok);
+  cursor: default;
+}
+
+.link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sec-foot {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 10px 12px;
+}
+
+.form > .field {
+  flex: 0 1 180px;
+  margin: 0;
+}
+
+.form > .grow-field {
+  flex: 1 1 260px;
+}
+
+.editor {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor > .form {
+  padding: 0 0 10px;
+}
+
+.editor > p {
+  margin: 0 0 10px;
+}
+
+/* Inputs and the form's button line up. */
+.form input,
+.form select,
+.form > .btn {
+  box-sizing: border-box;
+  min-height: 36px;
+}
+
+.form > .btn {
+  padding: 0 16px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.push {
+  margin-inline-start: auto;
+}
+
+.prov-head {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.prov-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prov-meta {
+  display: flex;
+  gap: 14px;
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+
+/* ---- Advanced views (CC-004 … CC-009) ---- */
 .field textarea,
 .row > input {
   font: inherit;
@@ -652,6 +1752,22 @@ pre.out {
 
 .timeline li.risk {
   background: color-mix(in srgb, var(--err) 8%, transparent);
+}
+
+/* Skip link (WCAG 2.4.1): off screen until the keyboard reaches it. */
+.skip-link {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.skip-link:focus {
+  top: 8px;
 }
 
 .sr-only {

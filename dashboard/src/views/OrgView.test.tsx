@@ -86,6 +86,13 @@ describe('OrgView (CC-012)', () => {
     );
   });
 
+  it('in local mode (404) says users need server mode and how to start it (CC-024)', async () => {
+    serve({ 'GET /api/v1/admin': [404, { error: 'Users and teams exist in server mode only (uas serve --server)' }] });
+    render(<OrgView />);
+    expect(await screen.findByText(/exist in server mode only\. Start it with:/)).toBeInTheDocument();
+    expect(screen.getByText(/uas serve --server/)).toBeInTheDocument();
+  });
+
   it('tells a non-admin the view is for admins', async () => {
     serve({ 'GET /api/v1/admin': [403, { error: 'Forbidden' }] });
     render(<OrgView />);

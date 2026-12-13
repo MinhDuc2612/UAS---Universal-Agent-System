@@ -111,7 +111,7 @@ test('sign in with the button, then sign out', async ({ page }) => {
   await page.getByRole('link', { name: 'Allow' }).click();
 
   await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
-  await expect(page.getByRole('status').first()).toHaveText(/Connected/);
+  await expect(page.getByRole('status').first()).toHaveText(/Live/);
   expect(new URL(page.url()).hash).toBe('');
   const token = await page.evaluate(() => sessionStorage.getItem('uas.apiKey'));
   expect(await page.context().cookies(`${UAS}/auth/login`)).toEqual([]); // used up

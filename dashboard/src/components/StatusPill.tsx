@@ -3,17 +3,17 @@ import { useT, type MessageKey } from '../i18n';
 
 const LABEL: Record<ConnectionState, MessageKey> = {
   connecting: 'pill.connecting',
-  connected: 'pill.connected',
+  connected: 'pill.live',
   disconnected: 'pill.disconnected',
 };
 
-/** Connection indicator pill (v3 rule 2/8: footer + header show reachability). */
+/** Header connection state (v3): ● Live, ◌ Disconnected, ◌ Connecting. */
 export function StatusPill({ state }: { state: ConnectionState }) {
   const t = useT();
   const label = t(LABEL[state]);
   return (
-    <span className={`pill ${state}`} role="status" aria-label={t('pill.aria', { state: label.toLowerCase() })}>
-      <span className="dot" aria-hidden="true" />
+    <span className={`live ${state}`} role="status" aria-label={t('pill.aria', { state: label.toLowerCase() })}>
+      <span aria-hidden="true">{state === 'connected' ? '●' : '◌'}</span>
       {label}
     </span>
   );
