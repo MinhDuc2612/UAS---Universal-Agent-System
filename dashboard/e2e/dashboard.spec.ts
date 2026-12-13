@@ -23,6 +23,14 @@ test('without the key, the page says how to get in', async ({ page }) => {
   await expect(page.getByText(/open the dashboard link/).first()).toBeVisible();
 });
 
+test('a new link pasted into an open tab is read, not the old key', async ({ page }) => {
+  await page.goto('/#token=key-from-the-last-start');
+  await expect(page.getByText(/UAS API 401/).first()).toBeVisible();
+  await page.goto(`/#token=${E2E_KEY}`); // only the # changes: the browser alone does not load the page
+  await expect(page.getByRole('button', { name: /^Checks \d+\/\d+/ })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+});
+
 test('approval gate: a task waits, shows why and impact, Approve lets it write', async ({ page, request }) => {
   await page.goto(`/#token=${E2E_KEY}`);
   const started = await request.post('/api/v1/tasks', {
