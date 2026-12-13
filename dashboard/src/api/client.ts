@@ -65,6 +65,11 @@ function readApiKey(): string | null {
   return sessionStorage.getItem('uas.apiKey');
 }
 const API_KEY = readApiKey();
+// A new `uas serve` link pasted into an open tab changes only the `#`, so the
+// browser does not load the page again: load it, so the new key is read.
+window.addEventListener('hashchange', () => {
+  if (new URLSearchParams(window.location.hash.slice(1)).has('token')) window.location.reload();
+});
 
 /** Sent on `window` when the server does not accept the key (or there is none). */
 export const UNAUTHORIZED = 'uas:unauthorized';
