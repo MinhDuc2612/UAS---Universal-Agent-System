@@ -57,12 +57,12 @@ describe('CC-011: Marketplace view', () => {
   it('lists sources with their state and the loaded capabilities', async () => {
     serve({ 'GET /api/v1/capabilities': LIST });
     render(<MarketplaceView connection="connected" />);
-    const team = (await screen.findByText('/src/team')).closest('tr')!;
+    const team = (await screen.findByText('/src/team')).closest<HTMLElement>('.src-row')!;
     expect(within(team).getByText('In use')).toBeInTheDocument();
     expect(within(team).getByText('signed')).toBeInTheDocument();
     expect(within(team).getByRole('button', { name: 'Roll back' })).toBeInTheDocument();
     expect(within(team).queryByRole('button', { name: 'Approve' })).toBeNull();
-    const waiting = screen.getByText('/src/new').closest('tr')!;
+    const waiting = screen.getByText('/src/new').closest<HTMLElement>('.src-row')!;
     expect(within(waiting).getByText('Waits in quarantine: not signed')).toBeInTheDocument();
     expect(within(waiting).queryByRole('button', { name: 'Roll back' })).toBeNull();
 
@@ -87,17 +87,17 @@ describe('CC-011: Marketplace view', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/^Installed new abc123\. Runs from this dashboard/);
 
+    fireEvent.click(screen.getByRole('button', { name: '+ Import a source' }));
     fireEvent.change(screen.getByLabelText('Name (a-z, 0-9, - or _)'), { target: { value: 'x' } });
-    fireEvent.change(screen.getAllByLabelText("Folder on the server's computer")[0]!, {
-      target: { value: '~/x' },
-    });
+    fireEvent.change(screen.getByLabelText("Folder on the server's computer"), { target: { value: '~/x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('x def456 waits in quarantine: not signed.')
     );
     expect(calls.find((c) => c.path === '/api/v1/capabilities/sources')?.body).toEqual({ id: 'x', from: '~/x' });
 
-    fireEvent.change(screen.getAllByLabelText("Folder on the server's computer")[1]!, { target: { value: 'pkg' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish (sign a folder)' }));
+    fireEvent.change(screen.getByLabelText("Folder on the server's computer"), { target: { value: 'pkg' } });
     fireEvent.change(screen.getByLabelText('Version'), { target: { value: '2.0.0' } });
     fireEvent.change(screen.getByLabelText('Secret key file'), { target: { value: '~/keys/private.pem' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
@@ -132,8 +132,12 @@ describe('CC-011: Marketplace view', () => {
     serve({ 'GET /api/v1/capabilities': LIST });
     render(<MarketplaceView connection="disconnected" />);
     await screen.findByText('/src/team');
-    for (const name of ['Approve', 'Update', 'Roll back', 'Remove', 'Import', 'Sign']) {
+    for (const name of ['Approve', 'Update', 'Roll back', 'Remove']) {
       for (const b of screen.getAllByRole('button', { name })) expect(b).toBeDisabled();
     }
+    fireEvent.click(screen.getByRole('button', { name: '+ Import a source' }));
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish (sign a folder)' }));
+    expect(screen.getByRole('button', { name: 'Sign' })).toBeDisabled();
   });
 });

@@ -7,10 +7,10 @@ import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
 /**
- * Project view (CC-006). The project `uas serve` runs in: its git branch and
- * worktrees, and its sessions, which can be deleted (two clicks: Delete, then
- * Confirm). One server serves one project; run `uas serve` in another folder
- * for another project.
+ * Project view (CC-006, re-planned CC-025). The folder `uas serve` runs in, as
+ * one line of facts; then its git worktrees and its sessions as rows. Deleting
+ * a session takes two clicks (Delete, then Confirm delete). One server serves
+ * one project; run `uas serve` in another folder for another project.
  */
 export function ProjectView({ connection }: { connection: ConnectionState }) {
   const [project, setProject] = useState<ProjectInfo | null>(null);
@@ -43,118 +43,110 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
   }
 
   return (
-    <div>
-      {error !== null && <p className="state error">{error}</p>}
-      <div className="card">
-        <h2>{t('projectView.title')}</h2>
-        {project === null ? (
-          <p className="state">{t('projectView.loading')}</p>
-        ) : (
-          <div className="grid">
-            <div className="stat">
-              <div className="label">{t('projectView.name')}</div>
-              <div className="value">{project.name}</div>
-            </div>
-            <div className="stat">
-              <div className="label">{t('projectView.branch')}</div>
-              <div className="value mono">{project.git?.branch ?? t('projectView.notGit')}</div>
-            </div>
-            <div className="stat">
-              <div className="label">{t('projectView.sessions')}</div>
-              <div className="value">{project.sessions}</div>
-            </div>
-            <div className="stat">
-              <div className="label">{t('projectView.tasks')}</div>
-              <div className="value">{project.tasks}</div>
-            </div>
-          </div>
-        )}
-        {project !== null && (
-          <div className="mono dim">
+    <div className="page">
+      {error !== null && <p className="lead err">{error}</p>}
+
+      {project === null ? (
+        <p className="lead">{t('projectView.loading')}</p>
+      ) : (
+        <div className="facts">
+          <span className="proj">{project.name}</span>
+          <span>
+            <span className="k">{t('projectView.branch')}</span>
+            <span className={project.git === null ? 'v faint' : 'v'}>
+              {project.git?.branch ?? t('projectView.notGit')}
+            </span>
+          </span>
+          <span>
+            <span className="k">{t('projectView.sessions')}</span>
+            <span className="v">{project.sessions}</span>
+          </span>
+          <span>
+            <span className="k">{t('projectView.tasks')}</span>
+            <span className="v">{project.tasks}</span>
+          </span>
+          <span className="path" title={project.cwd}>
             <bdi>{project.cwd}</bdi>
+          </span>
+        </div>
+      )}
+
+      <section className="sec" aria-label={t('projectView.worktrees')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('projectView.worktrees')}</h2>
+        </div>
+        {project === null || project.git === null ? (
+          <p className="line empty">{t('projectView.noWorktrees')}</p>
+        ) : (
+          <div className="grid-table">
+            <div className="grow wt-row grow-head" aria-hidden="true">
+              <span>{t('projectView.colPath')}</span>
+              <span>{t('projectView.colBranch')}</span>
+              <span>HEAD</span>
+            </div>
+            {project.git.worktrees.map((w) => (
+              <div className="grow wt-row" key={w.path}>
+                <span className="mono ellipsis" title={w.path}>
+                  <bdi>{w.path}</bdi>
+                </span>
+                <span className="mono ink2">{w.detached === true ? t('projectView.detached') : (w.branch ?? '—')}</span>
+                <span className="mono faint">{w.head?.slice(0, 8) ?? '—'}</span>
+              </div>
+            ))}
           </div>
         )}
-      </div>
-
-      <div className="card">
-        <h2>{t('projectView.worktrees')}</h2>
-        {project === null || project.git === null ? (
-          <p className="state">{t('projectView.noWorktrees')}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('projectView.colPath')}</th>
-                <th>{t('projectView.colBranch')}</th>
-                <th>HEAD</th>
-              </tr>
-            </thead>
-            <tbody>
-              {project.git.worktrees.map((w) => (
-                <tr key={w.path}>
-                  <td className="mono">
-                    <bdi>{w.path}</bdi>
-                  </td>
-                  <td>{w.detached === true ? t('projectView.detached') : (w.branch ?? '—')}</td>
-                  <td className="mono">{w.head?.slice(0, 8) ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div className="cli-hint">
-          <span className="prompt">$</span> git worktree list
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> git worktree list
         </div>
-      </div>
+      </section>
 
-      <div className="card">
-        <h2>{t('projectView.sessionsTitle')}</h2>
+      <section className="sec" aria-label={t('projectView.sessionsTitle')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('projectView.sessionsTitle')}</h2>
+          {sessions !== null && <span className="count">{sessions.length}</span>}
+        </div>
         {sessions === null ? (
-          <p className="state">{t('projectView.loading')}</p>
+          <p className="line empty">{t('projectView.loading')}</p>
         ) : sessions.length === 0 ? (
-          <p className="state">{t('projectView.noSessions')}</p>
+          <p className="line empty">{t('projectView.noSessions')}</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('projectView.colSession')}</th>
-                <th>{t('projectView.colModel')}</th>
-                <th>{t('projectView.colMessages')}</th>
-                <th>{t('projectView.colUpdated')}</th>
-                <th>
-                  <span className="sr-only">{t('projectView.colActions')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.id}>
-                  <td className="mono">{s.id.slice(0, 8)}</td>
-                  <td className="mono">{s.model ?? '—'}</td>
-                  <td>{s.messageCount}</td>
-                  <td className="mono">{new Date(s.updatedAt).toLocaleString()}</td>
-                  <td>
-                    {confirming === s.id ? (
-                      <span className="row">
-                        <button className="btn danger" {...locked} onClick={() => void remove(s.id)}>
-                          {t('projectView.confirmDelete')}
-                        </button>
-                        <button className="btn" onClick={() => setConfirming(null)}>
-                          {t('projectView.cancel')}
-                        </button>
-                      </span>
-                    ) : (
-                      <button className="btn" {...locked} onClick={() => setConfirming(s.id)}>
-                        {t('projectView.delete')}
+          <div className="grid-table">
+            <div className="grow ps-row grow-head" aria-hidden="true">
+              <span>{t('projectView.colSession')}</span>
+              <span>{t('projectView.colModel')}</span>
+              <span>{t('projectView.colMessages')}</span>
+              <span>{t('projectView.colUpdated')}</span>
+              <span />
+            </div>
+            {sessions.map((s) => (
+              <div className="grow ps-row" key={s.id} data-session={s.id}>
+                <span className="mono">{s.id.slice(0, 8)}</span>
+                <span className="mono ink2 ellipsis">{s.model ?? '—'}</span>
+                <span className="mono dim">{s.messageCount}</span>
+                <span className="mono dim">
+                  <bdi>{new Date(s.updatedAt).toLocaleString()}</bdi>
+                </span>
+                <span className="row-actions">
+                  {confirming === s.id ? (
+                    <>
+                      <button className="link-btn" onClick={() => setConfirming(null)}>
+                        {t('projectView.cancel')}
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      <button className="row-btn err" {...locked} onClick={() => void remove(s.id)}>
+                        {t('projectView.confirmDelete')}
+                      </button>
+                    </>
+                  ) : (
+                    <button className="link-btn" {...locked} onClick={() => setConfirming(s.id)}>
+                      {t('projectView.delete')}
+                    </button>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

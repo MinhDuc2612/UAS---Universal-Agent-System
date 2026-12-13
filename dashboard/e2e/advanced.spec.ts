@@ -15,6 +15,7 @@ async function open(page: Page, view: string): Promise<void> {
 
 test('workflow: tasks run, the gate waits with their output, Approve completes it', async ({ page }) => {
   await open(page, 'Workflows');
+  await page.getByRole('button', { name: '+ New workflow' }).click();
   await page.getByLabel('Name', { exact: true }).fill('e2e-flow');
   await page.getByLabel(/^Stage 1/).fill('task A\ntask B');
   await page.getByRole('button', { name: '+ Approval gate' }).click();
@@ -31,6 +32,7 @@ test('workflow: tasks run, the gate waits with their output, Approve completes i
 
 test('memory: add, read, replace with a new version, search', async ({ page }) => {
   await open(page, 'Memory');
+  await page.getByRole('button', { name: '+ Add memory' }).click();
   await page.getByLabel('Title').fill('E2E uses pnpm');
   await page.getByLabel('Body (Markdown)').fill('We use pnpm for installs.');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -42,7 +44,7 @@ test('memory: add, read, replace with a new version, search', async ({ page }) =
   await page.getByRole('button', { name: 'Save new version' }).click();
   await expect(panel.locator('pre')).toContainText('We use npm now.');
   // The vault is create-only: the old version stays, marked superseded.
-  await expect(page.getByRole('row', { name: /E2E uses pnpm.*superseded/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /E2E uses pnpm.*superseded/ })).toBeVisible();
 
   // Search covers active memories only: the old version's words no longer match.
   await page.getByLabel('Search memory').fill('installs');
@@ -50,8 +52,8 @@ test('memory: add, read, replace with a new version, search', async ({ page }) =
   await expect(page.getByText('No matches.')).toBeVisible();
   await page.getByLabel('Search memory').fill('npm');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.getByRole('columnheader', { name: 'Match' })).toBeVisible();
-  await expect(page.getByRole('row', { name: /E2E uses pnpm/ }).first()).toBeVisible();
+  await expect(page.getByText('Match', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /E2E uses pnpm/ }).first()).toBeVisible();
 });
 
 test('monitor: a run shows in the list and its trace opens', async ({ page, request }) => {
@@ -61,7 +63,7 @@ test('monitor: a run shows in the list and its trace opens', async ({ page, requ
   });
   expect(started.status()).toBe(202);
   await open(page, 'Monitor');
-  await page.getByRole('row', { name: /e2e monitor run/ }).click();
+  await page.getByRole('button', { name: /e2e monitor run/ }).click();
   const trace = page.getByRole('complementary', { name: 'Run trace' });
   await expect(trace.getByText('run.start', { exact: true })).toBeVisible();
   await expect(trace.getByText('run.end', { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -104,8 +106,7 @@ test('project: worktrees state and two-step session delete; permissions load', a
   await expect(page.getByText('uas-dashboard-e2e').first()).toBeVisible();
   await expect(page.getByText('No git worktrees (not a git repo).')).toBeVisible();
 
-  // Not a git repo, so the only table is the sessions table.
-  const rows = page.locator('tbody tr');
+  const rows = page.locator('[data-session]');
   await expect(rows.first()).toBeVisible();
   const before = await rows.count();
   await page.getByRole('button', { name: 'Delete', exact: true }).first().click();

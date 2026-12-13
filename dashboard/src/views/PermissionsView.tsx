@@ -5,10 +5,10 @@ import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
 /**
- * Permissions view. Read-only: the policy layers every tool call goes through
- * (most restrictive wins), resource limits, and the files and operations that
- * always need approval. Edit `~/.uas/policy.json` or `<project>/.uas/policy.json`
- * to change them; a project file can only tighten.
+ * Permissions view (re-planned CC-025). Read-only: the policy layers every
+ * tool call goes through (most restrictive wins) as one list of rules, then
+ * what always needs approval, then resource limits. Edit `~/.uas/policy.json`
+ * or `<project>/.uas/policy.json` to change them; a project file can only tighten.
  */
 export function PermissionsView() {
   const [info, setInfo] = useState<PermissionsInfo | null>(null);
@@ -22,88 +22,90 @@ export function PermissionsView() {
       .catch((e: unknown) => setError(errText(e)));
   }, []);
 
-  if (error !== null) return <p className="state error">{error}</p>;
-  if (info === null) return <p className="state">{t('permissionsView.loading')}</p>;
+  if (error !== null) return <p className="lead err">{error}</p>;
+  if (info === null) return <p className="lead">{t('permissionsView.loading')}</p>;
 
   const limits = Object.entries(info.resourceLimits).filter(([, v]) => v !== undefined);
 
   return (
-    <div>
-      <div className="card">
-        <h2>{t('permissionsView.rulesTitle')}</h2>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{t('permissionsView.colLayer')}</th>
-              <th>{t('permissionsView.colRule')}</th>
-              <th>{t('permissionsView.colEffect')}</th>
-              <th>{t('permissionsView.colKind')}</th>
-              <th>{t('permissionsView.colMatch')}</th>
-              <th>{t('permissionsView.colActions')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {info.layers.flatMap((layer) =>
-              layer.rules.map((r) => (
-                <tr key={`${layer.name}/${r.name}`}>
-                  <td>{layer.name}</td>
-                  <td className="mono">{r.name}</td>
-                  <td>
-                    <span className={`badge ${r.effect === 'allow' ? 'on' : 'err'}`}>
-                      {r.effect}
-                      {r.requiresApproval === true ? ` + ${t('permissionsView.approval')}` : ''}
-                    </span>
-                  </td>
-                  <td>{r.kind}</td>
-                  <td className="mono">
-                    <bdi>{r.match ?? t('permissionsView.all')}</bdi>
-                  </td>
-                  <td>{r.actions?.join(', ') ?? t('permissionsView.all')}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        <div className="cli-hint">
-          <span className="prompt">$</span> edit ~/.uas/policy.json
+    <div className="page">
+      <section className="sec" aria-label={t('permissionsView.rulesTitle')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('permissionsView.rulesTitle')}</h2>
         </div>
-      </div>
-
-      <div className="card">
-        <h2>{t('permissionsView.limitsTitle')}</h2>
-        {limits.length === 0 ? (
-          <p className="state">{t('permissionsView.noLimits')}</p>
-        ) : (
-          <div className="grid">
-            {limits.map(([k, v]) => (
-              <div className="stat" key={k}>
-                <div className="label">{k}</div>
-                <div className="value">{String(v)}</div>
-              </div>
-            ))}
+        <div className="grid-table">
+          <div className="grow rule-row grow-head" aria-hidden="true">
+            <span>{t('permissionsView.colLayer')}</span>
+            <span>{t('permissionsView.colRule')}</span>
+            <span>{t('permissionsView.colEffect')}</span>
+            <span>{t('permissionsView.colKind')}</span>
+            <span>{t('permissionsView.colMatch')}</span>
+            <span>{t('permissionsView.colActions')}</span>
           </div>
-        )}
-      </div>
+          {info.layers.flatMap((layer) =>
+            layer.rules.map((r) => (
+              <div className="grow rule-row" key={`${layer.name}/${r.name}`}>
+                <span className="faint">{layer.name}</span>
+                <span className="mono ellipsis">{r.name}</span>
+                <span className={r.effect !== 'allow' ? 'err' : r.requiresApproval === true ? 'warn' : 'ok'}>
+                  {r.effect}
+                  {r.requiresApproval === true ? ` + ${t('permissionsView.approval')}` : ''}
+                </span>
+                <span className="dim">{r.kind}</span>
+                <span className="mono ellipsis">
+                  <bdi>{r.match ?? t('permissionsView.all')}</bdi>
+                </span>
+                <span className="dim">{r.actions?.join(', ') ?? t('permissionsView.all')}</span>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> edit ~/.uas/policy.json
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>{t('permissionsView.alwaysApproval')}</h2>
-        <p className="dim">{t('permissionsView.protectedFiles')}</p>
-        <div>
-          {info.protectedConfigs.map((p) => (
-            <span key={p} className="badge mono">
-              {p}
-            </span>
-          ))}
+      <section className="sec" aria-label={t('permissionsView.alwaysApproval')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('permissionsView.alwaysApproval')}</h2>
         </div>
-        <p className="dim">{t('permissionsView.gatedOps')}</p>
-        <div>
-          {info.gatedOps.map((g) => (
-            <span key={g} className="badge mono">
-              {g}
-            </span>
-          ))}
+        <div className="grow kv-row">
+          <span className="dim">{t('permissionsView.protectedFiles')}</span>
+          <span className="chips">
+            {info.protectedConfigs.map((p) => (
+              <span key={p} className="chip mono">
+                {p}
+              </span>
+            ))}
+          </span>
         </div>
-      </div>
+        <div className="grow kv-row">
+          <span className="dim">{t('permissionsView.gatedOps')}</span>
+          <span className="chips">
+            {info.gatedOps.map((g) => (
+              <span key={g} className="chip mono">
+                {g}
+              </span>
+            ))}
+          </span>
+        </div>
+      </section>
+
+      <section className="sec" aria-label={t('permissionsView.limitsTitle')}>
+        <div className="sec-head">
+          <h2 className="sec-title">{t('permissionsView.limitsTitle')}</h2>
+        </div>
+        {limits.length === 0 ? (
+          <p className="line empty">{t('permissionsView.noLimits')}</p>
+        ) : (
+          limits.map(([k, v]) => (
+            <div className="grow kv-row" key={k}>
+              <span className="mono dim">{k}</span>
+              <span className="mono">{String(v)}</span>
+            </div>
+          ))
+        )}
+      </section>
     </div>
   );
 }

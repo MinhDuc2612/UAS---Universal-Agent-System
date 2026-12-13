@@ -106,6 +106,7 @@ describe('WorkflowsView (CC-007)', () => {
     });
     render(<WorkflowsView connection="connected" />);
     await screen.findByText('No workflows yet.');
+    fireEvent.click(screen.getByRole('button', { name: '+ New workflow' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'two-step' } });
     fireEvent.change(screen.getByLabelText(/Stage 1/), { target: { value: 'task A\ntask B' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Approval gate' }));

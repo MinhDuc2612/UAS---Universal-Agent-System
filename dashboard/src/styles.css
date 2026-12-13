@@ -1778,3 +1778,322 @@ pre.out {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- The other 8 pages, re-planned on the v3 parts (CC-025) ----
+   One main list per page; its tools sit in the title row; forms open from a
+   `+` link; detail goes to the side panel. No stat boxes, no box per group. */
+/* A list next to the side panel keeps its own height. */
+.view > .sec {
+  align-self: start;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page > .lead {
+  max-width: 90ch;
+}
+
+.sec-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.sec-head:has(.sec-tools) {
+  align-items: center;
+  padding-block: 4px;
+  min-height: 34px;
+  box-sizing: border-box;
+}
+
+.sec-tools input,
+.sec-tools select {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.sec-tools input {
+  width: 240px;
+}
+
+.count {
+  color: var(--faint);
+  font: 12px var(--font-mono);
+}
+
+/* A row that opens something is one button, like the Sessions rows. */
+button.grow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule2);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+button.grow:hover,
+button.grow[aria-current='true'] {
+  background: var(--bg-elev-2);
+}
+
+.grow > * {
+  min-width: 0;
+}
+
+.cell-main .name,
+.cell-main .sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-main .name {
+  font-weight: 500;
+}
+
+.cell-main .sub {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.wt-row {
+  grid-template-columns: minmax(240px, 3fr) minmax(120px, 1fr) 90px;
+}
+
+.ps-row {
+  grid-template-columns: 96px minmax(120px, 1.2fr) 80px minmax(170px, 1fr) 150px;
+  min-width: 640px;
+}
+
+.wf-row {
+  grid-template-columns: 116px minmax(160px, 2fr) 72px 100px;
+  min-width: 520px;
+}
+
+.mem-row {
+  grid-template-columns: minmax(180px, 2fr) 96px 104px minmax(120px, 1.5fr);
+  min-width: 560px;
+}
+
+.run-row {
+  grid-template-columns: 116px minmax(200px, 3fr) 56px 56px 100px;
+  min-width: 560px;
+}
+
+.rule-row {
+  grid-template-columns: 76px minmax(140px, 1.2fr) 150px 90px minmax(120px, 1fr) minmax(100px, 1fr);
+  min-width: 760px;
+}
+
+.kv-row {
+  grid-template-columns: 180px 1fr;
+  align-items: baseline;
+}
+
+.cap-row {
+  grid-template-columns: minmax(220px, 2.4fr) 96px minmax(120px, 1.2fr) 96px minmax(140px, 1.4fr);
+  min-width: 760px;
+}
+
+.src-row {
+  grid-template-columns: minmax(200px, 2fr) 150px minmax(150px, 1.4fr) minmax(220px, auto);
+  min-width: 800px;
+}
+
+.route-row {
+  grid-template-columns: 60px minmax(220px, 1.6fr) minmax(200px, 2fr) 90px;
+  min-width: 640px;
+}
+
+.user-row {
+  grid-template-columns: minmax(160px, 2fr) 160px 90px;
+}
+
+.team-row {
+  grid-template-columns: minmax(120px, 1fr) minmax(200px, 3fr) 160px;
+}
+
+.spend-row {
+  grid-template-columns: minmax(160px, 2fr) 80px 110px;
+}
+
+.audit-row {
+  grid-template-columns: 190px minmax(100px, 1fr) minmax(140px, 1.3fr) minmax(120px, 1.3fr) 90px;
+  min-width: 720px;
+}
+
+.grow select {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* API methods: colour says what a call does to data. */
+.method {
+  font: 500 12px var(--font-mono);
+  color: var(--ink2);
+}
+
+.method-post {
+  color: var(--accent);
+}
+
+.method-put,
+.method-patch {
+  color: var(--warn);
+}
+
+.method-delete {
+  color: var(--err);
+}
+
+.route-row.off,
+.route-row.off .method {
+  color: var(--dim);
+}
+
+/* Project: the facts of the folder in one line, not four stat boxes. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  align-items: baseline;
+  margin: 0;
+}
+
+.facts .proj {
+  font: 600 15px var(--font-mono);
+}
+
+.facts .k {
+  margin-inline-end: 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.facts .v {
+  font: 13px var(--font-mono);
+}
+
+.facts .path {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font: 12px var(--font-mono);
+}
+
+/* A form that adds to the list above it. */
+.form.foot {
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.form.foot input,
+.form.foot select,
+.form.foot .btn {
+  min-height: 30px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+
+.stages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.stage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* Org: the kill switch is one bar, red while engaged. */
+.killbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.killbar.on {
+  border-color: var(--err);
+  background: color-mix(in srgb, var(--err) 8%, var(--bg-elev));
+}
+
+.killbar input {
+  width: 220px;
+  min-height: 30px;
+}
+
+.spend-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.spend-sum .k {
+  margin-inline-end: 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.spend-sum .v {
+  font: 500 13px var(--font-mono);
+}
+
+/* Side panel content. */
+.panel .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+  margin: 0 0 10px;
+}
+
+.panel .cli-hint {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.panel .field {
+  margin-bottom: 10px;
+}
+
+/* English text (dir=auto) in an Arabic page keeps the column's side; its
+   ellipsis still cuts the end, not the start. */
+[dir='rtl'] .grow [dir='auto'] {
+  text-align: right;
+}
+
+[dir='rtl'] .facts .k,
+[dir='rtl'] .spend-sum .k {
+  letter-spacing: 0;
+}
