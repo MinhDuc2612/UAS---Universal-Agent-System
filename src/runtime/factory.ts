@@ -76,6 +76,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { HooksEngine } from '../infrastructure/hooks/index.js';
 import { HookedExecutor } from '../infrastructure/hooks/hooked-executor.js';
+import { dryRun, withMocks, type Mocks } from './simulation.js';
 import { CapabilityRegistry } from '../ecosystem/registry.js';
 import { createEccAdapter, eccManifest } from '../ecosystem/adapters/ecc.js';
 import { importCapabilities } from '../ecosystem/importer.js';
@@ -152,6 +153,14 @@ export interface RunTaskOptions {
    * merged back, and the worktree removed. Ignored outside a git repo.
    */
   readonly worktree?: boolean | undefined;
+  /**
+   * RT-013: the real model and loop, but nothing changes: file reads run,
+   * other tool calls are checked and described, not run. No hooks and no
+   * worktree; the session and trace are still saved (replay them).
+   */
+  readonly dryRun?: boolean | undefined;
+  /** RT-013: canned answers for some tools, which then do not run (see `parseMocks`). */
+  readonly mocks?: Mocks | undefined;
 }
 
 /** Options for running an imported workflow (SE-006). */
@@ -921,6 +930,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
 
   /** One agent run (the kill switch wrapper is in `runtime.runTask`). */
   async function runOnce(runOptions: RunTaskOptions, signal: AbortSignal): Promise<AgentResult> {
+    const dry = runOptions.dryRun === true;
+    const runHooks = dry ? new HooksEngine() : hooks; // a dry run fires no hook (hooks run commands)
     // Only touch the (async) import when ECC is configured: no extra await on the plain path.
     const inherited = usesContent ? await loadInherited() : undefined;
     const saved = runOptions.agent !== undefined ? agents.get(runOptions.agent) : undefined;
@@ -969,7 +980,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       profile,
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       systemPrompt: [basePrompt, ...extras].join('\n\n'),
-      beforeCompact: (messages) => void hooks.emit('PreCompact', { messages: messages.length }),
+      beforeCompact: (messages) => void runHooks.emit('PreCompact', { messages: messages.length }),
     });
     // Continuing a session: seed the model context with its prior turns so
     // the conversation carries over (CLI chat, API, editor sessions).
@@ -982,12 +993,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       }
     }
     currentSession = runOptions.sessionId;
-    if (!resumed && hooks.countFor('SessionStart') > 0) {
-      await hooks.emit('SessionStart', { sessionId: runOptions.sessionId });
+    if (!resumed && runHooks.countFor('SessionStart') > 0) {
+      await runHooks.emit('SessionStart', { sessionId: runOptions.sessionId });
     }
     const submit =
-      hooks.countFor('UserPromptSubmit') > 0
-        ? await hooks.emit('UserPromptSubmit', { prompt: runOptions.task })
+      runHooks.countFor('UserPromptSubmit') > 0
+        ? await runHooks.emit('UserPromptSubmit', { prompt: runOptions.task })
         : undefined;
     if (submit?.aborted === true) {
       const reason = submit.blocked ?? submit.results.find((r) => !r.ok)?.error ?? 'hook failed';
@@ -996,12 +1007,15 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     // An imported agent gets only the tools it names (SE-001); hooks see every call (SE-005).
     // RT-008: an isolated worktree when asked (and the project is a git repo).
     const wt =
-      runOptions.worktree === true && (await repo.isRepo())
+      runOptions.worktree === true && !dry && (await repo.isRepo())
         ? await worktrees.create(`${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`)
         : undefined;
     const root = wt?.path ?? cwd;
     const extra = runOptions.executor === undefined && options.executor === undefined ? await mcpTools() : [];
-    const base = runOptions.executor ?? (wt !== undefined || extra.length > 0 ? makeExecutor(root, extra) : executor);
+    const real = runOptions.executor ?? (wt !== undefined || extra.length > 0 ? makeExecutor(root, extra) : executor);
+    // RT-013: the dry run and mocks sit right on the real tools, under the agent filter, hooks and trace.
+    const sim = dry ? dryRun(real) : real;
+    const base = runOptions.mocks !== undefined ? withMocks(sim, runOptions.mocks) : sim;
     const subset = imported?.tools !== undefined ? new ToolSubsetExecutor(base, imported.tools) : base;
     // SG-021/SG-020: note the files this run writes (license scan + provenance after the run).
     const written = new Set<string>();
@@ -1010,7 +1024,8 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       async execute(name, input, sig) {
         const r = await subset.execute(name, input, sig);
         const path = input['path'];
-        if (r.ok && (name === 'write' || name === 'edit') && typeof path === 'string') {
+        const ran = !dry && !(runOptions.mocks !== undefined && Object.hasOwn(runOptions.mocks, name));
+        if (r.ok && ran && (name === 'write' || name === 'edit') && typeof path === 'string') {
           written.add(relative(root, resolve(root, path)));
         }
         return r;
@@ -1021,7 +1036,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     const loop = new AgentLoop({
       provider,
       executor: new TracingExecutor({
-        executor: new HookedExecutor(scoped, hooks),
+        executor: new HookedExecutor(scoped, runHooks),
         tracer: observer.tracer,
         risk: observer.risk,
         audit,
@@ -1051,7 +1066,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       },
     });
     // The note names the run in the dashboard's Monitor (CC-009); trace data is secret-scrubbed.
-    observer.start(runOptions.task.slice(0, 200));
+    observer.start(`${dry ? '[dry run] ' : ''}${runOptions.task}`.slice(0, 200));
     let result: AgentResult;
     try {
       const ctx = {
@@ -1098,7 +1113,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       // SG-021: generated code is license-scanned; findings go to the audit log + .uas/license-scans.jsonl.
       scanLicenses(merged ? cwd : root, { files: [...written], audit, dependencies: false, ...who });
     }
-    if (hooks.countFor('Stop') > 0) await hooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
+    if (runHooks.countFor('Stop') > 0) await runHooks.emit('Stop', { sessionId: result.sessionId, ok: result.ok });
     runOptions.onEvent?.({ type: 'result', result });
     return result;
   }
