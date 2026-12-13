@@ -124,6 +124,15 @@ describe('IF-010: uas ops load-test', () => {
     expect(r.code).toBe(1);
   });
 
+  it('refuses a --max-error-rate that is not a number from 0 to 1 (else the gate always passes)', async () => {
+    const t = await target(0, 1);
+    for (const bad of ['abc', '-0.1', '2']) {
+      const r = await run(['--url', t.url, '--requests', '1', '--max-error-rate', bad]);
+      expect(r.code).toBe(2);
+      expect(r.err).toMatch(/max-error-rate/);
+    }
+  });
+
   it('refuses a URL that is not loopback without --allow-remote', async () => {
     const r = await run(['--url', 'https://example.com/', '--requests', '1']);
     expect(r.code).toBe(2);
