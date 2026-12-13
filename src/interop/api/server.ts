@@ -25,6 +25,7 @@
  *   GET  /api/v1/tasks        — tasks: running, blocked on an approval, or finished in the last 10 minutes
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
  *   GET  /api/v1/tasks/:id/stream — SSE stream of a running task's events
+ *   POST /api/v1/tasks/:id/stop — stop a task (its open approvals close as "stop"); its trace is GET /api/v1/runs/:id
  *   GET  /api/v1/memory?query= — search the memory vault
  *   GET  /api/v1/knowledge?query=&topK=&alpha= — hybrid search the knowledge base
  *   POST /api/v1/knowledge/ask — RAG: {query, model?} → grounded answer + citations
@@ -37,6 +38,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { ChatMessage } from '../../intelligence/providers/interface.js';
 import type { AgentResult } from '../../runtime/agent-loop.js';
 import { providerEndpoint, resolveHomeDir, type UasRuntime } from '../../runtime/factory.js';
 import { isLocalDestination } from '../../security/residency.js';
@@ -300,8 +302,9 @@ interface ActiveTask {
   /** The session: the one given, else the one the run made (known when it ends). */
   sessionId?: string | undefined;
   iteration: number;
-  /** Set when the run ends. */
+  /** Set when the run ends (`cancelled` = stopped by the user). */
   ok?: boolean;
+  stopReason?: string;
   readonly result: Promise<AgentResult>;
   readonly events: Array<{ type: string; [key: string]: unknown }>;
   readonly listeners: Set<(event: { type: string; [key: string]: unknown }) => void>;
@@ -314,6 +317,19 @@ interface ActiveTask {
 const MAX_BODY_BYTES = 1024 * 1024;
 /** How long a finished task stays available for stream replay. */
 const FINISHED_TASK_TTL_MS = 10 * 60_000;
+
+/** A session's title for lists: its first user text, cut to 120 characters (Phase 7b, CC-022). */
+function titleOf(messages: readonly ChatMessage[]): { title?: string } {
+  for (const m of messages) {
+    if (m.role !== 'user') continue;
+    const text = m.content
+      .map((b) => (b.type === 'text' ? b.text : ''))
+      .join(' ')
+      .trim();
+    if (text !== '') return { title: text.length > 120 ? `${text.slice(0, 119)}…` : text };
+  }
+  return {};
+}
 /** Hosts that only this machine can reach. */
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -909,6 +925,7 @@ export class UasApiServer {
           updatedAt: s.updatedAt,
           model: s.model,
           messageCount: s.messages.length,
+          ...titleOf(s.messages),
           ...(s.metadata?.['owner'] !== undefined ? { owner: s.metadata['owner'] } : {}),
           ...(s.metadata?.['workspaceId'] !== undefined ? { workspaceId: s.metadata['workspaceId'] } : {}),
         }));
@@ -984,11 +1001,35 @@ export class UasApiServer {
           task: t.task,
           ...(t.agent !== undefined ? { agent: t.agent } : {}),
           ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),
-          state: !t.done ? (waiting.has(t.id) ? 'blocked' : 'running') : t.ok === true ? 'done' : 'failed',
+          state: !t.done
+            ? waiting.has(t.id)
+              ? 'blocked'
+              : 'running'
+            : t.ok === true
+              ? 'done'
+              : t.stopReason === 'cancelled'
+                ? 'stopped'
+                : 'failed',
           iteration: t.iteration,
           startedAt: t.startedAt,
         }));
       return sendJson(res, 200, { tasks });
+    }
+
+    // Phase 7b (CC-022): the dashboard's "Stop session". A task that waits for approval is stopped
+    // through its approval, so the approval closes too; a running task is cancelled.
+    const stopMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stop$/);
+    if (stopMatch && method === 'POST') {
+      const task = this.tasks.get(decodeURIComponent(stopMatch[1]!));
+      if (task === undefined || !this.canUseTask(principal, task)) {
+        return sendJson(res, 404, { error: 'Task not found' });
+      }
+      if (!task.done) {
+        const waiting = (this.approvals?.list() ?? []).filter((a) => a.taskId === task.id);
+        for (const a of waiting) this.approvals?.decide(a.id, 'stop');
+        if (waiting.length === 0) task.abort.abort();
+      }
+      return sendJson(res, 200, { id: task.id, stopping: !task.done });
     }
 
     const streamMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stream$/);
@@ -1288,6 +1329,8 @@ export class UasApiServer {
     const run = (): Promise<AgentResult> =>
       runtime.runTask({
         task,
+        // The trace file is named after the task: GET /api/v1/runs/<taskId> (dashboard side panel).
+        runId: id,
         signal: abort.signal,
         ...(on.actor !== undefined ? { actor: on.actor } : {}),
         ...(on.tenant !== undefined ? { tenant: on.tenant } : {}),
@@ -1300,9 +1343,12 @@ export class UasApiServer {
             event.type === 'iteration'
               ? { type: 'iteration', iteration: event.iteration, toolCalls: [...event.toolCalls] }
               : { type: 'result', result: event.result };
-          if (event.type === 'iteration') active.iteration = event.iteration;
-          else {
+          if (event.type === 'iteration') {
+            active.iteration = event.iteration;
+            active.sessionId ??= event.sessionId;
+          } else {
             active.ok = event.result.ok;
+            active.stopReason = event.result.stopReason;
             active.sessionId ??= event.result.sessionId;
           }
           active.events.push(record);

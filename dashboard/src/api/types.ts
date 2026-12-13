@@ -87,7 +87,8 @@ export interface PendingApproval {
 }
 
 /** `GET /api/v1/tasks`: a server task (running, waiting for approval, or finished in the last 10 minutes). */
-export type TaskState = 'running' | 'blocked' | 'done' | 'failed';
+/** `stopped` = the user stopped it (POST /api/v1/tasks/:id/stop or the approval's Stop). */
+export type TaskState = 'running' | 'blocked' | 'done' | 'failed' | 'stopped';
 
 export interface TaskInfo {
   id: string;
@@ -106,6 +107,8 @@ export interface SessionSummary {
   updatedAt: number;
   model?: UasId;
   messageCount: number;
+  /** The first user message, cut to 120 characters. */
+  title?: string;
 }
 
 export type ContentBlock =

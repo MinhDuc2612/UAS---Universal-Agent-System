@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { RunSummary, TraceEvent } from '../api/types';
+import { traceText } from '../components/status';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
@@ -106,7 +107,7 @@ export function MonitorView() {
               {events.map((e) => (
                 <li key={e.seq} className={e.kind === 'risk' || e.kind === 'error' ? 'risk' : undefined}>
                   <span className="mono">{new Date(e.ts).toLocaleTimeString()}</span> <strong>{e.kind}</strong>{' '}
-                  <span className="dim">{summarize(e)}</span>
+                  <span className="dim">{traceText(e)}</span>
                 </li>
               ))}
             </ol>
@@ -128,17 +129,4 @@ export function StateBadge({ state }: { state: string }) {
           ? 'wait'
           : '';
   return <span className={`badge ${tone}`}>{state}</span>;
-}
-
-/** One short line for a trace event. */
-function summarize(e: TraceEvent): string {
-  const d = e.data;
-  if (e.kind === 'tool.call') return String(d['tool'] ?? '');
-  if (e.kind === 'tool.result')
-    return `${String(d['tool'] ?? '')} ${d['ok'] === true ? 'ok' : String(d['error'] ?? 'error')}`;
-  if (e.kind === 'risk') return [d['category'], d['action'], d['target']].filter(Boolean).join(' · ');
-  if (e.kind === 'iteration') return `#${String(d['iteration'])} ${((d['toolCalls'] as string[]) ?? []).join(', ')}`;
-  if (e.kind === 'status') return String(d['state'] ?? '');
-  if (e.kind === 'run.end') return d['ok'] === true ? 'ok' : String(d['note'] ?? 'failed');
-  return typeof d['note'] === 'string' ? d['note'] : '';
 }

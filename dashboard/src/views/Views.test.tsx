@@ -5,10 +5,13 @@ import { ModelsView } from './ModelsView';
 import { SessionsView } from './SessionsView';
 import { StatusView } from './StatusView';
 import { ResourcesCard, resources } from './ResourcesCard';
-import { ApprovalsCard, WorkItemsCard } from './StatusCards';
+import { WorkItemsCard } from './StatusCards';
+import { SessionPanel } from './SessionPanel';
+import { approvalOf, sessionRows, traceKind } from '../components/status';
+import type { PendingApproval, TaskInfo } from '../api/types';
 import { App } from '../App';
 
-const APPROVAL = {
+const APPROVAL: PendingApproval = {
   id: 'ap-1',
   taskId: 'task_1',
   kind: 'file',
@@ -19,7 +22,7 @@ const APPROVAL = {
   createdAt: 0,
 };
 
-const TASKS = [
+const TASKS: TaskInfo[] = [
   {
     id: 'task_1',
     task: 'edit package.json',
@@ -130,7 +133,8 @@ describe('StatusView', () => {
 
   it('sums up tasks, models, cost and checks from the API, and lists the active tasks (CC-021)', async () => {
     const onGo = vi.fn();
-    render(<StatusView connection="connected" onGo={onGo} />);
+    const onOpen = vi.fn();
+    render(<StatusView connection="connected" tasks={TASKS} onGo={onGo} onOpen={onOpen} />);
     expect(await screen.findByText('1 running')).toBeInTheDocument();
     expect(screen.getByText('1 blocked · 1 failed')).toBeInTheDocument();
     // ollama does not answer: 1 of 2 models can be used.
@@ -145,10 +149,15 @@ describe('StatusView', () => {
     expect(within(active).queryByText('Old task')).not.toBeInTheDocument();
     fireEvent.click(within(active).getByText('All sessions →'));
     expect(onGo).toHaveBeenCalledWith('sessions');
+    // A row opens the side panel: by session id, or by task id while the session is not known (CC-022).
+    fireEvent.click(within(active).getByRole('button', { name: /edit package\.json/ }));
+    expect(onOpen).toHaveBeenLastCalledWith('s-1');
+    fireEvent.click(within(active).getByRole('button', { name: /Explain this project/ }));
+    expect(onOpen).toHaveBeenLastCalledWith('task_2');
   });
 
   it('a summary cell opens its detail table; Close × shuts it', async () => {
-    render(<StatusView connection="connected" onGo={() => {}} />);
+    render(<StatusView connection="connected" tasks={TASKS} onGo={() => {}} onOpen={() => {}} />);
     const checks = await screen.findByRole('button', { name: /^Checks/ });
     fireEvent.click(checks);
     expect(checks).toHaveAttribute('aria-expanded', 'true');
@@ -159,9 +168,9 @@ describe('StatusView', () => {
   });
 
   it('shows a running task as stale while disconnected', async () => {
-    const { rerender } = render(<StatusView connection="connected" onGo={() => {}} />);
+    const { rerender } = render(<StatusView connection="connected" tasks={TASKS} onGo={() => {}} onOpen={() => {}} />);
     expect(await screen.findByText('▶ running')).toBeInTheDocument();
-    rerender(<StatusView connection="disconnected" onGo={() => {}} />);
+    rerender(<StatusView connection="disconnected" tasks={TASKS} onGo={() => {}} onOpen={() => {}} />);
     expect(screen.getByText('◌ stale')).toBeInTheDocument();
   });
 });
@@ -236,27 +245,124 @@ describe('ResourcesCard', () => {
   });
 });
 
-describe('SessionsView', () => {
+/** A workflow's tool call: it waits outside any task (CC-022). */
+const WF_APPROVAL: PendingApproval = { ...APPROVAL, id: 'ap-2', taskId: 'wf_1', target: 'deploy.sh', createdAt: 5 };
+const OLD_SESSION = { id: 's-9', createdAt: 0, updatedAt: 3, messageCount: 2, title: 'Old chat' };
+
+describe('Sessions (CC-022)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('opens a session with Enter and closes the side panel with Esc', async () => {
-    const id = 'session-aaaaaaaa-bbbb-cccc-dddd';
+  it('sessionRows: a session takes its newest task; sessions without a task are idle; a lone approval is blocked', () => {
+    const rows = sessionRows([OLD_SESSION, { ...OLD_SESSION, id: 's-1' }], TASKS, [APPROVAL, WF_APPROVAL]);
+    const by = (key: string) => rows.find((r) => r.key === key);
+    expect(by('s-1')).toMatchObject({ state: 'blocked', taskId: 'task_1', task: 'edit package.json' });
+    expect(by('task_2')).toMatchObject({ state: 'running', iteration: 3 });
+    expect(by('s-9')).toMatchObject({ state: 'idle', task: 'Old chat' });
+    expect(by('wf_1')).toMatchObject({ state: 'blocked', task: '' });
+    expect(rows.filter((r) => r.key === 's-1')).toHaveLength(1);
+    expect(approvalOf(by('s-1')!, [APPROVAL, WF_APPROVAL])?.id).toBe('ap-1');
+    expect(approvalOf(by('wf_1')!, [APPROVAL, WF_APPROVAL])?.id).toBe('ap-2');
+    expect(traceKind({ seq: 1, ts: '', runId: 'r', kind: 'tool.call', data: { tool: 'write_file' } })).toBe('edit');
+    expect(traceKind({ seq: 2, ts: '', runId: 'r', kind: 'tool.result', data: { tool: 'bash', ok: false } })).toBe(
+      'err'
+    );
+  });
+
+  it('filter tabs show one state; a row opens the side panel', () => {
+    const onOpen = vi.fn();
+    render(<SessionsView rows={sessionRows([OLD_SESSION], TASKS, [])} live={true} selected={null} onOpen={onOpen} />);
+    expect(screen.getByText('Old chat')).toBeInTheDocument();
+    expect(screen.getByText('○ idle')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
+    expect(screen.getByRole('button', { name: 'Blocked' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Old chat')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /edit package\.json/ }));
+    expect(onOpen).toHaveBeenCalledWith('s-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    expect(screen.getByText('Old task')).toBeInTheDocument();
+  });
+
+  it('side panel: the task trace, Approve once and Stop, each with its toast text', async () => {
+    const calls: Array<[string, RequestInit | undefined]> = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const body = String(input).endsWith('/api/v1/sessions')
-          ? { sessions: [{ id, createdAt: 0, updatedAt: 0, messageCount: 0 }] }
-          : { session: { id, createdAt: 0, updatedAt: 0, messages: [] } };
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push([url, init]);
+        const body = url.endsWith('/api/v1/runs/task_1')
+          ? {
+              run: { id: 'task_1' },
+              events: [
+                {
+                  seq: 1,
+                  ts: '2026-12-13T10:00:00.000Z',
+                  runId: 'task_1',
+                  kind: 'tool.call',
+                  data: { tool: 'write_file', input: { path: 'package.json' } },
+                },
+              ],
+            }
+          : { ok: true };
         return new Response(JSON.stringify(body), { status: 200 });
       })
     );
-    render(<SessionsView />);
-    const panel = screen.getByLabelText('Session detail');
-    const rows = await screen.findAllByRole('row');
-    fireEvent.keyDown(rows[1] as HTMLElement, { key: 'Enter' });
-    expect(await within(panel).findByText(id)).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(await within(panel).findByText('Select a session to view its messages.')).toBeInTheDocument();
+    const row = sessionRows([], TASKS, [APPROVAL]).find((r) => r.key === 's-1')!;
+    const onDone = vi.fn();
+    render(<SessionPanel row={row} approval={APPROVAL} connection="connected" onClose={() => {}} onDone={onDone} />);
+    const panel = screen.getByRole('complementary', { name: 'Session detail' });
+    expect(await within(panel).findByText('write_file package.json')).toBeInTheDocument();
+    expect(within(panel).getByText('edit')).toHaveClass('kc-edit');
+    expect(within(panel).getByText('Events: 1')).toBeInTheDocument();
+    const gate = within(panel).getByRole('group', { name: 'Waiting for approval' });
+    expect(within(gate).getByText('Changes package.json on disk')).toBeInTheDocument();
+
+    fireEvent.click(within(gate).getByRole('button', { name: 'Approve once' }));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith('Approved. Session resumed'));
+    const decide = calls.find(([url]) => url.endsWith('/api/v1/approvals/ap-1'));
+    expect(decide?.[1]?.body).toBe(JSON.stringify({ decision: 'approve' }));
+
+    fireEvent.click(within(panel).getByRole('button', { name: '■ Stop session' }));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith('Stopped s-1'));
+    expect(calls.some(([url, init]) => url.endsWith('/api/v1/tasks/task_1/stop') && init?.method === 'POST')).toBe(
+      true
+    );
+    expect(within(panel).getByText('uas session inspect s-1')).toBeInTheDocument();
+  });
+
+  it('side panel: an older session shows its messages; actions lock while disconnected', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              session: {
+                id: 's-9',
+                createdAt: 0,
+                updatedAt: 0,
+                messages: [{ role: 'user', content: [{ type: 'text', text: 'hello there' }] }],
+              },
+            }),
+            { status: 200 }
+          )
+      )
+    );
+    const old = sessionRows([OLD_SESSION], [], [])[0]!;
+    const { unmount } = render(
+      <SessionPanel row={old} approval={undefined} connection="connected" onClose={() => {}} onDone={() => {}} />
+    );
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '■ Stop session' })).not.toBeInTheDocument();
+    unmount();
+
+    const row = sessionRows([], TASKS, [APPROVAL]).find((r) => r.key === 's-1')!;
+    render(
+      <SessionPanel row={row} approval={APPROVAL} connection="disconnected" onClose={() => {}} onDone={() => {}} />
+    );
+    const approve = screen.getByRole('button', { name: 'Approve once' });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAttribute('title', 'Reconnect to act on live data');
+    expect(screen.getByRole('button', { name: '■ Stop session' })).toBeDisabled();
   });
 });
 
@@ -264,27 +370,8 @@ describe('Status cards (design v3)', () => {
   beforeEach(() => mockFetch());
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shows a waiting tool call with why and impact, and sends the decision', async () => {
-    render(<ApprovalsCard connection="connected" />);
-    expect(await screen.findByText('package.json')).toBeInTheDocument();
-    expect(screen.getByText('Changes package.json on disk')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Approve once'));
-    await vi.waitFor(() => {
-      const calls = (fetch as unknown as { mock: { calls: Array<[string, RequestInit?]> } }).mock.calls;
-      const post = calls.find(([url, init]) => url.endsWith('/api/v1/approvals/ap-1') && init?.method === 'POST');
-      expect(post?.[1]?.body).toBe(JSON.stringify({ decision: 'approve' }));
-    });
-  });
-
-  it('locks Approve / Deny / Stop while disconnected', async () => {
-    render(<ApprovalsCard connection="disconnected" />);
-    const approve = await screen.findByText('Approve once');
-    expect(approve).toBeDisabled();
-    expect(approve).toHaveAttribute('title', 'Reconnect to act on live data');
-  });
-
   it('Status shows checks and cost', async () => {
-    render(<StatusView connection="connected" onGo={() => {}} />);
+    render(<StatusView connection="connected" tasks={TASKS} onGo={() => {}} onOpen={() => {}} />);
     expect(await screen.findByText('2 pass · 0 warn')).toBeInTheDocument();
     expect(await screen.findByText('$0.04')).toBeInTheDocument();
     expect(screen.getByText('/ $5.00 limit · since start')).toBeInTheDocument();

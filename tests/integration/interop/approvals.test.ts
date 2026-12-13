@@ -109,14 +109,38 @@ describe('approval gate over the API', () => {
     const list = async (): Promise<Array<Record<string, unknown>>> =>
       ((await (await fetch(`${base}/api/v1/tasks`)).json()) as { tasks: Array<Record<string, unknown>> }).tasks;
 
-    expect(await list()).toEqual([
-      expect.objectContaining({ id: taskId, task: 'edit package.json', state: 'blocked', iteration: 1 }),
-    ]);
+    // The session is named while the task waits (CC-022): one row in the dashboard, not two.
+    const [blocked] = await list();
+    expect(blocked).toMatchObject({ id: taskId, task: 'edit package.json', state: 'blocked', iteration: 1 });
+    expect(blocked?.['sessionId']).toEqual(expect.any(String));
     await decide(base, approval.id, 'approve');
     await streamEvents(base, taskId);
     const [done] = await list();
-    expect(done).toMatchObject({ id: taskId, state: 'done', iteration: 2 });
-    expect(done?.['sessionId']).toEqual(expect.any(String));
+    expect(done).toMatchObject({ id: taskId, state: 'done', iteration: 2, sessionId: blocked?.['sessionId'] });
+    // The session list names the session by its first message (CC-022).
+    const { sessions } = (await (await fetch(`${base}/api/v1/sessions`)).json()) as {
+      sessions: Array<{ id: string; title?: string }>;
+    };
+    expect(sessions.find((x) => x.id === done?.['sessionId'])?.title).toBe('edit package.json');
+  });
+
+  it('POST /api/v1/tasks/:id/stop closes the waiting approval, the task is stopped, its trace is /runs/<taskId>', async () => {
+    const { base } = await setup();
+    const taskId = await startTask(base);
+    await waitForApproval(base);
+    const stop = await fetch(`${base}/api/v1/tasks/${taskId}/stop`, { method: 'POST', headers: json, body: '{}' });
+    expect(await stop.json()).toEqual({ id: taskId, stopping: true });
+    await streamEvents(base, taskId);
+
+    const get = async (path: string): Promise<Record<string, unknown>> =>
+      (await (await fetch(`${base}${path}`)).json()) as Record<string, unknown>;
+    expect((await get('/api/v1/approvals'))['approvals']).toEqual([]);
+    expect((await get('/api/v1/tasks'))['tasks']).toEqual([expect.objectContaining({ id: taskId, state: 'stopped' })]);
+    const run = await get(`/api/v1/runs/${taskId}`);
+    expect((run['events'] as unknown[])[0]).toMatchObject({ kind: 'run.start', data: { note: 'edit package.json' } });
+    expect((await fetch(`${base}/api/v1/tasks/nope/stop`, { method: 'POST', headers: json, body: '{}' })).status).toBe(
+      404
+    );
   });
 
   it('a write to package.json waits for the user, with why and impact; approve runs it', async () => {

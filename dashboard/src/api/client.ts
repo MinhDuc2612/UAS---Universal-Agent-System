@@ -169,6 +169,10 @@ export const api = {
   tasks(): Promise<{ tasks: readonly TaskInfo[] }> {
     return get('/api/v1/tasks');
   },
+  /** Stop a task; one that waits for approval is stopped through its approval. Its trace: `run(taskId)`. */
+  stopTask(id: string): Promise<{ id: string; stopping: boolean }> {
+    return post(`/api/v1/tasks/${enc(id)}/stop`, {});
+  },
   sessions(): Promise<{ sessions: readonly SessionSummary[] }> {
     return get('/api/v1/sessions');
   },

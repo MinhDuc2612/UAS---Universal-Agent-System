@@ -41,6 +41,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   },
   { method: 'POST', path: '/api/v1/tasks', summary: 'Start a task', body: { task: 'Explain this project' } },
   { method: 'GET', path: '/api/v1/tasks/:id/stream', summary: 'Events of a running task (server-sent events)' },
+  { method: 'POST', path: '/api/v1/tasks/:id/stop', summary: 'Stop a task (an open approval closes as "stop")' },
   { method: 'GET', path: '/api/v1/memory?query=', summary: 'Search memory' },
   {
     method: 'POST',

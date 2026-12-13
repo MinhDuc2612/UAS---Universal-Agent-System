@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { CostInfo, DoctorCheck, ModelCapabilities, ModelInfo, ProviderDetail, TaskInfo } from '../api/types';
-import { ST, shownState } from '../components/status';
+import { ST, shortId, shownState } from '../components/status';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
 import { ResourcesCard } from './ResourcesCard';
-import { ApprovalsCard, WorkItemsCard } from './StatusCards';
+import { WorkItemsCard } from './StatusCards';
 
 type Cell = 'sessions' | 'models' | 'cost' | 'checks';
 
@@ -37,11 +37,22 @@ const CAPS: Array<[keyof ModelCapabilities, string]> = [
  * Status page (CC-002; v3 layout CC-021): a summary strip (sessions, models,
  * cost, checks) whose cells open a detail table, the active sessions,
  * `uas doctor`, and the machine's resources. Real API data only: `—` when unknown.
+ * The tasks come from App (`useWork`); a session row opens the side panel (CC-022).
  */
-export function StatusView({ connection, onGo }: { connection: ConnectionState; onGo: (view: 'sessions') => void }) {
+export function StatusView({
+  connection,
+  tasks,
+  onGo,
+  onOpen,
+}: {
+  connection: ConnectionState;
+  tasks: readonly TaskInfo[] | null;
+  onGo: (view: 'sessions') => void;
+  /** Open a session in the side panel: its session id, or the task id while the session is not known. */
+  onOpen: (key: string) => void;
+}) {
   const t = useT();
   const live = connection === 'connected';
-  const [tasks, setTasks] = useState<readonly TaskInfo[] | null>(null);
   const [cost, setCost] = useState<CostInfo | null>(null);
   const [models, setModels] = useState<readonly ModelInfo[] | null>(null);
   const [providers, setProviders] = useState<readonly ProviderDetail[]>([]);
@@ -49,13 +60,9 @@ export function StatusView({ connection, onGo }: { connection: ConnectionState; 
   const [doctorError, setDoctorError] = useState<string | null>(null);
   const [open, setOpen] = useState<Cell | null>(null);
 
-  // Tasks and cost change while you look; the rest is read once per connection.
+  // Cost changes while you look; the rest is read once per connection.
   usePoll(
     () => {
-      api
-        .tasks()
-        .then((r) => setTasks(r.tasks))
-        .catch(() => {});
       api
         .cost()
         .then(setCost)
@@ -84,6 +91,7 @@ export function StatusView({ connection, onGo }: { connection: ConnectionState; 
   }, [live]);
 
   const count = (state: TaskInfo['state']): number => tasks?.filter((x) => x.state === state).length ?? 0;
+  const keyOf = (x: TaskInfo): string => x.sessionId ?? x.id;
   const stale = new Set(providers.filter((p) => p.reachable === false).map((p) => p.id));
   const fails = checks?.filter((c) => !c.ok).length ?? 0;
   const limit = (value: number | undefined, show: (n: number) => string): string =>
@@ -133,10 +141,10 @@ export function StatusView({ connection, onGo }: { connection: ConnectionState; 
           return {
             a: `${s.glyph} ${t(s.label)}`,
             cls: s.cls,
-            b: x.sessionId ?? x.id,
+            b: shortId(keyOf(x)),
             t: x.task,
             r: t('statusView.agentIter', { agent: x.agent ?? DASH, iteration: x.iteration }),
-            go: () => onGo('sessions'),
+            go: () => onOpen(keyOf(x)),
           };
         });
       case 'models':
@@ -188,8 +196,6 @@ export function StatusView({ connection, onGo }: { connection: ConnectionState; 
 
   return (
     <div className="status">
-      <ApprovalsCard connection={connection} />
-
       <div className="strip" role="group" aria-label={t('statusView.summary')}>
         {cells.map((c) => (
           <button
@@ -257,14 +263,14 @@ export function StatusView({ connection, onGo }: { connection: ConnectionState; 
           {active.map((x) => {
             const s = ST[shownState(x.state, live)];
             return (
-              <button key={x.id} className="line active-row" onClick={() => onGo('sessions')}>
+              <button key={x.id} className="line active-row" onClick={() => onOpen(keyOf(x))}>
                 <span className={`nowrap ${s.cls}`}>
                   {s.glyph} {t(s.label)}
                 </span>
                 <span className="ellipsis" title={x.task} dir="auto">
                   {x.task}
                 </span>
-                <span className="mono faint">{x.sessionId ?? x.id}</span>
+                <span className="mono faint">{shortId(keyOf(x))}</span>
               </button>
             );
           })}

@@ -105,6 +105,8 @@ export type RuntimeEvent =
   | {
       readonly type: 'iteration';
       readonly iteration: number;
+      /** The run's session: known from the first iteration, before any approval wait. */
+      readonly sessionId?: UasId;
       readonly toolCalls: readonly string[];
       /** Assistant text produced in this iteration (may be empty). */
       readonly text: string;
@@ -122,6 +124,8 @@ export interface RunTaskOptions {
   readonly maxIterations?: number | undefined;
   /** Streaming progress callback (SSE/WS). */
   readonly onEvent?: ((event: RuntimeEvent) => void) | undefined;
+  /** Trace id: the trace is `<cwd>/.uas/traces/<runId>.jsonl` (the API server passes the task id). Random by default. */
+  readonly runId?: UasId | undefined;
   /**
    * Executor override for this run (e.g. an editor adapter's per-session
    * executor that routes approvals to the editor). Defaults to the runtime's.
@@ -1017,7 +1021,15 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       },
     };
     // IF-002: every run gets a trace (<cwd>/.uas/traces) and audited tool calls.
-    const observer = new RunObserver({ traceDir: join(cwd, '.uas', 'traces'), audit });
+    const observer = new RunObserver({
+      traceDir: join(cwd, '.uas', 'traces'),
+      audit,
+      ...(runOptions.runId !== undefined ? { runId: runOptions.runId } : {}),
+    });
+    // The session exists before the loop starts (the same one the loop would make), so
+    // callers learn its id with the first iteration: the dashboard's task list (CC-022).
+    const sessionId =
+      runOptions.sessionId ?? sessions.createSession({ model, provenance: { agentId: 'agent-loop', model } }).id;
     const loop = new AgentLoop({
       provider,
       executor: new TracingExecutor({
@@ -1031,7 +1043,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       model,
       session: sessions,
       task: lifecycle,
-      ...(runOptions.sessionId !== undefined ? { sessionId: runOptions.sessionId } : {}),
+      sessionId,
       ...(maxIterations !== undefined ? { maxIterations } : {}),
       signal,
       onIteration: (info: IterationInfo) => {
@@ -1047,6 +1059,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
           iteration: info.iteration,
           toolCalls: info.toolCalls,
           text: info.text,
+          sessionId,
         });
       },
     });

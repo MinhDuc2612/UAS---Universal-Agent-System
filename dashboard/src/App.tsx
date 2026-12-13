@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StatusPill } from './components/StatusPill';
 import { useConnection } from './hooks/useConnection';
+import { useWork } from './hooks/useWork';
+import { approvalOf, sessionRows, shortId } from './components/status';
 import { useTheme } from './hooks/useTheme';
 import { api, signedInWithSso, UNAUTHORIZED, type SignInMethod } from './api/client';
 import { SignIn } from './components/SignIn';
@@ -9,6 +11,7 @@ import { StatusView } from './views/StatusView';
 import { AgentsView } from './views/AgentsView';
 import { ModelsView } from './views/ModelsView';
 import { SessionsView } from './views/SessionsView';
+import { SessionPanel } from './views/SessionPanel';
 import { ProjectView } from './views/ProjectView';
 import { WorkflowsView } from './views/WorkflowsView';
 import { MemoryView } from './views/MemoryView';
@@ -57,8 +60,11 @@ const MODE: Record<FooterMode, MessageKey> = {
   disconnected: 'mode.disconnected',
 };
 
-/** Views that use the list + side panel layout. */
-const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['sessions', 'workflows', 'memory', 'monitor']);
+/** Views with their own list + side panel layout (the session panel is App's third column). */
+const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['workflows', 'memory', 'monitor']);
+
+/** How long a toast stays (v3: 2.4 s). */
+const TOAST_MS = 2400;
 
 /** HH:MM:SS (24 h, local time), the v3 clock and stale-time format. */
 function clockText(d: Date): string {
@@ -80,8 +86,9 @@ function Clock({ live }: { live: boolean }) {
 /**
  * UAS Dashboard shell (CC-002, v3 design CC-020). Sidebar (logo, 12 views,
  * runtime mode + host), header (view title, clock, theme, Live state), the
- * stale banner and the active view. The page dims and live actions lock while
- * the API is unreachable (v3 rule 2).
+ * stale banner, the gate banner and the active view; the session side panel
+ * (CC-022) is the third column on any view. The page dims and live actions
+ * lock while the API is unreachable (v3 rule 2).
  */
 export function App() {
   const [view, setView] = useState<ViewKey>('status');
@@ -124,6 +131,36 @@ export function App() {
 
   const mode = footerMode(state, remote);
   const live = state === 'connected';
+  const work = useWork(live);
+  // The selected session: a row key, or the task id it had before its session was known.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const rows =
+    work.sessions === null && work.tasks === null
+      ? null
+      : sessionRows(work.sessions ?? [], work.tasks ?? [], work.approvals);
+  const selectedRow = rows?.find((r) => r.key === selected || r.taskId === selected);
+  const blocked = rows?.filter((r) => r.state === 'blocked').length ?? 0;
+  const gate = work.approvals[0];
+  const gateRow = gate !== undefined ? rows?.find((r) => approvalOf(r, [gate]) !== undefined) : undefined;
+
+  const say = (message: string): void => {
+    setToast(message);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), TOAST_MS);
+    work.refresh();
+  };
+
+  // Esc closes the session panel.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // While the API is unreachable, mark the document so the page dims, the
   // session side panel locks and live actions lock (v3 rule 2).
@@ -150,6 +187,14 @@ export function App() {
             {NAV.map((n) => (
               <button key={n.key} aria-current={view === n.key ? 'page' : undefined} onClick={() => setView(n.key)}>
                 {t(n.label)}
+                {n.key === 'sessions' && blocked > 0 && (
+                  <>
+                    <span className="count" aria-hidden="true">
+                      {blocked}
+                    </span>
+                    <span className="sr-only"> {t('app.blockedCount', { count: blocked })}</span>
+                  </>
+                )}
               </button>
             ))}
           </nav>
@@ -206,15 +251,35 @@ export function App() {
           </div>
         )}
 
+        {!signingIn && gate !== undefined && gateRow !== undefined && (
+          <div className="gate-banner" role="region" aria-label={t('approvalsCard.aria')}>
+            <span className="gate-chip">{t('gate.blocked')}</span>
+            <span className="gate-text" dir="ltr">
+              {shortId(gateRow.key)}
+              {'  '}
+              {gate.kind} {gate.action ?? ''}
+              {'  →  '}
+              {gate.target}
+            </span>
+            <button className="gate-open" onClick={() => setSelected(gateRow.key)}>
+              {t('gate.review')}
+            </button>
+          </div>
+        )}
+
         <main className="content" id="main" tabIndex={-1}>
           {signingIn ? (
             <SignIn methods={signIn} />
           ) : (
             <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
-              {view === 'status' && <StatusView connection={state} onGo={setView} />}
+              {view === 'status' && (
+                <StatusView connection={state} tasks={work.tasks} onGo={setView} onOpen={setSelected} />
+              )}
               {view === 'agents' && <AgentsView connection={state} />}
               {view === 'models' && <ModelsView />}
-              {view === 'sessions' && <SessionsView />}
+              {view === 'sessions' && (
+                <SessionsView rows={rows} live={live} selected={selectedRow?.key ?? null} onOpen={setSelected} />
+              )}
               {view === 'project' && <ProjectView connection={state} />}
               {view === 'workflows' && <WorkflowsView connection={state} />}
               {view === 'memory' && <MemoryView connection={state} />}
@@ -227,6 +292,22 @@ export function App() {
           )}
         </main>
       </div>
+
+      {!signingIn && selectedRow !== undefined && (
+        <SessionPanel
+          row={selectedRow}
+          approval={approvalOf(selectedRow, work.approvals)}
+          connection={state}
+          onClose={() => setSelected(null)}
+          onDone={say}
+        />
+      )}
+
+      {toast !== '' && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

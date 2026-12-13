@@ -743,12 +743,12 @@ body.disconnected .panel {
   .panel {
     position: fixed;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     height: 100%;
     width: var(--panel-w);
     max-width: 90vw;
     border-radius: 0;
-    border-left: 1px solid var(--border);
+    border-inline-start: 1px solid var(--border);
     box-shadow: var(--shadow);
     overflow-y: auto;
     z-index: 20;
@@ -1104,6 +1104,311 @@ button.line:hover {
 
 .st-done {
   color: var(--info);
+}
+
+/* ---- Sessions, session side panel, gate banner, toast (v3, CC-022) ---- */
+.gate-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 24px;
+  background: var(--gatebg);
+  border-bottom: 1px solid var(--gaterule);
+  flex: none;
+}
+
+.gate-chip {
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: var(--warn);
+  color: var(--onwarn);
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.gate-text {
+  flex: 1;
+  min-width: 0;
+  font: 500 13px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gate-open,
+.btn-ok,
+.btn-bad,
+.sp-close,
+.filters button,
+.sess-row {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gate-open {
+  padding: 4px 14px;
+  border-radius: 2px;
+  background: var(--warn);
+  color: var(--onwarn);
+  font-weight: 600;
+}
+
+.filters {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filters button {
+  padding: 0 0 9px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.filters button[aria-pressed='true'] {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.sess-table {
+  overflow: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.sess-row {
+  display: grid;
+  grid-template-columns: 116px 84px minmax(180px, 2fr) 1fr 56px 64px;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  min-width: 720px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--rule2);
+  text-align: start;
+}
+
+button.sess-row:hover,
+.sess-row[aria-current='true'] {
+  background: var(--bg-elev-2);
+}
+
+.sess-row.sess-head {
+  padding: 7px 12px;
+  border-bottom-color: var(--border);
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: default;
+}
+
+/* The session side panel: the page's third column, on any view. */
+.sp {
+  width: var(--panel-w);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border-inline-start: 1px solid var(--border);
+}
+
+body.disconnected .sp {
+  opacity: 0.6;
+}
+
+.sp-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sp-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-task {
+  margin: 3px 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sp-close {
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 18px;
+}
+
+.sp-gate {
+  margin: 14px 18px 0;
+  padding: 13px;
+  border: 1px solid var(--gaterule);
+  background: var(--gatebg);
+}
+
+.sp-gate b {
+  display: block;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.sp-gate-grid {
+  display: grid;
+  grid-template-columns: minmax(56px, max-content) 1fr;
+  gap: 5px 10px;
+  font-size: 12px;
+}
+
+.sp-gate-grid .mono,
+.break {
+  word-break: break-all;
+}
+
+.sp-gate-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.sp-gate-actions button {
+  flex: 1;
+  padding: 7px 0;
+}
+
+.btn-ok {
+  border-radius: 2px;
+  background: var(--ok);
+  color: var(--onok);
+  font-weight: 600;
+}
+
+.btn-bad {
+  padding: 5px 14px;
+  border: 1px solid var(--badrule);
+  border-radius: 2px;
+  color: var(--err);
+}
+
+.btn-ok:disabled,
+.btn-bad:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sp-note {
+  margin: 9px 0 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.sp-sec {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 16px 18px 6px;
+  font-size: 11px;
+}
+
+.sp-body {
+  flex: 1;
+  overflow: auto;
+  padding: 0 18px 12px;
+}
+
+.sp-event {
+  display: grid;
+  grid-template-columns: 60px 54px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule2);
+  font-size: 12px;
+}
+
+.sp-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.sp-foot > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sp-foot > span {
+  min-width: 0;
+  margin-inline-start: auto;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* v3 KC: trace kinds. */
+.kc-read {
+  color: var(--dim);
+}
+.kc-edit {
+  color: var(--accent);
+}
+.kc-bash,
+.kc-gate {
+  color: var(--warn);
+}
+.kc-plan {
+  color: var(--ok);
+}
+.kc-err {
+  color: var(--err);
+}
+.kc-llm {
+  color: var(--vio);
+}
+.kc-dlp {
+  color: var(--dlp);
+}
+.kc-audit {
+  color: var(--faint);
+}
+
+/* Centred, so the same in both text directions. */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 9px 16px;
+  border: 1px solid var(--rule3);
+  border-radius: 2px;
+  background: var(--bg-elev-2);
+  box-shadow: 0 8px 28px #000000aa;
+}
+
+@media (max-width: 1200px) {
+  .sp {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 20;
+    max-width: 100vw;
+    box-shadow: var(--shadow);
+  }
+
+  [dir='rtl'] .sp,
+  [dir='rtl'] .panel {
+    box-shadow: 12px 0 32px #000000aa;
+  }
 }
 
 /* ---- Advanced views (CC-004 … CC-009) ---- */

@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { ApprovalDecision, PendingApproval, WorkItem } from '../api/types';
-import { isLocked, lockedProps } from '../components/gate';
-import type { ConnectionState } from '../hooks/useConnection';
+import type { WorkItem } from '../api/types';
 import { useT } from '../i18n';
 
 /** Load once on mount; `null` while loading. */
@@ -23,71 +21,6 @@ function useLoad<T>(load: () => Promise<T>): { data: T | null; error: string | n
     };
   }, [load]);
   return { data, error };
-}
-
-/**
- * Blocked banner + approval gate (v3 design). Tool calls that need approval
- * wait in `uas serve`; the user sees what, why, and the impact, then picks
- * Approve / Deny / Stop task. Buttons lock while disconnected (rule 2).
- */
-export function ApprovalsCard({ connection }: { connection: ConnectionState }) {
-  const [items, setItems] = useState<readonly PendingApproval[]>([]);
-  const t = useT();
-  const load = useCallback(() => {
-    api
-      .approvals()
-      .then((a) => setItems(a.approvals))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    load();
-    if (connection !== 'connected') return;
-    const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
-  }, [connection, load]);
-
-  if (items.length === 0) return null;
-
-  const act = async (id: string, decision: ApprovalDecision): Promise<void> => {
-    if (isLocked(connection)) return;
-    await api.decide(id, decision).catch(() => {});
-    load();
-  };
-
-  return (
-    <section className="card" aria-label={t('approvalsCard.aria')}>
-      <h2 className="warn">{t('approvalsCard.heading', { count: items.length })}</h2>
-      {items.map((a) => (
-        <div key={a.id} className="gate">
-          <div className="gate-grid">
-            <span className="label">{t('approvalsCard.action')}</span>
-            <span className="mono">
-              {a.kind} {a.action ?? ''}
-            </span>
-            <span className="label">{t('approvalsCard.target')}</span>
-            <span className="mono">{a.target}</span>
-            <span className="label">{t('approvalsCard.why')}</span>
-            <span>{a.reason}</span>
-            <span className="label">{t('approvalsCard.impact')}</span>
-            <span>{a.impact}</span>
-          </div>
-          <div className="gate-actions">
-            <button className="btn primary" {...lockedProps(connection, t)} onClick={() => void act(a.id, 'approve')}>
-              {t('approvalsCard.approveOnce')}
-            </button>
-            <button className="btn" {...lockedProps(connection, t)} onClick={() => void act(a.id, 'deny')}>
-              {t('approvalsCard.deny')}
-            </button>
-            <button className="btn" {...lockedProps(connection, t)} onClick={() => void act(a.id, 'stop')}>
-              {t('approvalsCard.stopTask')}
-            </button>
-          </div>
-        </div>
-      ))}
-      <p className="state">{t('approvalsCard.note')}</p>
-    </section>
-  );
 }
 
 const loadWork = () => api.workItems();

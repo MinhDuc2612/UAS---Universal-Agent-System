@@ -5,18 +5,25 @@ import { App } from './App';
 
 /** CC-020: the v3 shell. Sidebar with 12 views, header title = view, clock, Live state, mode. */
 
-/** A server that answers /health; /api/v1/providers reports `remote`; the rest 404. `up: false` = unreachable. */
-function server({ up = true, remote = [] as string[] } = {}): void {
+/**
+ * A server that answers /health; /api/v1/providers reports `remote`; `routes` adds
+ * answers by path end; the rest 404. `up: false` = unreachable.
+ */
+function server({ up = true, remote = [] as string[], routes = {} as Record<string, unknown> } = {}): void {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       if (!up) throw new TypeError('Failed to fetch');
       const url = String(input);
-      const body = url.endsWith('/health')
-        ? { ok: true }
-        : url.endsWith('/api/v1/providers')
-          ? { providers: remote, remote, details: [] }
-          : null;
+      const route = Object.keys(routes).find((r) => url.endsWith(r));
+      const body =
+        route !== undefined
+          ? routes[route]
+          : url.endsWith('/health')
+            ? { ok: true }
+            : url.endsWith('/api/v1/providers')
+              ? { providers: remote, remote, details: [] }
+              : null;
       return new Response(JSON.stringify(body ?? { error: 'not found' }), {
         status: body === null ? 404 : 200,
         headers: { 'content-type': 'application/json' },
@@ -69,5 +76,42 @@ describe('CC-020 v3 shell', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Disconnected');
     expect(screen.getByText('disconnected')).toBeInTheDocument();
     expect(document.body).toHaveClass('disconnected');
+  });
+
+  it('a waiting approval: gate banner and nav badge; Review & decide opens the side panel; Esc closes it (CC-022)', async () => {
+    const approval = {
+      id: 'ap-1',
+      taskId: 'task_1',
+      kind: 'file',
+      action: 'write',
+      target: 'package.json',
+      reason: 'protected config',
+      impact: 'Changes package.json on disk',
+      createdAt: 0,
+    };
+    server({
+      routes: {
+        '/api/v1/approvals': { approvals: [approval] },
+        '/api/v1/tasks': {
+          tasks: [{ id: 'task_1', task: 'edit package.json', state: 'blocked', iteration: 1, startedAt: 0 }],
+        },
+        '/api/v1/sessions': { sessions: [] },
+      },
+    });
+    render(<App />);
+    await settle();
+    const banner = screen.getByRole('region', { name: 'Waiting for approval' });
+    expect(banner).toHaveTextContent('⏸ BLOCKED');
+    expect(banner).toHaveTextContent('file write');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: 'Sessions 1 blocked' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(banner).getByRole('button', { name: 'Review & decide' }));
+    const panel = screen.getByRole('complementary', { name: 'Session detail' });
+    expect(within(panel).getByText('edit package.json')).toBeInTheDocument();
+    expect(within(panel).getByText('Changes package.json on disk')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('complementary', { name: 'Session detail' })).not.toBeInTheDocument();
   });
 });

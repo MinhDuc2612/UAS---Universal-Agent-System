@@ -58,6 +58,7 @@ export function requiredPermission(method: string, path: string): Permission {
   if (path === '/api/v1/prompts/scan' || path === '/api/v1/logout') return 'read';
   if (
     path === '/api/v1/tasks' ||
+    path.startsWith('/api/v1/tasks/') ||
     path.startsWith('/api/v1/workflows') ||
     path === '/api/v1/knowledge/ask' ||
     path.startsWith('/api/v1/workers') ||
