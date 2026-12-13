@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { RunSummary, TraceEvent } from '../api/types';
 import { errText, usePoll } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 const LIVE_MS = 2000;
 
@@ -15,6 +16,7 @@ export function MonitorView() {
   const [selected, setSelected] = useState<string | null>(null);
   const [events, setEvents] = useState<readonly TraceEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   usePoll(() => {
     api
@@ -43,21 +45,21 @@ export function MonitorView() {
   return (
     <>
       <div className="card">
-        <h2>Runs (live)</h2>
+        <h2>{t('monitorView.runsLive')}</h2>
         {error !== null && <p className="state error">{error}</p>}
         {runs === null ? (
-          <p className="state">Loading runs…</p>
+          <p className="state">{t('monitorView.loading')}</p>
         ) : runs.length === 0 ? (
-          <p className="state">No runs yet. Start a task or a workflow.</p>
+          <p className="state">{t('monitorView.noRuns')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Task</th>
-                <th>State</th>
-                <th>Tools</th>
-                <th>Risk</th>
-                <th>Updated</th>
+                <th>{t('monitorView.colTask')}</th>
+                <th>{t('monitorView.colState')}</th>
+                <th>{t('monitorView.colTools')}</th>
+                <th>{t('monitorView.colRisk')}</th>
+                <th>{t('monitorView.colUpdated')}</th>
               </tr>
             </thead>
             <tbody>
@@ -91,10 +93,10 @@ export function MonitorView() {
         </div>
       </div>
 
-      <aside className="panel" aria-label="Run trace">
-        <h2>Trace</h2>
+      <aside className="panel" aria-label={t('monitorView.runTrace')}>
+        <h2>{t('monitorView.trace')}</h2>
         {active === undefined ? (
-          <p className="empty">Select a run to see its trace.</p>
+          <p className="empty">{t('monitorView.selectRun')}</p>
         ) : (
           <div>
             <p>

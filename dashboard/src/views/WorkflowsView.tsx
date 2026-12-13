@@ -4,6 +4,7 @@ import type { AgentDefinition, Workflow, WorkflowStageInput } from '../api/types
 import { lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText, usePoll } from '../hooks/usePoll';
+import { useT } from '../i18n';
 import { StateBadge } from './MonitorView';
 
 /** A stage being edited: fan-out tasks are one per line. */
@@ -37,7 +38,8 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
   const [name, setName] = useState('');
   const [agent, setAgent] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([{ kind: 'fanOut', tasks: '' }]);
-  const locked = lockedProps(connection);
+  const t = useT();
+  const locked = lockedProps(connection, t);
 
   const refresh = (): void => {
     api
@@ -87,9 +89,9 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
     <>
       <div>
         <div className="card">
-          <h2>New workflow</h2>
+          <h2>{t('workflowsView.newTitle')}</h2>
           <div className="field">
-            <label htmlFor="wf-name">Name</label>
+            <label htmlFor="wf-name">{t('workflowsView.name')}</label>
             <input
               id="wf-name"
               value={name}
@@ -98,9 +100,9 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="wf-agent">Agent (optional)</label>
+            <label htmlFor="wf-agent">{t('workflowsView.agent')}</label>
             <select id="wf-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
-              <option value="">Default</option>
+              <option value="">{t('workflowsView.defaultAgent')}</option>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -111,7 +113,9 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
           {drafts.map((d, i) => (
             <div className="field" key={i}>
               <label htmlFor={`wf-stage-${i}`}>
-                Stage {i + 1}: {d.kind === 'fanOut' ? 'parallel tasks (one per line)' : 'approval gate (name)'}
+                {d.kind === 'fanOut'
+                  ? t('workflowsView.stageTasks', { n: i + 1 })
+                  : t('workflowsView.stageGate', { n: i + 1 })}
               </label>
               {d.kind === 'fanOut' ? (
                 <textarea
@@ -129,17 +133,17 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
               )}
               {drafts.length > 1 && (
                 <button className="btn" onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}>
-                  Remove stage {i + 1}
+                  {t('workflowsView.removeStage', { n: i + 1 })}
                 </button>
               )}
             </div>
           ))}
           <div className="row">
             <button className="btn" onClick={() => setDrafts([...drafts, { kind: 'fanOut', tasks: '' }])}>
-              + Tasks stage
+              {t('workflowsView.addTasks')}
             </button>
             <button className="btn" onClick={() => setDrafts([...drafts, { kind: 'gate', name: 'review' }])}>
-              + Approval gate
+              {t('workflowsView.addGate')}
             </button>
             <button
               className="btn primary"
@@ -147,26 +151,26 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
               {...locked}
               disabled={locked.disabled || name.trim() === '' || stages.length === 0}
             >
-              Start
+              {t('workflowsView.start')}
             </button>
           </div>
           {error !== null && <p className="state error">{error}</p>}
         </div>
 
         <div className="card">
-          <h2>Workflows</h2>
+          <h2>{t('workflowsView.listTitle')}</h2>
           {workflows === null ? (
-            <p className="state">Loading…</p>
+            <p className="state">{t('workflowsView.loading')}</p>
           ) : workflows.length === 0 ? (
-            <p className="state">No workflows yet.</p>
+            <p className="state">{t('workflowsView.none')}</p>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Status</th>
-                  <th>Stages</th>
-                  <th>Started</th>
+                  <th>{t('workflowsView.colName')}</th>
+                  <th>{t('workflowsView.colStatus')}</th>
+                  <th>{t('workflowsView.colStages')}</th>
+                  <th>{t('workflowsView.colStarted')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -195,10 +199,10 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
         </div>
       </div>
 
-      <aside className="panel" aria-label="Workflow detail">
-        <h2>Workflow</h2>
+      <aside className="panel" aria-label={t('workflowsView.detail')}>
+        <h2>{t('workflowsView.panelTitle')}</h2>
         {current === undefined ? (
-          <p className="empty">Select a workflow to watch it.</p>
+          <p className="empty">{t('workflowsView.select')}</p>
         ) : (
           <div>
             <p>
@@ -208,21 +212,22 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
             <ol className="timeline">
               {current.stages.map((s) => (
                 <li key={s.id}>
-                  <strong>{s.kind === 'fanOut' ? 'Tasks' : 'Gate'}</strong> {s.label} <StateBadge state={s.state} />
+                  <strong>{s.kind === 'fanOut' ? t('workflowsView.kindTasks') : t('workflowsView.kindGate')}</strong>{' '}
+                  {s.label} <StateBadge state={s.state} />
                   {s.results?.map((r, i) => (
                     <div key={i} className="msg">
                       <div className="role">{r.task}</div>
-                      <div className={r.ok ? 'body' : 'body risk'}>{r.ok ? r.output : (r.error ?? 'failed')}</div>
+                      <div className={r.ok ? 'body' : 'body risk'}>
+                        {r.ok ? r.output : (r.error ?? t('workflowsView.failed'))}
+                      </div>
                     </div>
                   ))}
                 </li>
               ))}
             </ol>
             {current.gate !== undefined && (
-              <div className="gate" role="group" aria-label="Gate decision">
-                <div>
-                  Gate <strong>{current.gate.name}</strong> is waiting:
-                </div>
+              <div className="gate" role="group" aria-label={t('workflowsView.gateDecision')}>
+                <div>{t('workflowsView.gateWaiting', { name: current.gate.name })}</div>
                 <pre className="out">{current.gate.proposal}</pre>
                 <div className="gate-actions">
                   <button
@@ -230,14 +235,14 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
                     {...locked}
                     onClick={() => void act(() => api.decideGate(current.id, 'approve'))}
                   >
-                    Approve
+                    {t('workflowsView.approve')}
                   </button>
                   <button
                     className="btn"
                     {...locked}
                     onClick={() => void act(() => api.decideGate(current.id, 'reject'))}
                   >
-                    Reject
+                    {t('workflowsView.reject')}
                   </button>
                 </div>
               </div>
@@ -245,7 +250,7 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
             {(current.status === 'running' || current.status === 'waiting') && (
               <div className="gate-actions">
                 <button className="btn" {...locked} onClick={() => void act(() => api.stopWorkflow(current.id))}>
-                  Stop workflow
+                  {t('workflowsView.stop')}
                 </button>
               </div>
             )}

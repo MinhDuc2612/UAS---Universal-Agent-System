@@ -28,7 +28,7 @@ const RESULT: Record<InstallResult['state'], MessageKey> = {
  */
 export function MarketplaceView({ connection }: Props) {
   const t = useT();
-  const locked = lockedProps(connection);
+  const locked = lockedProps(connection, t);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [capabilities, setCapabilities] = useState<readonly MarketCapability[] | null>(null);

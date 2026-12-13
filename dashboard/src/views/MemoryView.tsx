@@ -4,6 +4,7 @@ import type { MemoryEntry, MemoryHit, MemoryInput, MemoryRead } from '../api/typ
 import { lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 const KINDS = ['note', 'fact', 'decision', 'lesson', 'preference', 'runbook', 'context', 'handoff'];
 const SCOPES = ['project', 'team', 'user'];
@@ -24,7 +25,8 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
   /** Set when the form replaces the selected memory instead of adding one. */
   const [supersedes, setSupersedes] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const locked = lockedProps(connection);
+  const t = useT();
+  const locked = lockedProps(connection, t);
 
   const load = (): void => {
     api
@@ -79,11 +81,11 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
     <>
       <div>
         <div className="card">
-          <h2>Memory vault</h2>
+          <h2>{t('memoryView.title')}</h2>
           <div className="row">
             <input
-              aria-label="Search memory"
-              placeholder="Search…"
+              aria-label={t('memoryView.searchLabel')}
+              placeholder={t('memoryView.searchPlaceholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -91,7 +93,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
               }}
             />
             <button className="btn" onClick={() => void search()}>
-              Search
+              {t('memoryView.search')}
             </button>
             {hits !== null && (
               <button
@@ -101,22 +103,22 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                   setQuery('');
                 }}
               >
-                Show all
+                {t('memoryView.showAll')}
               </button>
             )}
           </div>
           {entries === null ? (
-            <p className="state">Loading…</p>
+            <p className="state">{t('memoryView.loading')}</p>
           ) : rows.length === 0 ? (
-            <p className="state">{hits !== null ? 'No matches.' : 'The vault is empty.'}</p>
+            <p className="state">{hits !== null ? t('memoryView.noMatches') : t('memoryView.empty')}</p>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Title</th>
-                  <th>Kind</th>
-                  <th>Status</th>
-                  <th>{hits !== null ? 'Match' : 'Scope'}</th>
+                  <th>{t('memoryView.colTitle')}</th>
+                  <th>{t('memoryView.colKind')}</th>
+                  <th>{t('memoryView.colStatus')}</th>
+                  <th>{hits !== null ? t('memoryView.colMatch') : t('memoryView.colScope')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -148,13 +150,13 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
         </div>
 
         <div className="card">
-          <h2>{supersedes !== null ? 'Replace memory (new version)' : 'Add memory'}</h2>
+          <h2>{supersedes !== null ? t('memoryView.replaceTitle') : t('memoryView.addTitle')}</h2>
           <div className="field">
-            <label htmlFor="mem-title">Title</label>
+            <label htmlFor="mem-title">{t('memoryView.fieldTitle')}</label>
             <input id="mem-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
           </div>
           <div className="field">
-            <label htmlFor="mem-body">Body (Markdown)</label>
+            <label htmlFor="mem-body">{t('memoryView.fieldBody')}</label>
             <textarea
               id="mem-body"
               rows={5}
@@ -164,7 +166,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
           </div>
           <div className="row">
             <div className="field">
-              <label htmlFor="mem-kind">Kind</label>
+              <label htmlFor="mem-kind">{t('memoryView.fieldKind')}</label>
               <select id="mem-kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
                 {KINDS.map((k) => (
                   <option key={k}>{k}</option>
@@ -172,7 +174,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
               </select>
             </div>
             <div className="field">
-              <label htmlFor="mem-scope">Scope</label>
+              <label htmlFor="mem-scope">{t('memoryView.fieldScope')}</label>
               <select id="mem-scope" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })}>
                 {SCOPES.map((s) => (
                   <option key={s}>{s}</option>
@@ -187,7 +189,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
               disabled={locked.disabled || form.title.trim() === '' || form.body.trim() === ''}
               onClick={() => void save()}
             >
-              {supersedes !== null ? 'Save new version' : 'Save'}
+              {supersedes !== null ? t('memoryView.saveVersion') : t('memoryView.save')}
             </button>
             {supersedes !== null && (
               <button
@@ -197,7 +199,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                   setForm(EMPTY);
                 }}
               >
-                Cancel
+                {t('memoryView.cancel')}
               </button>
             )}
           </div>
@@ -205,10 +207,10 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
         </div>
       </div>
 
-      <aside className="panel" aria-label="Memory detail">
-        <h2>Memory</h2>
+      <aside className="panel" aria-label={t('memoryView.detail')}>
+        <h2>{t('memoryView.panelTitle')}</h2>
         {selected === null ? (
-          <p className="empty">Select a memory to read it.</p>
+          <p className="empty">{t('memoryView.select')}</p>
         ) : (
           <div>
             <p>
@@ -220,9 +222,9 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
             </div>
             {selected.supersededBy !== undefined && (
               <p>
-                Replaced by{' '}
+                {t('memoryView.replacedBy')}{' '}
                 <button className="btn" onClick={() => void open(selected.supersededBy!)}>
-                  newer version
+                  {t('memoryView.openNewer')}
                 </button>
               </p>
             )}
@@ -241,7 +243,7 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
                   });
                 }}
               >
-                Replace with new version
+                {t('memoryView.replace')}
               </button>
             )}
           </div>

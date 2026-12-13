@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { AuditEntry, CostReport, KillState, OrgPolicyBundle, OrgTeam, OrgUser, Role } from '../api/types';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 const ROLES: Role[] = ['viewer', 'service-account', 'developer', 'admin'];
 const usd = (n: number): string => `$${n.toFixed(4)}`;
@@ -25,12 +26,13 @@ export function OrgView() {
   const [newTeam, setNewTeam] = useState('');
   const [bundle, setBundle] = useState('');
   const [reason, setReason] = useState('');
+  const t = useT();
 
   const load = useCallback(async () => {
     try {
-      const [u, t, k, c] = await Promise.all([api.users(), api.teams(), api.killSwitch(), api.costs()]);
+      const [u, tm, k, c] = await Promise.all([api.users(), api.teams(), api.killSwitch(), api.costs()]);
       setUsers(u.users);
-      setTeams(t.teams);
+      setTeams(tm.teams);
       setKill(k);
       setCosts(c);
       setPolicy(await api.orgPolicy().catch(() => null)); // 404 = none published yet
@@ -67,7 +69,7 @@ export function OrgView() {
   };
 
   if (error !== null && users.length === 0) {
-    return <p className="state error">{error.includes('403') ? 'Admins only.' : error}</p>;
+    return <p className="state error">{error.includes('403') ? t('orgView.adminsOnly') : error}</p>;
   }
   const name = (id: string): string => users.find((u) => u.id === id)?.name ?? id;
 
@@ -77,50 +79,49 @@ export function OrgView() {
       {note !== null && <p className="state">{note}</p>}
 
       <div className="card">
-        <h2>Kill switch</h2>
+        <h2>{t('orgView.killSwitch')}</h2>
         {kill?.engaged ? (
           <p>
-            <span className="badge err">ENGAGED</span> by {kill.by ?? '?'} at {kill.at ?? '?'}
+            <span className="badge err">{t('orgView.engaged')}</span>{' '}
+            {t('orgView.engagedBy', { by: kill.by ?? '?', at: kill.at ?? '?' })}
             {kill.reason ? ` — ${kill.reason}` : ''}
           </p>
         ) : (
           <p>
-            <span className="badge on">off</span> Agents run normally.
+            <span className="badge on">{t('orgView.off')}</span> {t('orgView.runNormally')}
           </p>
         )}
         {kill?.engaged ? (
-          <button className="btn" onClick={() => void act(() => api.setKillSwitch(false), 'Kill switch released.')}>
-            Release
+          <button className="btn" onClick={() => void act(() => api.setKillSwitch(false), t('orgView.released'))}>
+            {t('orgView.release')}
           </button>
         ) : (
           <>
             <input
-              aria-label="Reason"
-              placeholder="Reason"
+              aria-label={t('orgView.reason')}
+              placeholder={t('orgView.reason')}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
             <button
               className="btn danger"
-              onClick={() =>
-                void act(() => api.setKillSwitch(true, reason), 'Kill switch engaged: all agent runs stop.')
-              }
+              onClick={() => void act(() => api.setKillSwitch(true, reason), t('orgView.engagedNote'))}
             >
-              Engage kill switch
+              {t('orgView.engage')}
             </button>
           </>
         )}
       </div>
 
       <div className="card">
-        <h2>Users</h2>
+        <h2>{t('orgView.users')}</h2>
         <table className="table">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Kind</th>
-              <th>Role</th>
-              <th>Status</th>
+              <th>{t('orgView.colName')}</th>
+              <th>{t('orgView.colKind')}</th>
+              <th>{t('orgView.colRole')}</th>
+              <th>{t('orgView.colStatus')}</th>
             </tr>
           </thead>
           <tbody>
@@ -130,7 +131,7 @@ export function OrgView() {
                 <td>{u.kind}</td>
                 <td>
                   <select
-                    aria-label={`Role of ${u.name}`}
+                    aria-label={t('orgView.roleOf', { name: u.name })}
                     value={u.role}
                     onChange={(e) => void act(() => api.updateUser(u.id, { role: e.target.value as Role }))}
                   >
@@ -144,7 +145,7 @@ export function OrgView() {
                     className="btn"
                     onClick={() => void act(() => api.updateUser(u.id, { disabled: !u.disabled }))}
                   >
-                    {u.disabled ? 'Enable' : 'Disable'}
+                    {u.disabled ? t('orgView.enable') : t('orgView.disable')}
                   </button>
                 </td>
               </tr>
@@ -152,13 +153,13 @@ export function OrgView() {
           </tbody>
         </table>
         <input
-          aria-label="New user name"
-          placeholder="Name"
+          aria-label={t('orgView.newUserName')}
+          placeholder={t('orgView.namePlaceholder')}
           value={newUser.name}
           onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
         />
         <select
-          aria-label="New user role"
+          aria-label={t('orgView.newUserRole')}
           value={newUser.role}
           onChange={(e) => setNewUser({ ...newUser, role: e.target.value as Role })}
         >
@@ -169,38 +170,43 @@ export function OrgView() {
         <button
           className="btn"
           disabled={newUser.name.trim() === ''}
-          onClick={() => void act(() => api.addUser(newUser.name.trim(), newUser.role), `Added ${newUser.name}.`)}
+          onClick={() =>
+            void act(
+              () => api.addUser(newUser.name.trim(), newUser.role),
+              t('orgView.addedUser', { name: newUser.name })
+            )
+          }
         >
-          Add user
+          {t('orgView.addUser')}
         </button>
       </div>
 
       <div className="card">
-        <h2>Teams</h2>
-        {teams.length === 0 && <p className="state">No teams.</p>}
-        {teams.map((t) => (
-          <div key={t.id}>
-            <strong>{t.name}</strong>{' '}
-            {t.members.map((m) => (
+        <h2>{t('orgView.teams')}</h2>
+        {teams.length === 0 && <p className="state">{t('orgView.noTeams')}</p>}
+        {teams.map((team) => (
+          <div key={team.id}>
+            <strong>{team.name}</strong>{' '}
+            {team.members.map((m) => (
               <span key={m} className="badge">
                 {name(m)}{' '}
                 <button
                   className="btn"
-                  aria-label={`Remove ${name(m)} from ${t.name}`}
-                  onClick={() => void act(() => api.setTeamMember(t.id, m, false))}
+                  aria-label={t('orgView.removeMember', { member: name(m), team: team.name })}
+                  onClick={() => void act(() => api.setTeamMember(team.id, m, false))}
                 >
                   ×
                 </button>
               </span>
             ))}
             <select
-              aria-label={`Add member to ${t.name}`}
+              aria-label={t('orgView.addMember', { team: team.name })}
               value=""
-              onChange={(e) => e.target.value && void act(() => api.setTeamMember(t.id, e.target.value, true))}
+              onChange={(e) => e.target.value && void act(() => api.setTeamMember(team.id, e.target.value, true))}
             >
-              <option value="">+ member</option>
+              <option value="">{t('orgView.memberOption')}</option>
               {users
-                .filter((u) => !t.members.includes(u.id))
+                .filter((u) => !team.members.includes(u.id))
                 .map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.name}
@@ -210,34 +216,34 @@ export function OrgView() {
           </div>
         ))}
         <input
-          aria-label="New team name"
-          placeholder="Team name"
+          aria-label={t('orgView.newTeamName')}
+          placeholder={t('orgView.teamPlaceholder')}
           value={newTeam}
           onChange={(e) => setNewTeam(e.target.value)}
         />
         <button
           className="btn"
           disabled={newTeam.trim() === ''}
-          onClick={() => void act(() => api.addTeam(newTeam.trim()), `Added team ${newTeam}.`)}
+          onClick={() => void act(() => api.addTeam(newTeam.trim()), t('orgView.addedTeam', { name: newTeam }))}
         >
-          Add team
+          {t('orgView.addTeam')}
         </button>
       </div>
 
       <div className="card">
-        <h2>Spending limits + costs</h2>
+        <h2>{t('orgView.spending')}</h2>
         {costs !== null && (
           <>
             <div className="grid">
               <div className="stat">
-                <div className="label">Cost used</div>
+                <div className="label">{t('orgView.costUsed')}</div>
                 <div className="value">
                   {usd(costs.used.costUsd)}
                   {costs.limits.maxCostUsd !== undefined ? ` / ${usd(costs.limits.maxCostUsd)}` : ''}
                 </div>
               </div>
               <div className="stat">
-                <div className="label">Model calls</div>
+                <div className="label">{t('orgView.modelCalls')}</div>
                 <div className="value">
                   {costs.used.calls}
                   {costs.limits.maxCalls !== undefined ? ` / ${costs.limits.maxCalls}` : ''}
@@ -247,9 +253,9 @@ export function OrgView() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>User / team</th>
-                  <th>Calls</th>
-                  <th>Cost</th>
+                  <th>{t('orgView.colWho')}</th>
+                  <th>{t('orgView.colCalls')}</th>
+                  <th>{t('orgView.colCost')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -262,33 +268,31 @@ export function OrgView() {
                 ))}
                 {costs.teams.map((r) => (
                   <tr key={r.id}>
-                    <td>team {r.name}</td>
+                    <td>{t('orgView.teamRow', { name: r.name })}</td>
                     <td>{r.calls}</td>
                     <td>{usd(r.costUsd)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="dim">Limits are `resourceLimits` in the org policy below.</p>
+            <p className="dim">{t('orgView.limitsNote')}</p>
           </>
         )}
       </div>
 
       <div className="card">
-        <h2>Org policy</h2>
+        <h2>{t('orgView.policy')}</h2>
         {policy === null ? (
-          <p className="state">No org policy published.</p>
+          <p className="state">{t('orgView.noPolicy')}</p>
         ) : (
           <>
-            <p>
-              Version {policy.version}, issued {policy.issuedAt}
-            </p>
+            <p>{t('orgView.policyVersion', { version: policy.version, issued: policy.issuedAt })}</p>
             <pre className="mono">{JSON.stringify(policy.policy, null, 2)}</pre>
           </>
         )}
         <textarea
-          aria-label="Signed policy bundle"
-          placeholder="Paste a signed bundle (uas policy sign <policy.json>)"
+          aria-label={t('orgView.bundleLabel')}
+          placeholder={t('orgView.bundlePlaceholder')}
           value={bundle}
           onChange={(e) => setBundle(e.target.value)}
         />
@@ -301,39 +305,39 @@ export function OrgView() {
               try {
                 parsed = JSON.parse(bundle);
               } catch {
-                throw new Error('The bundle is not valid JSON');
+                throw new Error(t('orgView.bundleInvalid'));
               }
               await api.installOrgPolicy(parsed);
               setBundle('');
-            }, 'Org policy installed.')
+            }, t('orgView.policyInstalled'))
           }
         >
-          Install policy
+          {t('orgView.installPolicy')}
         </button>
       </div>
 
       <div className="card">
-        <h2>Audit log</h2>
+        <h2>{t('orgView.audit')}</h2>
         <input
-          aria-label="Filter actor"
-          placeholder="actor id"
+          aria-label={t('orgView.filterActor')}
+          placeholder={t('orgView.actorPlaceholder')}
           value={filter.actor}
           onChange={(e) => setFilter({ ...filter, actor: e.target.value })}
         />
         <input
-          aria-label="Filter action"
-          placeholder="action, e.g. policy.violation"
+          aria-label={t('orgView.filterAction')}
+          placeholder={t('orgView.actionPlaceholder')}
           value={filter.action}
           onChange={(e) => setFilter({ ...filter, action: e.target.value })}
         />
         <table className="table">
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Actor</th>
-              <th>Action</th>
-              <th>Target</th>
-              <th>Outcome</th>
+              <th>{t('orgView.colTime')}</th>
+              <th>{t('orgView.colActor')}</th>
+              <th>{t('orgView.colAction')}</th>
+              <th>{t('orgView.colTarget')}</th>
+              <th>{t('orgView.colOutcome')}</th>
             </tr>
           </thead>
           <tbody>

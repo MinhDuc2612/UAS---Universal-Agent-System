@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { PermissionsInfo } from '../api/types';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 /**
  * Permissions view. Read-only: the policy layers every tool call goes through
@@ -12,6 +13,7 @@ import { errText } from '../hooks/usePoll';
 export function PermissionsView() {
   const [info, setInfo] = useState<PermissionsInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
     api
@@ -21,23 +23,23 @@ export function PermissionsView() {
   }, []);
 
   if (error !== null) return <p className="state error">{error}</p>;
-  if (info === null) return <p className="state">Loading…</p>;
+  if (info === null) return <p className="state">{t('permissionsView.loading')}</p>;
 
   const limits = Object.entries(info.resourceLimits).filter(([, v]) => v !== undefined);
 
   return (
     <div>
       <div className="card">
-        <h2>Permission rules (by layer)</h2>
+        <h2>{t('permissionsView.rulesTitle')}</h2>
         <table className="table">
           <thead>
             <tr>
-              <th>Layer</th>
-              <th>Rule</th>
-              <th>Effect</th>
-              <th>Kind</th>
-              <th>Match</th>
-              <th>Actions</th>
+              <th>{t('permissionsView.colLayer')}</th>
+              <th>{t('permissionsView.colRule')}</th>
+              <th>{t('permissionsView.colEffect')}</th>
+              <th>{t('permissionsView.colKind')}</th>
+              <th>{t('permissionsView.colMatch')}</th>
+              <th>{t('permissionsView.colActions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -49,12 +51,12 @@ export function PermissionsView() {
                   <td>
                     <span className={`badge ${r.effect === 'allow' ? 'on' : 'err'}`}>
                       {r.effect}
-                      {r.requiresApproval === true ? ' + approval' : ''}
+                      {r.requiresApproval === true ? ` + ${t('permissionsView.approval')}` : ''}
                     </span>
                   </td>
                   <td>{r.kind}</td>
-                  <td className="mono">{r.match ?? 'all'}</td>
-                  <td>{r.actions?.join(', ') ?? 'all'}</td>
+                  <td className="mono">{r.match ?? t('permissionsView.all')}</td>
+                  <td>{r.actions?.join(', ') ?? t('permissionsView.all')}</td>
                 </tr>
               ))
             )}
@@ -66,9 +68,9 @@ export function PermissionsView() {
       </div>
 
       <div className="card">
-        <h2>Resource limits</h2>
+        <h2>{t('permissionsView.limitsTitle')}</h2>
         {limits.length === 0 ? (
-          <p className="state">No limits set.</p>
+          <p className="state">{t('permissionsView.noLimits')}</p>
         ) : (
           <div className="grid">
             {limits.map(([k, v]) => (
@@ -82,8 +84,8 @@ export function PermissionsView() {
       </div>
 
       <div className="card">
-        <h2>Always need approval</h2>
-        <p className="dim">Protected files</p>
+        <h2>{t('permissionsView.alwaysApproval')}</h2>
+        <p className="dim">{t('permissionsView.protectedFiles')}</p>
         <div>
           {info.protectedConfigs.map((p) => (
             <span key={p} className="badge mono">
@@ -91,7 +93,7 @@ export function PermissionsView() {
             </span>
           ))}
         </div>
-        <p className="dim">Gated operations</p>
+        <p className="dim">{t('permissionsView.gatedOps')}</p>
         <div>
           {info.gatedOps.map((g) => (
             <span key={g} className="badge mono">

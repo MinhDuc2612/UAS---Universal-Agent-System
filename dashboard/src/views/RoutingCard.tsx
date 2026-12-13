@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ModelInfo, Route, RoutingInfo } from '../api/types';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 /**
  * Routing card (CC-005). Edit the default model and the model routes in
@@ -14,6 +15,7 @@ export function RoutingCard({ models }: { models: readonly ModelInfo[] }) {
   const [defaultModel, setDefaultModel] = useState('');
   const [routes, setRoutes] = useState('[]');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const t = useT();
 
   const load = (): void => {
     api
@@ -32,11 +34,11 @@ export function RoutingCard({ models }: { models: readonly ModelInfo[] }) {
     try {
       parsed = JSON.parse(routes) as Route[];
     } catch {
-      return setMessage({ ok: false, text: 'Routes must be valid JSON (a list).' });
+      return setMessage({ ok: false, text: t('routingCard.invalidJson') });
     }
     try {
       await api.saveRouting({ defaultModel: defaultModel.trim() === '' ? null : defaultModel.trim(), routes: parsed });
-      setMessage({ ok: true, text: 'Saved to ~/.uas/config.json. Restart `uas serve` to apply.' });
+      setMessage({ ok: true, text: t('routingCard.saved') });
       load();
     } catch (e) {
       setMessage({ ok: false, text: errText(e) });
@@ -47,21 +49,22 @@ export function RoutingCard({ models }: { models: readonly ModelInfo[] }) {
 
   return (
     <div className="card">
-      <h2>Routing</h2>
+      <h2>{t('routingCard.title')}</h2>
       {info === null ? (
-        <p className="state">Loading…</p>
+        <p className="state">{t('routingCard.loading')}</p>
       ) : (
         <>
           <p className="dim">
-            Active default model: <span className="mono">{info.active.defaultModel ?? 'none'}</span>
-            {pending && <span className="warn"> · saved changes apply after restart</span>}
+            {t('routingCard.activeDefault')}{' '}
+            <span className="mono">{info.active.defaultModel ?? t('routingCard.none')}</span>
+            {pending && <span className="warn"> · {t('routingCard.savedApplyAfterRestart')}</span>}
           </p>
           <div className="field">
-            <label htmlFor="routing-default">Default model</label>
+            <label htmlFor="routing-default">{t('routingCard.defaultModel')}</label>
             <input
               id="routing-default"
               list="routing-models"
-              placeholder="e.g. ollama:qwen3:8b (empty = none)"
+              placeholder={t('routingCard.defaultModelPlaceholder')}
               value={defaultModel}
               onChange={(e) => setDefaultModel(e.target.value)}
             />
@@ -72,9 +75,7 @@ export function RoutingCard({ models }: { models: readonly ModelInfo[] }) {
             </datalist>
           </div>
           <div className="field">
-            <label htmlFor="routing-routes">
-              Routes (JSON): {'[{ "match": "qwen", "provider": "ollama", "fallback": [...] }]'}
-            </label>
+            <label htmlFor="routing-routes">{t('routingCard.routesLabel')}</label>
             <textarea
               id="routing-routes"
               className="mono"
@@ -84,7 +85,7 @@ export function RoutingCard({ models }: { models: readonly ModelInfo[] }) {
             />
           </div>
           <button className="btn primary" onClick={() => void save()}>
-            Save routing
+            {t('routingCard.save')}
           </button>
         </>
       )}

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ModelCapabilities, ModelInfo, ProviderDetail } from '../api/types';
+import { useT, type MessageKey } from '../i18n';
 import { RoutingCard } from './RoutingCard';
 
-const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: string }> = [
-  { key: 'toolCalling', label: 'tools' },
-  { key: 'streaming', label: 'stream' },
-  { key: 'multimodal', label: 'multimodal' },
-  { key: 'structuredOutput', label: 'structured' },
+const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: MessageKey }> = [
+  { key: 'toolCalling', label: 'modelsView.capTools' },
+  { key: 'streaming', label: 'modelsView.capStream' },
+  { key: 'multimodal', label: 'modelsView.capMultimodal' },
+  { key: 'structuredOutput', label: 'modelsView.capStructured' },
 ];
 
 /**
@@ -19,6 +20,7 @@ export function ModelsView() {
   const [models, setModels] = useState<readonly ModelInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [providers, setProviders] = useState<readonly ProviderDetail[]>([]);
+  const t = useT();
 
   useEffect(() => {
     let alive = true;
@@ -46,14 +48,14 @@ export function ModelsView() {
 
   const providersCard = providers.length > 0 && (
     <div className="card">
-      <h2>Providers</h2>
+      <h2>{t('modelsView.providers')}</h2>
       <table className="table">
         <thead>
           <tr>
-            <th>Provider</th>
-            <th>Where</th>
-            <th>Key</th>
-            <th>State</th>
+            <th>{t('modelsView.colProvider')}</th>
+            <th>{t('modelsView.colWhere')}</th>
+            <th>{t('modelsView.colKey')}</th>
+            <th>{t('modelsView.colState')}</th>
           </tr>
         </thead>
         <tbody>
@@ -67,10 +69,14 @@ export function ModelsView() {
                   </div>
                 )}
               </td>
-              <td>{p.remote ? 'remote' : 'this machine'}</td>
+              <td>{p.remote ? t('modelsView.remote') : t('modelsView.thisMachine')}</td>
               <td>{p.auth}</td>
               <td className={p.reachable === false ? 'warn' : undefined}>
-                {p.reachable === undefined ? '—' : p.reachable ? '● reachable' : '◌ not reachable (stale)'}
+                {p.reachable === undefined
+                  ? '—'
+                  : p.reachable
+                    ? t('modelsView.reachable')
+                    : t('modelsView.notReachable')}
               </td>
             </tr>
           ))}
@@ -79,15 +85,13 @@ export function ModelsView() {
     </div>
   );
 
-  if (error !== null) return <p className="state error">Failed to load models: {error}</p>;
-  if (models === null) return <p className="state">Loading models…</p>;
+  if (error !== null) return <p className="state error">{t('modelsView.failed', { error })}</p>;
+  if (models === null) return <p className="state">{t('modelsView.loading')}</p>;
   if (models.length === 0) {
     return (
       <div>
         {providersCard}
-        <p className="state">
-          No models found. Start Ollama, or set a provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY).
-        </p>
+        <p className="state">{t('modelsView.noModels')}</p>
         <RoutingCard models={[]} />
       </div>
     );
@@ -97,14 +101,14 @@ export function ModelsView() {
     <div>
       {providersCard}
       <div className="card">
-        <h2>Models ({models.length})</h2>
+        <h2>{t('modelsView.title', { count: models.length })}</h2>
         <table className="table">
           <thead>
             <tr>
-              <th>Model</th>
-              <th>Provider</th>
-              <th>Capabilities</th>
-              <th>Context</th>
+              <th>{t('modelsView.colModel')}</th>
+              <th>{t('modelsView.colProvider')}</th>
+              <th>{t('modelsView.colCapabilities')}</th>
+              <th>{t('modelsView.colContext')}</th>
             </tr>
           </thead>
           <tbody>
@@ -120,7 +124,7 @@ export function ModelsView() {
                 <td>
                   {CAP_LABELS.map(({ key, label }) => (
                     <span key={key} className={`badge ${m.capabilities[key] ? 'on' : 'off'}`}>
-                      {label}
+                      {t(label)}
                     </span>
                   ))}
                 </td>

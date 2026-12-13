@@ -39,7 +39,7 @@ function curl(method: string, path: string, body: string): string {
  */
 export function ApiView({ connection }: Props) {
   const t = useT();
-  const locked = lockedProps(connection);
+  const locked = lockedProps(connection, t);
   const [routes, setRoutes] = useState<readonly ApiRouteInfo[] | null>(null);
   const [filter, setFilter] = useState('');
   const [picked, setPicked] = useState<ApiRouteInfo | null>(null);

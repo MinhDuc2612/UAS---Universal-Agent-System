@@ -4,6 +4,7 @@ import type { AgentDefinition, AgentInput, ModelInfo, StatusInfo, UasId } from '
 import { lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
+import { useT } from '../i18n';
 
 interface Props {
   connection: ConnectionState;
@@ -52,7 +53,8 @@ export function AgentsView({ connection }: Props) {
     };
   }, []);
 
-  const locked = lockedProps(connection);
+  const t = useT();
+  const locked = lockedProps(connection, t);
 
   async function startTask() {
     if (task.trim() === '' || starting) return;
@@ -106,34 +108,34 @@ export function AgentsView({ connection }: Props) {
   return (
     <div>
       <div className="card">
-        <h2>Running agents</h2>
+        <h2>{t('agentsView.running')}</h2>
         <div className="grid">
           <div className="stat">
-            <div className="label">Active tasks</div>
+            <div className="label">{t('agentsView.activeTasks')}</div>
             <div className="value">{status?.activeTasks ?? 0}</div>
           </div>
           <div className="stat">
-            <div className="label">Total tasks</div>
+            <div className="label">{t('agentsView.totalTasks')}</div>
             <div className="value">{status?.tasks ?? 0}</div>
           </div>
         </div>
       </div>
 
       <div className="card">
-        <h2>Saved agents</h2>
+        <h2>{t('agentsView.saved')}</h2>
         {agents === null ? (
-          <p className="state">Loading…</p>
+          <p className="state">{t('agentsView.loading')}</p>
         ) : agents.length === 0 ? (
-          <p className="state">No saved agents. An agent is a name + model + prompt you can reuse.</p>
+          <p className="state">{t('agentsView.noAgents')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Agent</th>
-                <th>Model</th>
-                <th>Profile</th>
+                <th>{t('agentsView.colAgent')}</th>
+                <th>{t('agentsView.colModel')}</th>
+                <th>{t('agentsView.colProfile')}</th>
                 <th>
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t('agentsView.colActions')}</span>
                 </th>
               </tr>
             </thead>
@@ -143,14 +145,14 @@ export function AgentsView({ connection }: Props) {
                   <td>
                     {a.name} <span className="mono dim">{a.id}</span>
                   </td>
-                  <td className="mono">{a.model ?? 'default'}</td>
+                  <td className="mono">{a.model ?? t('agentsView.defaultModel')}</td>
                   <td>{a.profile}</td>
                   <td className="row">
                     <button className="btn" {...locked} onClick={() => setEditing({ draft: { ...a }, isNew: false })}>
-                      Edit
+                      {t('agentsView.edit')}
                     </button>
                     <button className="btn" {...locked} onClick={() => void deleteAgent(a.id)}>
-                      Delete
+                      {t('agentsView.delete')}
                     </button>
                   </td>
                 </tr>
@@ -160,7 +162,7 @@ export function AgentsView({ connection }: Props) {
         )}
         {editing === null ? (
           <button className="btn" {...locked} onClick={() => setEditing({ draft: { ...NEW_AGENT }, isNew: true })}>
-            + New agent
+            {t('agentsView.newAgent')}
           </button>
         ) : (
           <AgentEditor
@@ -176,11 +178,11 @@ export function AgentsView({ connection }: Props) {
       </div>
 
       <div className="card">
-        <h2>Agent runtimes (providers)</h2>
+        <h2>{t('agentsView.runtimes')}</h2>
         {status === null ? (
-          <p className="state">Loading…</p>
+          <p className="state">{t('agentsView.loading')}</p>
         ) : status.providers.length === 0 ? (
-          <p className="state">No providers configured.</p>
+          <p className="state">{t('agentsView.noProviders')}</p>
         ) : (
           <div>
             {status.providers.map((p) => (
@@ -193,21 +195,21 @@ export function AgentsView({ connection }: Props) {
       </div>
 
       <div className="card">
-        <h2>Start a task</h2>
+        <h2>{t('agentsView.startTitle')}</h2>
         <div className="field">
-          <label htmlFor="task">Task</label>
+          <label htmlFor="task">{t('agentsView.task')}</label>
           <input
             id="task"
             value={task}
-            placeholder="Describe the task…"
+            placeholder={t('agentsView.taskPlaceholder')}
             onChange={(e) => setTask(e.target.value)}
             {...locked}
           />
         </div>
         <div className="field">
-          <label htmlFor="agent">Agent (optional)</label>
+          <label htmlFor="agent">{t('agentsView.agentOptional')}</label>
           <select id="agent" value={agent} onChange={(e) => setAgent(e.target.value)} {...locked}>
-            <option value="">None</option>
+            <option value="">{t('agentsView.none')}</option>
             {(agents ?? []).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -216,9 +218,9 @@ export function AgentsView({ connection }: Props) {
           </select>
         </div>
         <div className="field">
-          <label htmlFor="model">Model (optional)</label>
+          <label htmlFor="model">{t('agentsView.modelOptional')}</label>
           <select id="model" value={model} onChange={(e) => setModel(e.target.value)} {...locked}>
-            <option value="">Default</option>
+            <option value="">{t('agentsView.default')}</option>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -231,14 +233,10 @@ export function AgentsView({ connection }: Props) {
           onClick={() => void startTask()}
           disabled={locked.disabled || task.trim() === '' || starting}
         >
-          {starting ? 'Starting…' : 'Start'}
+          {starting ? t('agentsView.starting') : t('agentsView.start')}
         </button>
         {error !== null && <p className="state error">{error}</p>}
-        {started !== null && (
-          <p className="state">
-            Started <span className="mono">{started}</span>
-          </p>
-        )}
+        {started !== null && <p className="state">{t('agentsView.started', { id: started })}</p>}
         <div className="cli-hint">
           <span className="prompt">$</span> uas run "task" [--model &lt;id&gt;]
         </div>
@@ -264,11 +262,16 @@ function AgentEditor(props: {
   locked: boolean;
 }) {
   const { draft, onChange } = props;
+  const t = useT();
   return (
-    <div className="gate" role="group" aria-label={props.isNew ? 'New agent' : `Edit agent ${draft.id}`}>
+    <div
+      className="gate"
+      role="group"
+      aria-label={props.isNew ? t('agentsView.editorNew') : t('agentsView.editorEdit', { id: draft.id })}
+    >
       <div className="row">
         <div className="field">
-          <label htmlFor="agent-id">Id (a-z, 0-9, - or _)</label>
+          <label htmlFor="agent-id">{t('agentsView.fieldId')}</label>
           <input
             id="agent-id"
             value={draft.id}
@@ -277,13 +280,13 @@ function AgentEditor(props: {
           />
         </div>
         <div className="field">
-          <label htmlFor="agent-name">Name</label>
+          <label htmlFor="agent-name">{t('agentsView.fieldName')}</label>
           <input id="agent-name" value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
         </div>
       </div>
       <div className="row">
         <div className="field">
-          <label htmlFor="agent-model">Model</label>
+          <label htmlFor="agent-model">{t('agentsView.fieldModel')}</label>
           <select
             id="agent-model"
             value={draft.model ?? ''}
@@ -291,7 +294,7 @@ function AgentEditor(props: {
               onChange(e.target.value === '' ? without(draft, 'model') : { ...draft, model: e.target.value })
             }
           >
-            <option value="">Default</option>
+            <option value="">{t('agentsView.default')}</option>
             {props.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -300,7 +303,7 @@ function AgentEditor(props: {
           </select>
         </div>
         <div className="field">
-          <label htmlFor="agent-profile">Profile</label>
+          <label htmlFor="agent-profile">{t('agentsView.fieldProfile')}</label>
           <select
             id="agent-profile"
             value={draft.profile}
@@ -312,7 +315,7 @@ function AgentEditor(props: {
           </select>
         </div>
         <div className="field">
-          <label htmlFor="agent-iter">Max steps</label>
+          <label htmlFor="agent-iter">{t('agentsView.fieldMaxSteps')}</label>
           <input
             id="agent-iter"
             type="number"
@@ -330,7 +333,7 @@ function AgentEditor(props: {
         </div>
       </div>
       <div className="field">
-        <label htmlFor="agent-prompt">System prompt (empty = the profile's)</label>
+        <label htmlFor="agent-prompt">{t('agentsView.fieldPrompt')}</label>
         <textarea
           id="agent-prompt"
           rows={4}
@@ -344,10 +347,10 @@ function AgentEditor(props: {
           disabled={props.locked || draft.id.trim() === '' || draft.name.trim() === ''}
           onClick={props.onSave}
         >
-          Save agent
+          {t('agentsView.save')}
         </button>
         <button className="btn" onClick={props.onCancel}>
-          Cancel
+          {t('agentsView.cancel')}
         </button>
       </div>
     </div>

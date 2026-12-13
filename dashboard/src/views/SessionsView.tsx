@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ChatMessage, SessionDetail, SessionSummary } from '../api/types';
+import { useT } from '../i18n';
 
 /**
  * Sessions view (CC-002). Lists sessions; selecting one loads its messages
@@ -13,6 +14,7 @@ export function SessionsView() {
   const [selected, setSelected] = useState<SessionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const t = useT();
 
   useEffect(() => {
     let alive = true;
@@ -49,20 +51,20 @@ export function SessionsView() {
   return (
     <>
       <div className="card">
-        <h2>Sessions</h2>
+        <h2>{t('sessionsView.title')}</h2>
         {error !== null && <p className="state error">{error}</p>}
         {sessions === null ? (
-          <p className="state">Loading sessions…</p>
+          <p className="state">{t('sessionsView.loading')}</p>
         ) : sessions.length === 0 ? (
-          <p className="state">No sessions yet.</p>
+          <p className="state">{t('sessionsView.noSessions')}</p>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Session</th>
-                <th>Model</th>
-                <th>Messages</th>
-                <th>Updated</th>
+                <th>{t('sessionsView.colSession')}</th>
+                <th>{t('sessionsView.colModel')}</th>
+                <th>{t('sessionsView.colMessages')}</th>
+                <th>{t('sessionsView.colUpdated')}</th>
               </tr>
             </thead>
             <tbody>
@@ -91,12 +93,12 @@ export function SessionsView() {
         </div>
       </div>
 
-      <aside className="panel" aria-label="Session detail">
-        <h2>Session trace</h2>
+      <aside className="panel" aria-label={t('sessionsView.detail')}>
+        <h2>{t('sessionsView.trace')}</h2>
         {loadingDetail ? (
-          <p className="state">Loading…</p>
+          <p className="state">{t('sessionsView.loadingDetail')}</p>
         ) : selected === null ? (
-          <p className="empty">Select a session to view its messages.</p>
+          <p className="empty">{t('sessionsView.selectSession')}</p>
         ) : (
           <div>
             <div className="mono" style={{ color: 'var(--dim)', marginBottom: 10 }}>
