@@ -113,6 +113,9 @@ export function App() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main">
+        {t('app.skipToMain')}
+      </a>
       <header className="header">
         <div className="brand">
           <span className="logo">UAS</span>
@@ -158,7 +161,7 @@ export function App() {
         </div>
       )}
 
-      <main className="main">
+      <main className="main" id="main" tabIndex={-1}>
         {signIn.length > 0 ? (
           <SignIn methods={signIn} />
         ) : (
