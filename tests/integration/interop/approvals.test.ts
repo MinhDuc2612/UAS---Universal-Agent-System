@@ -102,6 +102,23 @@ async function streamEvents(base: string, taskId: string): Promise<Array<Record<
 }
 
 describe('approval gate over the API', () => {
+  it('GET /api/v1/tasks: the task is blocked while it waits, then done with its session (Phase 7b)', async () => {
+    const { base } = await setup();
+    const taskId = await startTask(base);
+    const approval = await waitForApproval(base);
+    const list = async (): Promise<Array<Record<string, unknown>>> =>
+      ((await (await fetch(`${base}/api/v1/tasks`)).json()) as { tasks: Array<Record<string, unknown>> }).tasks;
+
+    expect(await list()).toEqual([
+      expect.objectContaining({ id: taskId, task: 'edit package.json', state: 'blocked', iteration: 1 }),
+    ]);
+    await decide(base, approval.id, 'approve');
+    await streamEvents(base, taskId);
+    const [done] = await list();
+    expect(done).toMatchObject({ id: taskId, state: 'done', iteration: 2 });
+    expect(done?.['sessionId']).toEqual(expect.any(String));
+  });
+
   it('a write to package.json waits for the user, with why and impact; approve runs it', async () => {
     const { root, base } = await setup();
     const taskId = await startTask(base);

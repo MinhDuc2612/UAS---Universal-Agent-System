@@ -34,6 +34,11 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: 'GET', path: '/api/v1/sessions', summary: 'Sessions' },
   { method: 'GET', path: '/api/v1/sessions/:id', summary: 'One session with its messages' },
   { method: 'DELETE', path: '/api/v1/sessions/:id', summary: 'Delete a session' },
+  {
+    method: 'GET',
+    path: '/api/v1/tasks',
+    summary: 'Tasks: running, waiting for approval, or finished in the last 10 minutes',
+  },
   { method: 'POST', path: '/api/v1/tasks', summary: 'Start a task', body: { task: 'Explain this project' } },
   { method: 'GET', path: '/api/v1/tasks/:id/stream', summary: 'Events of a running task (server-sent events)' },
   { method: 'GET', path: '/api/v1/memory?query=', summary: 'Search memory' },

@@ -22,6 +22,7 @@
  *   GET  /api/v1/plugins      — discovered plugins and their state (IP-011)
  *   GET  /api/v1/sessions     — list sessions
  *   GET  /api/v1/sessions/:id — read a session
+ *   GET  /api/v1/tasks        — tasks: running, blocked on an approval, or finished in the last 10 minutes
  *   POST /api/v1/tasks        — run a task (JSON body {task, model?, sessionId?})
  *   GET  /api/v1/tasks/:id/stream — SSE stream of a running task's events
  *   GET  /api/v1/memory?query= — search the memory vault
@@ -291,6 +292,16 @@ function resolveStaticFile(root: string, urlPath: string): string | null {
 /** A tracked in-flight task and its SSE subscribers. */
 interface ActiveTask {
   readonly id: string;
+  /** What the user asked, the agent that runs it, who asked, and when (`GET /api/v1/tasks`). */
+  readonly task: string;
+  readonly agent?: string;
+  readonly actor?: string;
+  readonly startedAt: number;
+  /** The session: the one given, else the one the run made (known when it ends). */
+  sessionId?: string | undefined;
+  iteration: number;
+  /** Set when the run ends. */
+  ok?: boolean;
   readonly result: Promise<AgentResult>;
   readonly events: Array<{ type: string; [key: string]: unknown }>;
   readonly listeners: Set<(event: { type: string; [key: string]: unknown }) => void>;
@@ -531,6 +542,13 @@ export class UasApiServer {
   private canUseSession(principal: Principal, metadata: Record<string, unknown> | undefined): boolean {
     if (this.identity === undefined || principal.via === 'bootstrap') return true;
     return this.identity.canAccessSession(principal.user, metadata as SessionAccess | undefined);
+  }
+
+  /** A task is visible to whoever may use its session; a task with no session yet, to who started it. */
+  private canUseTask(principal: Principal, task: ActiveTask): boolean {
+    if (this.identity === undefined || principal.via === 'bootstrap') return true;
+    if (task.sessionId === undefined) return task.actor === principal.user.id;
+    return this.canUseSession(principal, this.runtime.sessions.getSession(task.sessionId)?.metadata);
   }
 
   /** SSO: GET /auth/login (redirect to the IdP) and GET /auth/callback (back from it). */
@@ -954,6 +972,25 @@ export class UasApiServer {
       });
     }
 
+    // Phase 7b (CC-021): the server's tasks, running and finished in the last 10 minutes, newest
+    // first; blocked = a tool call waits for approval. Server mode: only tasks of sessions you may use.
+    if (path === '/api/v1/tasks' && method === 'GET') {
+      const waiting = new Set((this.approvals?.list() ?? []).map((a) => a.taskId));
+      const tasks = [...this.tasks.values()]
+        .filter((t) => this.canUseTask(principal, t))
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .map((t) => ({
+          id: t.id,
+          task: t.task,
+          ...(t.agent !== undefined ? { agent: t.agent } : {}),
+          ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),
+          state: !t.done ? (waiting.has(t.id) ? 'blocked' : 'running') : t.ok === true ? 'done' : 'failed',
+          iteration: t.iteration,
+          startedAt: t.startedAt,
+        }));
+      return sendJson(res, 200, { tasks });
+    }
+
     const streamMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/stream$/);
     if (streamMatch && method === 'GET') {
       return this.streamTask(res, decodeURIComponent(streamMatch[1]!));
@@ -1263,6 +1300,11 @@ export class UasApiServer {
             event.type === 'iteration'
               ? { type: 'iteration', iteration: event.iteration, toolCalls: [...event.toolCalls] }
               : { type: 'result', result: event.result };
+          if (event.type === 'iteration') active.iteration = event.iteration;
+          else {
+            active.ok = event.result.ok;
+            active.sessionId ??= event.result.sessionId;
+          }
           active.events.push(record);
           for (const listener of active.listeners) listener(record);
           if (event.type === 'result') active.done = true;
@@ -1270,6 +1312,12 @@ export class UasApiServer {
       });
     const active: ActiveTask = {
       id,
+      task,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(on.actor !== undefined ? { actor: on.actor } : {}),
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      startedAt: Date.now(),
+      iteration: 0,
       events: [],
       listeners: new Set(),
       done: false,
@@ -1284,6 +1332,7 @@ export class UasApiServer {
     active.result.then(forget, (err: unknown) => {
       const record = { type: 'result', result: { ok: false, stopReason: 'error', error: String(err) } };
       active.events.push(record);
+      active.ok = false;
       active.done = true;
       for (const listener of active.listeners) listener(record);
       forget();

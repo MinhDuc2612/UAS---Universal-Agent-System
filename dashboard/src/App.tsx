@@ -211,7 +211,7 @@ export function App() {
             <SignIn methods={signIn} />
           ) : (
             <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
-              {view === 'status' && <StatusView connection={state} />}
+              {view === 'status' && <StatusView connection={state} onGo={setView} />}
               {view === 'agents' && <AgentsView connection={state} />}
               {view === 'models' && <ModelsView />}
               {view === 'sessions' && <SessionsView />}

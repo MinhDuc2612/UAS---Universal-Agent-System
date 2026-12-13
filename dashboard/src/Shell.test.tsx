@@ -62,7 +62,7 @@ describe('CC-020 v3 shell', () => {
     server({ up: false });
     render(<App />);
     await settle();
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByText('—')).toBeInTheDocument();
     const banner = screen.getByRole('alert');
     expect(banner).toHaveTextContent('Connection lost.');
     expect(within(banner).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();

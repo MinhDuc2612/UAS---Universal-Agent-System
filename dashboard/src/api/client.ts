@@ -39,6 +39,7 @@ import type {
   RunSummary,
   SessionDetail,
   SessionSummary,
+  TaskInfo,
   StatusInfo,
   TraceEvent,
   UasId,
@@ -164,6 +165,9 @@ export const api = {
   },
   workItems(): Promise<{ workItems: readonly WorkItem[] }> {
     return get('/api/v1/work-items');
+  },
+  tasks(): Promise<{ tasks: readonly TaskInfo[] }> {
+    return get('/api/v1/tasks');
   },
   sessions(): Promise<{ sessions: readonly SessionSummary[] }> {
     return get('/api/v1/sessions');

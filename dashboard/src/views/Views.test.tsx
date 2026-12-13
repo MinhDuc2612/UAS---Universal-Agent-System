@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ModelsView } from './ModelsView';
 import { SessionsView } from './SessionsView';
 import { StatusView } from './StatusView';
-import { ResourcesCard } from './ResourcesCard';
+import { ResourcesCard, resources } from './ResourcesCard';
 import { ApprovalsCard, WorkItemsCard } from './StatusCards';
 import { App } from '../App';
 
@@ -18,6 +18,20 @@ const APPROVAL = {
   impact: 'Changes package.json on disk',
   createdAt: 0,
 };
+
+const TASKS = [
+  {
+    id: 'task_1',
+    task: 'edit package.json',
+    agent: 'coder',
+    sessionId: 's-1',
+    state: 'blocked',
+    iteration: 1,
+    startedAt: 0,
+  },
+  { id: 'task_2', task: 'Explain this project', state: 'running', iteration: 3, startedAt: 0 },
+  { id: 'task_3', task: 'Old task', state: 'failed', iteration: 2, startedAt: 0 },
+];
 
 const GB = 2 ** 30;
 const HARDWARE = {
@@ -48,41 +62,43 @@ function mockFetch(): void {
               },
             ],
           }
-        : url.includes('/api/v1/status')
-          ? { cwd: '/tmp/uas', providers: ['ollama', 'anthropic'], sessions: 3, tasks: 5, activeTasks: 1 }
-          : url.includes('/api/v1/hardware')
-            ? HARDWARE
-            : url.includes('/api/v1/approvals')
-              ? { approvals: [APPROVAL] }
-              : url.includes('/api/v1/doctor')
-                ? {
-                    checks: [
-                      { name: 'node version', ok: true, detail: 'v22' },
-                      { name: 'gpu', ok: true, detail: 'RTX 3090 · discrete memory' },
-                    ],
-                  }
-                : url.includes('/api/v1/cost')
+        : url.includes('/api/v1/tasks')
+          ? { tasks: TASKS }
+          : url.includes('/api/v1/status')
+            ? { cwd: '/tmp/uas', providers: ['ollama', 'anthropic'], sessions: 3, tasks: 5, activeTasks: 1 }
+            : url.includes('/api/v1/hardware')
+              ? HARDWARE
+              : url.includes('/api/v1/approvals')
+                ? { approvals: [APPROVAL] }
+                : url.includes('/api/v1/doctor')
                   ? {
-                      used: { costUsd: 0.04, calls: 3, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
-                      limits: { maxCostUsd: 5 },
+                      checks: [
+                        { name: 'node version', ok: true, detail: 'v22' },
+                        { name: 'gpu', ok: true, detail: 'RTX 3090 · discrete memory' },
+                      ],
                     }
-                  : url.includes('/api/v1/routing')
-                    ? { active: { routes: [] }, saved: { routes: [] } }
-                    : url.includes('/api/v1/providers')
-                      ? {
-                          providers: ['ollama'],
-                          remote: [],
-                          details: [
-                            {
-                              id: 'ollama',
-                              remote: false,
-                              auth: 'no key needed',
-                              endpoint: 'http://127.0.0.1:11434',
-                              reachable: false,
-                            },
-                          ],
-                        }
-                      : {};
+                  : url.includes('/api/v1/cost')
+                    ? {
+                        used: { costUsd: 0.04, calls: 3, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+                        limits: { maxCostUsd: 5 },
+                      }
+                    : url.includes('/api/v1/routing')
+                      ? { active: { routes: [] }, saved: { routes: [] } }
+                      : url.includes('/api/v1/providers')
+                        ? {
+                            providers: ['ollama'],
+                            remote: [],
+                            details: [
+                              {
+                                id: 'ollama',
+                                remote: false,
+                                auth: 'no key needed',
+                                endpoint: 'http://127.0.0.1:11434',
+                                reachable: false,
+                              },
+                            ],
+                          }
+                        : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     })
   );
@@ -112,16 +128,41 @@ describe('StatusView', () => {
   beforeEach(() => mockFetch());
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders runtime status counts and the CLI hint', async () => {
-    render(<StatusView connection="connected" />);
-    // "Providers" appears as both a stat label and a card heading.
-    expect((await screen.findAllByText('Providers')).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('Sessions')).toBeInTheDocument();
-    expect(screen.getByText('Active tasks')).toBeInTheDocument();
-    // The working directory value renders.
-    expect(screen.getByText('/tmp/uas')).toBeInTheDocument();
-    // Every action shows its CLI command (v3 rule 1).
-    expect(screen.getByText('uas status')).toBeInTheDocument();
+  it('sums up tasks, models, cost and checks from the API, and lists the active tasks (CC-021)', async () => {
+    const onGo = vi.fn();
+    render(<StatusView connection="connected" onGo={onGo} />);
+    expect(await screen.findByText('1 running')).toBeInTheDocument();
+    expect(screen.getByText('1 blocked · 1 failed')).toBeInTheDocument();
+    // ollama does not answer: 1 of 2 models can be used.
+    expect(await screen.findByText('1/2')).toBeInTheDocument();
+    expect(screen.getByText('ollama stale')).toBeInTheDocument();
+    expect(await screen.findByText('2/2')).toBeInTheDocument();
+
+    // Active = running or blocked; the failed task is not in the list.
+    const active = screen.getByRole('heading', { name: 'Active sessions' }).closest('section')!;
+    expect(within(active).getByText('⏸ blocked')).toBeInTheDocument();
+    expect(within(active).getByText('▶ running')).toBeInTheDocument();
+    expect(within(active).queryByText('Old task')).not.toBeInTheDocument();
+    fireEvent.click(within(active).getByText('All sessions →'));
+    expect(onGo).toHaveBeenCalledWith('sessions');
+  });
+
+  it('a summary cell opens its detail table; Close × shuts it', async () => {
+    render(<StatusView connection="connected" onGo={() => {}} />);
+    const checks = await screen.findByRole('button', { name: /^Checks/ });
+    fireEvent.click(checks);
+    expect(checks).toHaveAttribute('aria-expanded', 'true');
+    const detail = screen.getByRole('heading', { name: 'Checks · detail' }).closest('section')!;
+    expect(within(detail).getByText('✓ node version')).toBeInTheDocument();
+    fireEvent.click(within(detail).getByText('Close ×'));
+    expect(screen.queryByRole('heading', { name: 'Checks · detail' })).not.toBeInTheDocument();
+  });
+
+  it('shows a running task as stale while disconnected', async () => {
+    const { rerender } = render(<StatusView connection="connected" onGo={() => {}} />);
+    expect(await screen.findByText('▶ running')).toBeInTheDocument();
+    rerender(<StatusView connection="disconnected" onGo={() => {}} />);
+    expect(screen.getByText('◌ stale')).toBeInTheDocument();
   });
 });
 
@@ -166,12 +207,32 @@ describe('ResourcesCard', () => {
   beforeEach(() => mockFetch());
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shows detected memory, each GPU, and a model that spills to RAM', async () => {
-    render(<ResourcesCard />);
+  it('shows CPU, RAM and each GPU as a bar with values; a full bar is high', async () => {
+    const { container } = render(<ResourcesCard />);
     expect(await screen.findByText('RAM')).toBeInTheDocument();
-    expect(screen.getByText('64.0 GB')).toBeInTheDocument();
-    expect(screen.getByText(/RTX 3090 · VRAM 20\.0 GB \/ 24\.0 GB · 90% busy/)).toBeInTheDocument();
-    expect(screen.getByText(/4\.0 GB runs from RAM/)).toBeInTheDocument();
+    expect(screen.getByText('24.0 / 64.0 GB')).toBeInTheDocument();
+    expect(screen.getByText('40.0 GB free · 4.0 GB runs from RAM (slower)')).toBeInTheDocument();
+    expect(screen.getByText('20.0 / 24.0 GB')).toBeInTheDocument();
+    expect(screen.getByText('VRAM · RTX 3090 · 90% busy')).toBeInTheDocument();
+    // VRAM 20/24 = 83%: at or over 80% the bar turns --warn.
+    expect(screen.getByText('83%')).toBeInTheDocument();
+    expect(container.querySelectorAll('.bar.high')).toHaveLength(1);
+  });
+
+  it('gives an Apple GPU no bar: it shares unified memory, so there is no VRAM to measure', () => {
+    const t = (k: string, v?: Record<string, unknown>) => `${k}${v ? JSON.stringify(v) : ''}`;
+    const cells = resources(
+      {
+        memory: { kind: 'unified', totalBytes: 32 * GB, freeBytes: 8 * GB },
+        cpu: { model: 'Apple M4', cores: 10, load1: 20 },
+        gpus: [{ vendor: 'apple', index: 0, name: 'Apple M4' }],
+      },
+      t as never
+    );
+    expect(cells[0]?.share).toBe(1); // load over the core count is capped at 100%
+    expect(cells[1]?.share).toBe(0.75);
+    expect(cells[2]).toMatchObject({ v: '—' });
+    expect(cells[2]?.share).toBeUndefined();
   });
 });
 
@@ -223,10 +284,10 @@ describe('Status cards (design v3)', () => {
   });
 
   it('Status shows checks and cost', async () => {
-    render(<StatusView connection="connected" />);
-    expect(await screen.findByText('Checks 2/2')).toBeInTheDocument();
+    render(<StatusView connection="connected" onGo={() => {}} />);
+    expect(await screen.findByText('2 pass · 0 warn')).toBeInTheDocument();
     expect(await screen.findByText('$0.04')).toBeInTheDocument();
-    expect(screen.getByText('/ $5.00 limit')).toBeInTheDocument();
+    expect(screen.getByText('/ $5.00 limit · since start')).toBeInTheDocument();
   });
 
   it('Models shows each provider with its key and state', async () => {

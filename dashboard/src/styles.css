@@ -790,6 +790,322 @@ body.disconnected .panel {
   margin-top: 12px;
 }
 
+/* Arabic: no letter spacing (it breaks the joined letters). Geist Mono has no
+   Arabic; after a mono font Chrome falls back to a mono Arabic font (Courier
+   New, stretched), so name proportional Arabic fonts first (macOS, Windows, Linux). */
+[dir='rtl'] {
+  --font-mono: 'Geist Mono', 'Geeza Pro', 'Segoe UI', 'Noto Sans Arabic', Tahoma, sans-serif;
+}
+
+[dir='rtl'] .cell-key,
+[dir='rtl'] .sec-title,
+[dir='rtl'] .res-label {
+  letter-spacing: 0;
+}
+
+/* ---- Status page (v3, CC-021): summary strip, sections, doctor, resources ---- */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.cell {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 12px;
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cell:hover,
+.cell[aria-expanded='true'] {
+  background: var(--bg-elev-2);
+}
+
+.cell[aria-expanded='true'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.cell-key,
+.sec-title,
+.res-label {
+  margin: 0;
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cell-key {
+  color: var(--faint);
+}
+
+.cell-value {
+  font: 500 13px var(--font-mono);
+}
+
+.cell-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 12px var(--font-mono);
+  color: var(--dim);
+}
+
+.caret {
+  margin-inline-start: auto;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.sec {
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sec-title,
+.res-label {
+  color: var(--dim);
+}
+
+.detail {
+  flex: none;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.detail .sec-head {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.link-btn.acc {
+  color: var(--accent);
+}
+
+.line {
+  display: grid;
+  gap: 12px;
+  align-items: baseline;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 5px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--rule2);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+}
+
+button.line {
+  cursor: pointer;
+}
+
+button.line:hover {
+  background: var(--bg-elev-2);
+}
+
+.line.empty {
+  display: block;
+  color: var(--dim);
+}
+
+.line.error {
+  color: var(--err);
+}
+
+.detail-row {
+  grid-template-columns: 150px 112px minmax(0, 1fr) 170px;
+}
+
+.active-row {
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.doctor-row {
+  grid-template-columns: 14px 80px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.work-row {
+  grid-template-columns: 120px 92px minmax(0, 1fr);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+  align-items: stretch;
+}
+
+.res {
+  display: grid;
+  grid-template-columns: auto repeat(auto-fit, minmax(260px, 1fr));
+  flex: none;
+}
+
+.res-label {
+  padding: 9px 12px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.res-note {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--dim);
+}
+
+.res-note.error {
+  color: var(--err);
+}
+
+.res-cell {
+  display: grid;
+  grid-template-columns: 44px minmax(60px, 1fr) 104px 34px;
+  gap: 3px 10px;
+  align-items: center;
+  padding: 7px 12px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.res-cell .v,
+.res-cell .pct {
+  font: 12px var(--font-mono);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.res-cell .v {
+  color: var(--dim);
+}
+
+.res-cell .pct {
+  color: var(--text);
+}
+
+.res-cell .sub {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--font-mono);
+  color: var(--faint);
+}
+
+.bar {
+  height: 4px;
+  background: var(--track);
+}
+
+.bar > div {
+  height: 4px;
+  background: var(--accent);
+}
+
+.bar.high > div {
+  background: var(--warn);
+}
+
+/* Colour and layout helpers (v3 colour names: acc, ink2; v3 dim is --faint). */
+.acc {
+  color: var(--accent);
+}
+
+.ink2 {
+  color: var(--ink2);
+}
+
+.faint {
+  color: var(--faint);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.end {
+  text-align: end;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ST: one colour per task state (components/status.ts). */
+.st-running {
+  color: var(--ok);
+}
+
+.st-blocked {
+  color: var(--warn);
+}
+
+.st-failed {
+  color: var(--err);
+}
+
+.st-idle {
+  color: var(--dim);
+}
+
+.st-stale {
+  color: var(--faint);
+}
+
+.st-done {
+  color: var(--info);
+}
+
 /* ---- Advanced views (CC-004 … CC-009) ---- */
 .field textarea,
 .row > input {

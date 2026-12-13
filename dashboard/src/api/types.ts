@@ -86,6 +86,20 @@ export interface PendingApproval {
   createdAt: number;
 }
 
+/** `GET /api/v1/tasks`: a server task (running, waiting for approval, or finished in the last 10 minutes). */
+export type TaskState = 'running' | 'blocked' | 'done' | 'failed';
+
+export interface TaskInfo {
+  id: string;
+  task: string;
+  agent?: string;
+  /** The session it runs in; a new session is known when the task ends. */
+  sessionId?: UasId;
+  state: TaskState;
+  iteration: number;
+  startedAt: number;
+}
+
 export interface SessionSummary {
   id: UasId;
   createdAt: number;

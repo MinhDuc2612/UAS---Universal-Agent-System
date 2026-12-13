@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { ApprovalDecision, CostInfo, DoctorCheck, PendingApproval, WorkItem } from '../api/types';
+import type { ApprovalDecision, PendingApproval, WorkItem } from '../api/types';
 import { isLocked, lockedProps } from '../components/gate';
 import type { ConnectionState } from '../hooks/useConnection';
 import { useT } from '../i18n';
@@ -90,126 +90,42 @@ export function ApprovalsCard({ connection }: { connection: ConnectionState }) {
   );
 }
 
-/** Doctor card: the same checks as `uas doctor`. */
-export function DoctorCard() {
-  const { data, error } = useLoad(api.doctor);
-  const t = useT();
-  const checks: readonly DoctorCheck[] = data?.checks ?? [];
-  const passed = checks.filter((c) => c.ok).length;
-  return (
-    <div className="card">
-      <h2>{data !== null ? t('doctorCard.checksCount', { passed, total: checks.length }) : t('doctorCard.checks')}</h2>
-      {error !== null ? (
-        <p className="state error">{t('doctorCard.failed', { error })}</p>
-      ) : data === null ? (
-        <p className="state">{t('doctorCard.running')}</p>
-      ) : (
-        <ul className="mono">
-          {checks.map((c) => (
-            <li key={c.name} className={c.ok ? undefined : 'warn'}>
-              {c.ok ? '✓' : '✗'} {c.name}: {c.detail}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="cli-hint">
-        <span className="prompt">$</span> uas doctor
-      </div>
-    </div>
-  );
-}
-
 const loadWork = () => api.workItems();
 const DONE = new Set(['done', 'closed', 'cancelled']);
 
 /**
- * Work items card (ECC control pane parity): the open items of `uas work`.
- * Hidden for a user who is not an admin (the list is shared by the server).
+ * Work items (ECC control pane parity): the open items of `uas work`, as a
+ * section under Resources. Shown only when an item is open (the v3 Status page
+ * has no empty slot for it); hidden for a user who is not an admin.
  */
 export function WorkItemsCard() {
   const { data, error } = useLoad(loadWork);
   const t = useT();
   if (error?.startsWith('UAS API 403')) return null;
   const open: readonly WorkItem[] = (data?.workItems ?? []).filter((w) => !DONE.has(w.status));
+  if (error === null && open.length === 0) return null;
   return (
-    <div className="card">
-      <h2>{data !== null ? t('workItemsCard.titleOpen', { count: open.length }) : t('workItemsCard.title')}</h2>
+    <section className="sec">
+      <div className="sec-head">
+        <h2 className="sec-title">
+          {error === null ? t('workItemsCard.titleOpen', { count: open.length }) : t('workItemsCard.title')}
+        </h2>
+        <span className="mono faint">uas work list</span>
+      </div>
       {error !== null ? (
-        <p className="state error">{t('workItemsCard.failed', { error })}</p>
-      ) : data === null ? (
-        <p className="state">{t('workItemsCard.loading')}</p>
-      ) : open.length === 0 ? (
-        <p className="state">{t('workItemsCard.none')}</p>
+        <p className="line empty error">{t('workItemsCard.failed', { error })}</p>
       ) : (
-        <ul className="mono">
-          {open.map((w) => (
-            <li key={w.id}>
-              {w.id} · {w.status} · {w.url !== undefined ? <a href={w.url}>{w.title}</a> : w.title}
+        open.map((w) => (
+          <div key={w.id} className="line work-row">
+            <span className="mono faint">{w.id}</span>
+            <span className="mono dim">{w.status}</span>
+            <span className="ellipsis">
+              {w.url !== undefined ? <a href={w.url}>{w.title}</a> : w.title}
               {w.owner !== undefined ? ` (${w.owner})` : ''}
-            </li>
-          ))}
-        </ul>
+            </span>
+          </div>
+        ))
       )}
-      <div className="cli-hint">
-        <span className="prompt">$</span> uas work list
-      </div>
-    </div>
-  );
-}
-
-const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`;
-
-/** Cost card: what the model calls used since `uas serve` started, against the policy limits. */
-export function CostCard() {
-  const { data, error } = useLoad(api.cost);
-  const t = useT();
-  return (
-    <div className="card">
-      <h2>{t('costCard.title')}</h2>
-      {error !== null ? (
-        <p className="state error">{t('costCard.failed', { error })}</p>
-      ) : data === null ? (
-        <p className="state">{t('costCard.loading')}</p>
-      ) : (
-        <CostStats cost={data} />
-      )}
-    </div>
-  );
-}
-
-function CostStats({ cost }: { cost: CostInfo }) {
-  const { used, limits } = cost;
-  const t = useT();
-  return (
-    <div className="grid">
-      <div className="stat">
-        <div className="label">{t('costCard.spentSinceStart')}</div>
-        <div className="value">{usd(used.costUsd)}</div>
-        <div className="label">
-          {limits.maxCostUsd !== undefined
-            ? t('costCard.limit', { value: usd(limits.maxCostUsd) })
-            : t('costCard.noLimit')}
-        </div>
-      </div>
-      <div className="stat">
-        <div className="label">{t('costCard.modelCalls')}</div>
-        <div className="value">{used.calls}</div>
-        <div className="label">
-          {limits.maxCalls !== undefined
-            ? t('costCard.limit', { value: String(limits.maxCalls) })
-            : t('costCard.noLimit')}
-        </div>
-      </div>
-      <div className="stat">
-        <div className="label">{t('costCard.tokens')}</div>
-        <div className="value">{used.totalTokens.toLocaleString()}</div>
-        <div className="label">
-          {t('costCard.tokenBreakdown', {
-            input: used.inputTokens.toLocaleString(),
-            output: used.outputTokens.toLocaleString(),
-          })}
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }

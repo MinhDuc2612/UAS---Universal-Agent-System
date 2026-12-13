@@ -12,7 +12,9 @@ test('the token link opens the dashboard, and the key leaves the address bar', a
   await expect(page.getByRole('status').first()).toHaveText(/Live/);
   expect(new URL(page.url()).hash).toBe('');
   await expect(page.getByRole('heading', { name: 'Resources' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /^Checks \d+\/\d+$/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'uas doctor' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Checks \d+\/\d+/ })).toBeVisible();
+  await page.getByRole('button', { name: /^Cost \$/ }).click();
   await expect(page.getByText('Spent since start')).toBeVisible();
 });
 
@@ -32,6 +34,8 @@ test('approval gate: a task waits, shows why and impact, Approve lets it write',
   const gate = page.getByRole('region', { name: 'Waiting for approval' });
   await expect(gate).toContainText('package.json');
   await expect(gate).toContainText('Changes package.json on disk');
+  // GET /api/v1/tasks: the waiting task is "blocked" in Active sessions (CC-021).
+  await expect(page.getByRole('button', { name: /⏸ blocked edit package\.json/ })).toBeVisible();
   expect(existsSync(join(E2E_ROOT, 'package.json'))).toBe(false);
 
   await gate.getByRole('button', { name: 'Approve once' }).click();
@@ -42,7 +46,7 @@ test('approval gate: a task waits, shows why and impact, Approve lets it write',
 
 test('Esc closes the session panel', async ({ page }) => {
   await page.goto(`/#token=${E2E_KEY}`);
-  await page.getByRole('button', { name: 'Sessions' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Sessions' }).click();
   const panel = page.getByRole('complementary', { name: 'Session detail' });
   await page.locator('tbody tr').first().click();
   // The session id shows once the detail has loaded.
