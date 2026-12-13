@@ -16,7 +16,7 @@
  *   GET  /api/v1/cost         — calls, tokens, cost used + policy limits
  *   GET  /api/v1/approvals    — tool calls waiting for the user
  *   POST /api/v1/approvals/:id — decide one ({decision: approve|deny|stop})
- *   GET  /api/v1/models       — models across providers
+ *   GET  /api/v1/models       — models across providers, and the config's price table (USD per 1M tokens)
  *   GET  /api/v1/models/hub   — Local Model Hub: installed + engine models, resources, endpoint
  *   GET  /api/v1/compat       — capability compatibility matrix + gaps (IP-010)
  *   GET  /api/v1/plugins      — discovered plugins and their state (IP-011)
@@ -879,7 +879,8 @@ export class UasApiServer {
 
     if (path === '/api/v1/models') {
       const models = await this.runtime.listModels();
-      return sendJson(res, 200, { models });
+      // Phase 7b (CC-023): the config's price table (USD per 1M tokens) for the Models page.
+      return sendJson(res, 200, { models, prices: this.runtime.config.prices });
     }
 
     if (path === '/api/v1/models/hub') {

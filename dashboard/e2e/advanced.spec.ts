@@ -74,21 +74,29 @@ test('agents: save an agent, then start a task as it', async ({ page }) => {
   await page.getByLabel('Name', { exact: true }).fill('E2E Reviewer');
   await page.getByLabel(/^System prompt/).fill('Review only.');
   await page.getByRole('button', { name: 'Save agent' }).click();
-  await expect(page.getByRole('row', { name: /E2E Reviewer/ })).toBeVisible();
+  await expect(page.getByText('e2e-reviewer', { exact: true })).toBeVisible();
 
+  // Start on the agent's row picks it for the task form; Run starts the task.
+  await page.getByRole('button', { name: 'Start e2e-reviewer' }).click();
+  await expect(page.getByLabel('Agent (optional)')).toHaveValue('e2e-reviewer');
   await page.getByLabel('Task', { exact: true }).fill('e2e agent task');
-  await page.getByLabel('Agent (optional)').selectOption('e2e-reviewer');
-  await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect(page.getByText(/^Started/)).toBeVisible();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.getByText(/^Started task_/)).toBeVisible();
 });
 
-test('routing: save writes the config file and says to restart', async ({ page }) => {
+test('models: Set active and Save routing write the config file and say to restart', async ({ page }) => {
   await open(page, 'Models');
+  const configured = (): { defaultModel?: string } =>
+    JSON.parse(readFileSync(join(E2E_ROOT, 'global', 'config.json'), 'utf8')) as { defaultModel?: string };
+  await page.getByRole('button', { name: 'Set active mock-e2e' }).click();
+  await expect(page.getByText(/^Default model saved: mock-e2e/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Set active mock-e2e' })).toHaveText('✓ After restart');
+  expect(configured().defaultModel).toBe('mock-e2e');
+
   await page.getByLabel('Default model').fill('mock:e2e');
   await page.getByRole('button', { name: 'Save routing' }).click();
   await expect(page.getByText(/Restart `uas serve` to apply/)).toBeVisible();
-  const saved = JSON.parse(readFileSync(join(E2E_ROOT, 'global', 'config.json'), 'utf8')) as { defaultModel?: string };
-  expect(saved.defaultModel).toBe('mock:e2e');
+  expect(configured().defaultModel).toBe('mock:e2e');
 });
 
 test('project: worktrees state and two-step session delete; permissions load', async ({ page }) => {

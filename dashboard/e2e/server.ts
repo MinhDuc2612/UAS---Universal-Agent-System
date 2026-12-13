@@ -43,6 +43,11 @@ export default async function startE2EServer(): Promise<() => Promise<void>> {
             }
           : { model: 'mock', content: [{ type: 'text', text: `done: ${task}` }], stopReason: 'end', usage };
       },
+      // One model, so the Models page has a row (CC-023).
+      async listModels() {
+        const capabilities = { toolCalling: true, streaming: false, multimodal: false, structuredOutput: false };
+        return [{ id: 'mock-e2e', name: 'Mock', capabilities, maxContextTokens: 32768 }];
+      },
     },
     cwd: E2E_ROOT,
     config: {

@@ -93,6 +93,22 @@ describe('IP-004 integration: UasApiServer + typed SDK', () => {
     await server.close();
   });
 
+  it('GET /api/v1/models returns the price table of the config (Phase 7b, CC-023)', async () => {
+    const prices = { 'anthropic:claude-x': { inputPerMTokens: 3, outputPerMTokens: 15 } };
+    const priced = createRuntime({
+      provider: mockProvider({ responses: [] }),
+      cwd: root,
+      storage: createStorage({ backend: 'memory' }),
+      config: { ...runtime.config, prices },
+    });
+    const server = new UasApiServer({ runtime: priced });
+    const port = await server.listen();
+    const body = (await (await fetch(`${server.baseUrl(port)}/api/v1/models`)).json()) as { prices: unknown };
+    expect(body.prices).toEqual(prices);
+    await server.close();
+    priced.close();
+  });
+
   it('serves /api/v1/compat with a matrix, gaps, and summary (IP-010)', async () => {
     const server = new UasApiServer({ runtime });
     const port = await server.listen();

@@ -26,7 +26,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: 'GET', path: '/api/v1/cost', summary: 'Money spent on models' },
   { method: 'GET', path: '/api/v1/approvals', summary: 'Tool calls that wait for approval' },
   { method: 'POST', path: '/api/v1/approvals/:id', summary: 'Answer an approval', body: { decision: 'approve' } },
-  { method: 'GET', path: '/api/v1/models', summary: 'Models of every provider' },
+  { method: 'GET', path: '/api/v1/models', summary: 'Models of every provider, and the price table' },
   { method: 'GET', path: '/api/v1/models/hub', summary: 'Model hub: installed and suggested local models' },
   { method: 'GET', path: '/api/v1/plugins', summary: 'Plugins and what each one added' },
   { method: 'GET', path: '/api/v1/compat', summary: 'Compatibility matrix: runtime, models, editors' },

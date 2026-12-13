@@ -36,6 +36,8 @@ export interface ModelInfo {
   readonly maxContextTokens?: number;
   /** Maximum output tokens, when known. */
   readonly maxOutputTokens?: number;
+  /** The provider that serves the model (set by `ModelRouter.listModels`). */
+  readonly provider?: UasId;
 }
 
 export type Role = 'system' | 'user' | 'assistant' | 'tool';

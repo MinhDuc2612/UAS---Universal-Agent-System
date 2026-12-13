@@ -23,6 +23,7 @@ import type {
   MemoryInput,
   MemoryRead,
   ModelInfo,
+  ModelPrice,
   PendingApproval,
   PermissionsInfo,
   AuditEntry,
@@ -160,7 +161,7 @@ export const api = {
   hardware(): Promise<HardwareInfo> {
     return get('/api/v1/hardware');
   },
-  models(): Promise<{ models: readonly ModelInfo[] }> {
+  models(): Promise<{ models: readonly ModelInfo[]; prices?: Readonly<Record<string, ModelPrice>> }> {
     return get('/api/v1/models');
   },
   workItems(): Promise<{ workItems: readonly WorkItem[] }> {

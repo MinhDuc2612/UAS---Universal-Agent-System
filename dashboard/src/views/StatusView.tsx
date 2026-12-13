@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { CostInfo, DoctorCheck, ModelCapabilities, ModelInfo, ProviderDetail, TaskInfo } from '../api/types';
-import { ST, shortId, shownState } from '../components/status';
+import { ST, modelProvider, shortId, shownState } from '../components/status';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -22,8 +22,6 @@ interface DetailRow {
 
 const DASH = '—';
 const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`;
-/** The provider of a provider-scoped model id (`ollama:llama3.1:8b` is `ollama`). */
-const providerOf = (modelId: string): string => modelId.split(':')[0] ?? modelId;
 const ctx = (tokens: number | undefined): string => (tokens === undefined ? DASH : `${Math.round(tokens / 1024)}k`);
 /** Detected capabilities as the design's short words. */
 const CAPS: Array<[keyof ModelCapabilities, string]> = [
@@ -108,7 +106,10 @@ export function StatusView({
     {
       key: 'models',
       label: t('nav.models'),
-      value: models === null ? DASH : `${models.filter((m) => !stale.has(providerOf(m.id))).length}/${models.length}`,
+      value:
+        models === null
+          ? DASH
+          : `${models.filter((m) => !stale.has(modelProvider(m, providers) ?? '')).length}/${models.length}`,
       cls: '',
       sub:
         models === null || models.length === 0
@@ -149,7 +150,7 @@ export function StatusView({
         });
       case 'models':
         return (models ?? []).map((m) => {
-          const p = providerOf(m.id);
+          const p = modelProvider(m, providers) ?? '';
           const up = live && !stale.has(p);
           const remote = providers.find((d) => d.id === p)?.remote;
           const caps = CAPS.filter(([k]) => m.capabilities[k]).map(([, c]) => c);

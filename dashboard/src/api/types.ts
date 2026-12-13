@@ -21,6 +21,14 @@ export interface ModelInfo {
   capabilities: ModelCapabilities;
   maxContextTokens?: number;
   maxOutputTokens?: number;
+  /** The provider that serves it (absent when the runtime has a single provider, not a router). */
+  provider?: UasId;
+}
+
+/** USD per 1M tokens, from the config's `prices` (Phase 7b, CC-023). */
+export interface ModelPrice {
+  inputPerMTokens: number;
+  outputPerMTokens: number;
 }
 
 export interface StatusInfo {

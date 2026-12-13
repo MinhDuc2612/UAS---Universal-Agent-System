@@ -799,7 +799,9 @@ body.disconnected .panel {
 
 [dir='rtl'] .cell-key,
 [dir='rtl'] .sec-title,
-[dir='rtl'] .res-label {
+[dir='rtl'] .res-label,
+[dir='rtl'] .sess-head,
+[dir='rtl'] .grow-head {
   letter-spacing: 0;
 }
 
@@ -1409,6 +1411,199 @@ body.disconnected .sp {
   [dir='rtl'] .panel {
     box-shadow: 12px 0 32px #000000aa;
   }
+}
+
+/* ---- Agents and Models (v3, CC-023). Grid tables, chips, row buttons and
+   section forms; the other views use them too. ---- */
+.ok {
+  color: var(--ok);
+}
+
+.err {
+  color: var(--err);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.lead {
+  margin: 0;
+  color: var(--dim);
+}
+
+.grid-table {
+  overflow-x: auto;
+}
+
+.grow {
+  display: grid;
+  gap: 14px;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule2);
+}
+
+.grow-head {
+  padding: 7px 12px;
+  border-bottom-color: var(--border);
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.agent-row {
+  grid-template-columns: minmax(150px, 1.2fr) minmax(120px, 1.3fr) 110px 2fr 48px 72px;
+  min-width: 820px;
+}
+
+.model-row {
+  grid-template-columns: minmax(160px, 1.3fr) 2fr 56px 1.2fr 112px;
+  min-width: 700px;
+}
+
+.name {
+  font-size: 13px;
+}
+
+.agent-row .name {
+  display: block;
+  font-weight: 500;
+}
+
+.agent-row .sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: var(--ink2);
+  font: 11px var(--font-mono);
+}
+
+.row-btn {
+  appearance: none;
+  padding: 3px 6px;
+  border: 1px solid var(--rule3);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.row-btn:hover:not(:disabled) {
+  background: var(--bg-elev-2);
+}
+
+.row-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.row-btn.on {
+  border-color: var(--okrule);
+  background: var(--okbg);
+  color: var(--ok);
+  cursor: default;
+}
+
+.link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sec-foot {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 10px 12px;
+}
+
+.form > .field {
+  flex: 0 1 180px;
+  margin: 0;
+}
+
+.form > .grow-field {
+  flex: 1 1 260px;
+}
+
+.editor {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor > .form {
+  padding: 0 0 10px;
+}
+
+.editor > p {
+  margin: 0 0 10px;
+}
+
+/* Inputs and the form's button line up. */
+.form input,
+.form select,
+.form > .btn {
+  box-sizing: border-box;
+  min-height: 36px;
+}
+
+.form > .btn {
+  padding: 0 16px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.push {
+  margin-inline-start: auto;
+}
+
+.prov-head {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.prov-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prov-meta {
+  display: flex;
+  gap: 14px;
+  margin-inline-start: auto;
+  font-size: 12px;
 }
 
 /* ---- Advanced views (CC-004 … CC-009) ---- */

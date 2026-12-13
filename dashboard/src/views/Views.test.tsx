@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { ModelsView } from './ModelsView';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ModelsView, ctxLabel } from './ModelsView';
 import { SessionsView } from './SessionsView';
 import { StatusView } from './StatusView';
 import { ResourcesCard, resources } from './ResourcesCard';
@@ -53,17 +53,21 @@ function mockFetch(): void {
         ? {
             models: [
               {
-                id: 'ollama:llama3.1:8b',
+                id: 'llama3.1:8b',
                 name: 'Llama 3.1 8B',
+                provider: 'ollama',
                 capabilities: { toolCalling: true, streaming: true, multimodal: false, structuredOutput: false },
                 maxContextTokens: 131072,
               },
               {
-                id: 'anthropic:claude-sonnet-4-5',
+                id: 'claude-sonnet-4-5',
                 name: 'Claude Sonnet 4.5',
+                provider: 'anthropic',
                 capabilities: { toolCalling: true, streaming: true, multimodal: true, structuredOutput: true },
+                maxContextTokens: 200000,
               },
             ],
+            prices: { 'claude-sonnet-4-5': { inputPerMTokens: 3, outputPerMTokens: 15 } },
           }
         : url.includes('/api/v1/tasks')
           ? { tasks: TASKS }
@@ -86,11 +90,14 @@ function mockFetch(): void {
                         limits: { maxCostUsd: 5 },
                       }
                     : url.includes('/api/v1/routing')
-                      ? { active: { routes: [] }, saved: { routes: [] } }
+                      ? {
+                          active: { defaultModel: 'llama3.1:8b', routes: [] },
+                          saved: { defaultModel: 'claude-sonnet-4-5', routes: [] },
+                        }
                       : url.includes('/api/v1/providers')
                         ? {
-                            providers: ['ollama'],
-                            remote: [],
+                            providers: ['ollama', 'anthropic'],
+                            remote: ['anthropic'],
                             details: [
                               {
                                 id: 'ollama',
@@ -99,6 +106,7 @@ function mockFetch(): void {
                                 endpoint: 'http://127.0.0.1:11434',
                                 reachable: false,
                               },
+                              { id: 'anthropic', remote: true, auth: 'key set (environment)', reachable: true },
                             ],
                           }
                         : {};
@@ -111,19 +119,32 @@ describe('ModelsView', () => {
   beforeEach(() => mockFetch());
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders models across providers with capability badges', async () => {
-    render(<ModelsView />);
-    expect(await screen.findByText('Llama 3.1 8B')).toBeInTheDocument();
-    expect(screen.getByText('Claude Sonnet 4.5')).toBeInTheDocument();
-    // Provider is derived from the provider-scoped model id.
-    expect(
-      within(screen.getByText('Llama 3.1 8B').closest('tr') as HTMLElement).getByText('ollama')
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByText('Claude Sonnet 4.5').closest('tr') as HTMLElement).getByText('anthropic')
-    ).toBeInTheDocument();
-    // Capability badges render.
-    expect(screen.getAllByText('tools').length).toBeGreaterThanOrEqual(2);
+  it('puts each model under the provider that serves it, with context, price and Set active (CC-023)', async () => {
+    const onDone = vi.fn();
+    render(<ModelsView connection="connected" onDone={onDone} />);
+    const ollama = await screen.findByRole('region', { name: 'ollama' });
+    const anthropic = screen.getByRole('region', { name: 'anthropic' });
+    expect(within(ollama).getByText('llama3.1:8b')).toBeInTheDocument();
+    expect(within(ollama).getByText('128k')).toBeInTheDocument();
+    expect(within(ollama).getByText('free · runs here')).toBeInTheDocument();
+    expect(within(ollama).queryByText('multimodal')).toBeNull(); // only detected capabilities get a chip
+    expect(within(anthropic).getByText('claude-sonnet-4-5')).toBeInTheDocument();
+    expect(within(anthropic).getByText('$3 / $15 per 1M tokens')).toBeInTheDocument();
+    expect(within(anthropic).getByText('multimodal')).toBeInTheDocument();
+    // The running default, and the saved one that waits for a restart.
+    expect(await within(ollama).findByRole('button', { name: 'Set active llama3.1:8b' })).toHaveTextContent('✓ Active');
+    expect(screen.getByText('Saved for the next start: claude-sonnet-4-5.')).toBeInTheDocument();
+    fireEvent.click(within(anthropic).getByRole('button', { name: 'Set active claude-sonnet-4-5' }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(expect.stringContaining('Default model saved: claude-sonnet-4-5'))
+    );
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(String(post?.[0])).toContain('/api/v1/routing');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ defaultModel: 'claude-sonnet-4-5' });
+  });
+
+  it('writes context sizes the v3 way', () => {
+    expect([32768, 131072, 200000, 1048576, 1000000].map(ctxLabel)).toEqual(['32k', '128k', '200k', '1M', '1M']);
   });
 });
 
@@ -378,7 +399,7 @@ describe('Status cards (design v3)', () => {
   });
 
   it('Models shows each provider with its key and state', async () => {
-    render(<ModelsView />);
+    render(<ModelsView connection="connected" onDone={() => {}} />);
     expect(await screen.findByText('no key needed')).toBeInTheDocument();
     expect(screen.getByText('◌ not reachable (stale)')).toBeInTheDocument();
   });

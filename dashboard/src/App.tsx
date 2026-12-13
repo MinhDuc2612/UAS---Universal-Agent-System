@@ -275,8 +275,10 @@ export function App() {
               {view === 'status' && (
                 <StatusView connection={state} tasks={work.tasks} onGo={setView} onOpen={setSelected} />
               )}
-              {view === 'agents' && <AgentsView connection={state} />}
-              {view === 'models' && <ModelsView />}
+              {view === 'agents' && (
+                <AgentsView connection={state} tasks={work.tasks} onDone={say} onGo={() => setView('permissions')} />
+              )}
+              {view === 'models' && <ModelsView connection={state} onDone={say} />}
               {view === 'sessions' && (
                 <SessionsView rows={rows} live={live} selected={selectedRow?.key ?? null} onOpen={setSelected} />
               )}

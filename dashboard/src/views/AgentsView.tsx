@@ -1,34 +1,53 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import type { AgentDefinition, AgentInput, ModelInfo, StatusInfo, UasId } from '../api/types';
+import type { AgentDefinition, AgentInput, ModelInfo, TaskInfo, UasId } from '../api/types';
 import { lockedProps } from '../components/gate';
+import { ST, shownState } from '../components/status';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
 interface Props {
   connection: ConnectionState;
+  /** The server's tasks (`useWork`); an agent's state comes from its open tasks. */
+  tasks: readonly TaskInfo[] | null;
+  /** Shows a toast and refreshes the shared task list. */
+  onDone: (message: string) => void;
+  /** Opens the Permissions view. */
+  onGo: (view: 'permissions') => void;
 }
 
 const NEW_AGENT: AgentInput = { id: '', name: '', profile: 'dev' };
 
+/** An agent's state: blocked when one of its tasks waits, running when one runs, else idle (v3 `agentRows`). */
+export function agentState(id: string, tasks: readonly TaskInfo[]): 'blocked' | 'running' | 'idle' {
+  const mine = tasks.filter((t) => t.agent === id);
+  if (mine.some((t) => t.state === 'blocked')) return 'blocked';
+  return mine.some((t) => t.state === 'running') ? 'running' : 'idle';
+}
+
 /**
- * Agents view (CC-002 + CC-004). Running tasks, saved agents (list, create,
- * edit, delete), the agent runtimes (providers), and a task-start form that
- * can run as a saved agent. Actions lock while the API is disconnected (v3 rule 2).
+ * Agents view (v3, CC-023). The saved agents as one table: model, live state,
+ * profile, Start / Stop. Start fills the task form below with that agent; Stop
+ * stops its open tasks. All agents share one permission policy, so the page says
+ * that once, above the table, instead of a per-agent column. Actions lock while
+ * the API is disconnected (v3 rule 2).
  */
-export function AgentsView({ connection }: Props) {
-  const [status, setStatus] = useState<StatusInfo | null>(null);
+export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
   const [models, setModels] = useState<readonly ModelInfo[]>([]);
   const [agents, setAgents] = useState<readonly AgentDefinition[] | null>(null);
+  const [gated, setGated] = useState<readonly string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [task, setTask] = useState('');
   const [model, setModel] = useState<UasId | ''>('');
   const [agent, setAgent] = useState('');
   const [starting, setStarting] = useState(false);
-  const [started, setStarted] = useState<string | null>(null);
   /** The agent being edited; `isNew` unlocks the id field. */
   const [editing, setEditing] = useState<{ draft: AgentInput; isNew: boolean } | null>(null);
+  const taskInput = useRef<HTMLInputElement>(null);
+  const t = useT();
+  const locked = lockedProps(connection, t);
+  const live = connection === 'connected';
 
   const loadAgents = (): void => {
     api
@@ -40,12 +59,12 @@ export function AgentsView({ connection }: Props) {
   useEffect(() => {
     let alive = true;
     api
-      .status()
-      .then((s) => alive && setStatus(s))
-      .catch(() => {});
-    api
       .models()
       .then((m) => alive && setModels(m.models))
+      .catch(() => {});
+    api
+      .permissions()
+      .then((p) => alive && setGated(p.gatedOps ?? []))
       .catch(() => {});
     loadAgents();
     return () => {
@@ -53,26 +72,35 @@ export function AgentsView({ connection }: Props) {
     };
   }, []);
 
-  const t = useT();
-  const locked = lockedProps(connection, t);
-
   async function startTask() {
     if (task.trim() === '' || starting) return;
     setStarting(true);
-    setStarted(null);
     try {
       const handle = await api.runTask({
         task: task.trim(),
         ...(model !== '' ? { model } : {}),
         ...(agent !== '' ? { agent } : {}),
       });
-      setStarted(handle.taskId);
       setTask('');
+      onDone(t('agentsView.started', { id: handle.taskId }));
     } catch (e) {
       setError(errText(e));
     } finally {
       setStarting(false);
     }
+  }
+
+  /** Stop every open task of the agent; one failure does not keep the others running. */
+  async function stopAgent(id: string) {
+    const open = (tasks ?? []).filter((x) => x.agent === id && (x.state === 'running' || x.state === 'blocked'));
+    const results = await Promise.allSettled(open.map((x) => api.stopTask(x.id)));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    onDone(failed ? t('toast.failed', { error: errText(failed.reason) }) : t('toast.stopped', { id }));
+  }
+
+  function prepare(id: string) {
+    setAgent(id);
+    taskInput.current?.focus();
   }
 
   async function saveAgent(draft: AgentInput) {
@@ -83,7 +111,7 @@ export function AgentsView({ connection }: Props) {
         id: draft.id.trim(),
         name: draft.name.trim(),
         profile: draft.profile,
-        ...(draft.description ? { description: draft.description } : {}),
+        ...(draft.description?.trim() ? { description: draft.description.trim() } : {}),
         ...(draft.model ? { model: draft.model } : {}),
         ...(draft.systemPrompt?.trim() ? { systemPrompt: draft.systemPrompt } : {}),
         ...(draft.maxIterations !== undefined ? { maxIterations: draft.maxIterations } : {}),
@@ -99,6 +127,7 @@ export function AgentsView({ connection }: Props) {
     try {
       await api.deleteAgent(id);
       if (agent === id) setAgent('');
+      setEditing(null);
       loadAgents();
     } catch (e) {
       setError(errText(e));
@@ -106,141 +135,157 @@ export function AgentsView({ connection }: Props) {
   }
 
   return (
-    <div>
-      <div className="card">
-        <h2>{t('agentsView.running')}</h2>
-        <div className="grid">
-          <div className="stat">
-            <div className="label">{t('agentsView.activeTasks')}</div>
-            <div className="value">{status?.activeTasks ?? 0}</div>
-          </div>
-          <div className="stat">
-            <div className="label">{t('agentsView.totalTasks')}</div>
-            <div className="value">{status?.tasks ?? 0}</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="card">
-        <h2>{t('agentsView.saved')}</h2>
-        {agents === null ? (
-          <p className="state">{t('agentsView.loading')}</p>
-        ) : agents.length === 0 ? (
-          <p className="state">{t('agentsView.noAgents')}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('agentsView.colAgent')}</th>
-                <th>{t('agentsView.colModel')}</th>
-                <th>{t('agentsView.colProfile')}</th>
-                <th>
-                  <span className="sr-only">{t('agentsView.colActions')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {agents.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    {a.name} <span className="mono dim">{a.id}</span>
-                  </td>
-                  <td className="mono">{a.model ?? t('agentsView.defaultModel')}</td>
-                  <td>{a.profile}</td>
-                  <td className="row">
-                    <button className="btn" {...locked} onClick={() => setEditing({ draft: { ...a }, isNew: false })}>
-                      {t('agentsView.edit')}
-                    </button>
-                    <button className="btn" {...locked} onClick={() => void deleteAgent(a.id)}>
-                      {t('agentsView.delete')}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="status">
+      <p className="lead">
+        {t('agentsView.policy')}{' '}
+        {gated !== null && gated.length > 0 && (
+          <>
+            {t('agentsView.gated')}{' '}
+            <span className="mono ink2" dir="ltr">
+              {gated.join(' · ')}
+            </span>
+            .{' '}
+          </>
         )}
-        {editing === null ? (
-          <button className="btn" {...locked} onClick={() => setEditing({ draft: { ...NEW_AGENT }, isNew: true })}>
+        <button className="link-btn acc" onClick={() => onGo('permissions')}>
+          {t('agentsView.seePermissions')}
+        </button>
+      </p>
+
+      <section className="sec">
+        <div className="sec-head">
+          <h2 className="sec-title">{t('agentsView.saved')}</h2>
+          <button
+            className="link-btn acc"
+            {...locked}
+            onClick={() => setEditing({ draft: { ...NEW_AGENT }, isNew: true })}
+          >
             {t('agentsView.newAgent')}
           </button>
-        ) : (
+        </div>
+        {editing !== null && (
           <AgentEditor
             draft={editing.draft}
             isNew={editing.isNew}
             models={models}
             onChange={(draft) => setEditing({ ...editing, draft })}
             onSave={() => void saveAgent(editing.draft)}
+            onDelete={editing.isNew ? undefined : () => void deleteAgent(editing.draft.id)}
             onCancel={() => setEditing(null)}
             locked={locked.disabled}
           />
         )}
-      </div>
-
-      <div className="card">
-        <h2>{t('agentsView.runtimes')}</h2>
-        {status === null ? (
-          <p className="state">{t('agentsView.loading')}</p>
-        ) : status.providers.length === 0 ? (
-          <p className="state">{t('agentsView.noProviders')}</p>
-        ) : (
-          <div>
-            {status.providers.map((p) => (
-              <span key={p} className="badge on">
-                {p}
-              </span>
-            ))}
+        <div className="grid-table">
+          <div className="grow agent-row grow-head" aria-hidden="true">
+            <span>{t('agentsView.colAgent')}</span>
+            <span>{t('agentsView.colModel')}</span>
+            <span>{t('workflowsView.colStatus')}</span>
+            <span>{t('agentsView.colProfile')}</span>
+            <span />
+            <span />
           </div>
-        )}
-      </div>
+          {agents === null && <p className="line empty">{t('agentsView.loading')}</p>}
+          {agents?.length === 0 && <p className="line empty">{t('agentsView.noAgents')}</p>}
+          {agents?.map((a) => {
+            const raw = agentState(a.id, tasks ?? []);
+            const st = ST[shownState(raw, live)];
+            const on = raw !== 'idle';
+            return (
+              <div key={a.id} className="grow agent-row">
+                <span className="ellipsis">
+                  <span className="mono name">{a.id}</span>
+                  <span className="sub">
+                    <bdi dir="auto">{a.description ?? a.name}</bdi>
+                  </span>
+                </span>
+                <span className="mono ink2 ellipsis" title={a.model}>
+                  {a.model ?? t('agentsView.defaultModel')}
+                </span>
+                <span className={`nowrap ${st.cls}`}>
+                  {st.glyph} {t(st.label)}
+                </span>
+                <span className="chips">
+                  <span className="chip">{a.profile}</span>
+                  {a.maxIterations !== undefined && (
+                    <span className="chip">{t('agentsView.maxSteps', { count: a.maxIterations })}</span>
+                  )}
+                  {a.systemPrompt !== undefined && <span className="chip">{t('agentsView.ownPrompt')}</span>}
+                </span>
+                <button
+                  className="link-btn"
+                  {...locked}
+                  aria-label={`${t('agentsView.edit')} ${a.id}`}
+                  onClick={() => setEditing({ draft: { ...a }, isNew: false })}
+                >
+                  {t('agentsView.edit')}
+                </button>
+                <button
+                  className="row-btn"
+                  {...locked}
+                  aria-label={`${on ? t('agentsView.stop') : t('agentsView.start')} ${a.id}`}
+                  onClick={() => (on ? void stopAgent(a.id) : prepare(a.id))}
+                >
+                  {on ? t('agentsView.stop') : t('agentsView.start')}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>{t('agentsView.startTitle')}</h2>
-        <div className="field">
-          <label htmlFor="task">{t('agentsView.task')}</label>
-          <input
-            id="task"
-            value={task}
-            placeholder={t('agentsView.taskPlaceholder')}
-            onChange={(e) => setTask(e.target.value)}
-            {...locked}
-          />
+      <section className="sec">
+        <div className="sec-head">
+          <h2 className="sec-title">{t('agentsView.startTitle')}</h2>
         </div>
-        <div className="field">
-          <label htmlFor="agent">{t('agentsView.agentOptional')}</label>
-          <select id="agent" value={agent} onChange={(e) => setAgent(e.target.value)} {...locked}>
-            <option value="">{t('agentsView.none')}</option>
-            {(agents ?? []).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+        <div className="form">
+          <div className="field grow-field">
+            <label htmlFor="task">{t('agentsView.task')}</label>
+            <input
+              id="task"
+              ref={taskInput}
+              value={task}
+              placeholder={t('agentsView.taskPlaceholder')}
+              onChange={(e) => setTask(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void startTask()}
+              {...locked}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="agent">{t('agentsView.agentOptional')}</label>
+            <select id="agent" value={agent} onChange={(e) => setAgent(e.target.value)} {...locked}>
+              <option value="">{t('agentsView.none')}</option>
+              {(agents ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="model">{t('agentsView.modelOptional')}</label>
+            <select id="model" value={model} onChange={(e) => setModel(e.target.value)} {...locked}>
+              <option value="">{t('agentsView.default')}</option>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            className="btn primary"
+            onClick={() => void startTask()}
+            disabled={locked.disabled || task.trim() === '' || starting}
+          >
+            {starting ? t('agentsView.starting') : t('agentsView.run')}
+          </button>
         </div>
-        <div className="field">
-          <label htmlFor="model">{t('agentsView.modelOptional')}</label>
-          <select id="model" value={model} onChange={(e) => setModel(e.target.value)} {...locked}>
-            <option value="">{t('agentsView.default')}</option>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
+        {error !== null && <p className="line error">{error}</p>}
+        <div className="sec-foot mono" dir="ltr">
+          <span className="ok">$</span> uas run "task"{agent !== '' ? ` --agent ${agent}` : ''}
+          {model !== '' ? ` --model ${model}` : ''}
         </div>
-        <button
-          className="btn primary"
-          onClick={() => void startTask()}
-          disabled={locked.disabled || task.trim() === '' || starting}
-        >
-          {starting ? t('agentsView.starting') : t('agentsView.start')}
-        </button>
-        {error !== null && <p className="state error">{error}</p>}
-        {started !== null && <p className="state">{t('agentsView.started', { id: started })}</p>}
-        <div className="cli-hint">
-          <span className="prompt">$</span> uas run "task" [--model &lt;id&gt;]
-        </div>
-      </div>
+      </section>
     </div>
   );
 }
@@ -258,6 +303,7 @@ function AgentEditor(props: {
   models: readonly ModelInfo[];
   onChange: (draft: AgentInput) => void;
   onSave: () => void;
+  onDelete: (() => void) | undefined;
   onCancel: () => void;
   locked: boolean;
 }) {
@@ -265,11 +311,11 @@ function AgentEditor(props: {
   const t = useT();
   return (
     <div
-      className="gate"
+      className="editor"
       role="group"
       aria-label={props.isNew ? t('agentsView.editorNew') : t('agentsView.editorEdit', { id: draft.id })}
     >
-      <div className="row">
+      <div className="form">
         <div className="field">
           <label htmlFor="agent-id">{t('agentsView.fieldId')}</label>
           <input
@@ -283,8 +329,16 @@ function AgentEditor(props: {
           <label htmlFor="agent-name">{t('agentsView.fieldName')}</label>
           <input id="agent-name" value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
         </div>
+        <div className="field grow-field">
+          <label htmlFor="agent-desc">{t('agentsView.fieldRole')}</label>
+          <input
+            id="agent-desc"
+            value={draft.description ?? ''}
+            onChange={(e) => onChange({ ...draft, description: e.target.value })}
+          />
+        </div>
       </div>
-      <div className="row">
+      <div className="form">
         <div className="field">
           <label htmlFor="agent-model">{t('agentsView.fieldModel')}</label>
           <select
@@ -341,7 +395,7 @@ function AgentEditor(props: {
           onChange={(e) => onChange({ ...draft, systemPrompt: e.target.value })}
         />
       </div>
-      <div className="row">
+      <div className="actions">
         <button
           className="btn primary"
           disabled={props.locked || draft.id.trim() === '' || draft.name.trim() === ''}
@@ -352,6 +406,11 @@ function AgentEditor(props: {
         <button className="btn" onClick={props.onCancel}>
           {t('agentsView.cancel')}
         </button>
+        {props.onDelete !== undefined && (
+          <button className="btn danger push" disabled={props.locked} onClick={props.onDelete}>
+            {t('agentsView.delete')}
+          </button>
+        )}
       </div>
     </div>
   );

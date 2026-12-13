@@ -1,4 +1,12 @@
-import type { PendingApproval, SessionSummary, TaskInfo, TaskState, TraceEvent } from '../api/types';
+import type {
+  ModelInfo,
+  PendingApproval,
+  ProviderDetail,
+  SessionSummary,
+  TaskInfo,
+  TaskState,
+  TraceEvent,
+} from '../api/types';
 import type { MessageKey } from '../i18n';
 
 /** A task state as the v3 design shows it; `idle` = no task now, `stale` = running, but the data is not live. */
@@ -21,6 +29,14 @@ export const ST: Readonly<Record<ShownState, { glyph: string; cls: string; label
 export function shownState(state: TaskState | 'idle', live: boolean): ShownState {
   if (state === 'stopped') return 'idle';
   return !live && state === 'running' ? 'stale' : state;
+}
+
+/**
+ * The provider that serves a model. The router names it (model ids like
+ * `llama3.1:8b` hold no provider); a runtime with one provider has no router.
+ */
+export function modelProvider(m: ModelInfo, providers: readonly ProviderDetail[]): string | undefined {
+  return m.provider ?? (providers.length === 1 ? providers[0]!.id : undefined);
 }
 
 /** A short id for tables: a session UUID's first 8 characters, a task's random part. */
