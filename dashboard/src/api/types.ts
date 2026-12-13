@@ -375,3 +375,15 @@ export interface InstallResult {
   reason?: string;
   check?: { problems: readonly string[]; warnings: readonly string[] };
 }
+
+// ── API explorer (CC-010) ──
+
+/** One API route; `allowed` says if this tab's role may call it. */
+export interface ApiRouteInfo {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  summary: string;
+  body?: Record<string, unknown>;
+  permission: string;
+  allowed: boolean;
+}

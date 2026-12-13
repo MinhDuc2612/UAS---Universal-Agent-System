@@ -9,6 +9,7 @@
 import type {
   AgentDefinition,
   AgentInput,
+  ApiRouteInfo,
   ApprovalDecision,
   CostInfo,
   DoctorCheck,
@@ -305,5 +306,19 @@ export const api = {
   },
   publish(body: { folder: string; version: string; key: string }): Promise<{ result: { files: number } }> {
     return post('/api/v1/capabilities/publish', body);
+  },
+
+  // ── API explorer (CC-010) ──
+  routes(): Promise<{ routes: readonly ApiRouteInfo[] }> {
+    return get('/api/v1/routes');
+  },
+  /** Any call, as it is: the status and the text of the answer, also for an error. */
+  async call(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: headers(),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, text: await res.text() };
   },
 };

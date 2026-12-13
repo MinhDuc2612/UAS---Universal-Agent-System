@@ -16,6 +16,7 @@ import { MonitorView } from './views/MonitorView';
 import { PermissionsView } from './views/PermissionsView';
 import { OrgView } from './views/OrgView';
 import { MarketplaceView } from './views/MarketplaceView';
+import { ApiView } from './views/ApiView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
 
@@ -30,7 +31,8 @@ type ViewKey =
   | 'monitor'
   | 'permissions'
   | 'org'
-  | 'marketplace';
+  | 'marketplace'
+  | 'api';
 
 const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'status', label: 'nav.status' },
@@ -44,6 +46,7 @@ const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
   { key: 'permissions', label: 'nav.permissions' },
   { key: 'org', label: 'nav.org' },
   { key: 'marketplace', label: 'nav.marketplace' },
+  { key: 'api', label: 'nav.api' },
 ];
 
 const MODE: Record<FooterMode, MessageKey> = {
@@ -171,6 +174,7 @@ export function App() {
             {view === 'permissions' && <PermissionsView />}
             {view === 'org' && <OrgView />}
             {view === 'marketplace' && <MarketplaceView connection={state} />}
+            {view === 'api' && <ApiView connection={state} />}
           </div>
         )}
       </main>
