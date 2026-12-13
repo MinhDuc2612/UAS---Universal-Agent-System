@@ -356,6 +356,7 @@
   "agentsView.run": "Çalıştır",
   "agentsView.fieldRole": "Rol (kimliğin altında görünür)",
   "orgView.adminsOnly": "Yalnızca yöneticiler.",
+  "orgView.serverOnly": "Kullanıcılar, ekipler ve harcama sınırları yalnızca sunucu modunda vardır. Şununla başlatın:",
   "orgView.killSwitch": "Acil durdurma",
   "orgView.engaged": "ETKİN",
   "orgView.engagedBy": "{by} tarafından, {at}",

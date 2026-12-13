@@ -356,6 +356,7 @@
   "agentsView.run": "Lancer",
   "agentsView.fieldRole": "Rôle (affiché sous l’id)",
   "orgView.adminsOnly": "Réservé aux administrateurs.",
+  "orgView.serverOnly": "Utilisateurs, équipes et plafonds de dépenses n’existent qu’en mode serveur. Démarrez-le avec :",
   "orgView.killSwitch": "Arrêt d’urgence",
   "orgView.engaged": "ACTIVÉ",
   "orgView.engagedBy": "par {by} à {at}",

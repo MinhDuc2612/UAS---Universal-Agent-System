@@ -69,7 +69,23 @@ export function OrgView() {
   };
 
   if (error !== null && users.length === 0) {
-    return <p className="state error">{error.includes('403') ? t('orgView.adminsOnly') : error}</p>;
+    // Local mode has no users (404); a non-admin may not see them (403). Say why, in a v3 section.
+    const serverOnly = error.includes(' 404 ');
+    return (
+      <section className="sec">
+        <div className="sec-head">
+          <h2 className="sec-title">{t('orgView.users')}</h2>
+        </div>
+        <p className={serverOnly || error.includes('403') ? 'line empty' : 'line error'}>
+          {serverOnly ? t('orgView.serverOnly') : error.includes('403') ? t('orgView.adminsOnly') : error}
+        </p>
+        {serverOnly && (
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> uas serve --server
+          </div>
+        )}
+      </section>
+    );
   }
   const name = (id: string): string => users.find((u) => u.id === id)?.name ?? id;
 

@@ -69,7 +69,11 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
             </div>
           </div>
         )}
-        {project !== null && <div className="mono dim">{project.cwd}</div>}
+        {project !== null && (
+          <div className="mono dim">
+            <bdi>{project.cwd}</bdi>
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -88,7 +92,9 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
             <tbody>
               {project.git.worktrees.map((w) => (
                 <tr key={w.path}>
-                  <td className="mono">{w.path}</td>
+                  <td className="mono">
+                    <bdi>{w.path}</bdi>
+                  </td>
                   <td>{w.detached === true ? t('projectView.detached') : (w.branch ?? '—')}</td>
                   <td className="mono">{w.head?.slice(0, 8) ?? '—'}</td>
                 </tr>
@@ -124,7 +130,7 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
               {sessions.map((s) => (
                 <tr key={s.id}>
                   <td className="mono">{s.id.slice(0, 8)}</td>
-                  <td>{s.model ?? '—'}</td>
+                  <td className="mono">{s.model ?? '—'}</td>
                   <td>{s.messageCount}</td>
                   <td className="mono">{new Date(s.updatedAt).toLocaleString()}</td>
                   <td>

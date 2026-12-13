@@ -175,7 +175,9 @@ export function ApiView({ connection }: Props) {
                 {shown.map((r) => (
                   <tr key={`${r.method} ${r.path}`} className={r.allowed ? undefined : 'dim'}>
                     <td className="mono">{r.method}</td>
-                    <td className="mono">{r.path}</td>
+                    <td className="mono">
+                      <bdi>{r.path}</bdi>
+                    </td>
                     <td>{r.summary}</td>
                     <td className="mono">{r.permission}</td>
                     <td>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { RunSummary, TraceEvent } from '../api/types';
-import { traceText } from '../components/status';
+import { ST, traceText } from '../components/status';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
@@ -96,6 +96,11 @@ export function MonitorView() {
 
       <aside className="panel" aria-label={t('monitorView.runTrace')}>
         <h2>{t('monitorView.trace')}</h2>
+        {selected !== null && (
+          <button className="panel-close" aria-label={t('panel.close')} onClick={() => setSelected(null)}>
+            ×
+          </button>
+        )}
         {active === undefined ? (
           <p className="empty">{t('monitorView.selectRun')}</p>
         ) : (
@@ -118,15 +123,21 @@ export function MonitorView() {
   );
 }
 
-/** A state as a colored badge (shared by Monitor and Workflows). */
+/** A run, workflow or stage state the v3 way: ST glyph and colour, then the word (shared by Monitor and Workflows). */
 export function StateBadge({ state }: { state: string }) {
-  const tone =
+  const st =
     state === 'completed' || state === 'done' || state === 'approved'
-      ? 'on'
-      : state === 'failed' || state === 'rejected' || state === 'stopped'
-        ? 'err'
-        : state === 'waiting'
-          ? 'wait'
-          : '';
-  return <span className={`badge ${tone}`}>{state}</span>;
+      ? ST.done
+      : state === 'failed' || state === 'rejected'
+        ? ST.failed
+        : state === 'waiting' || state === 'blocked'
+          ? ST.blocked
+          : state === 'running'
+            ? ST.running
+            : ST.idle;
+  return (
+    <span className={`nowrap ${st.cls}`}>
+      <span aria-hidden="true">{st.glyph}</span> <span>{state}</span>
+    </span>
+  );
 }

@@ -55,7 +55,9 @@ export function PermissionsView() {
                     </span>
                   </td>
                   <td>{r.kind}</td>
-                  <td className="mono">{r.match ?? t('permissionsView.all')}</td>
+                  <td className="mono">
+                    <bdi>{r.match ?? t('permissionsView.all')}</bdi>
+                  </td>
                   <td>{r.actions?.join(', ') ?? t('permissionsView.all')}</td>
                 </tr>
               ))

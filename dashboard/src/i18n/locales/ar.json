@@ -356,6 +356,7 @@
   "agentsView.run": "تشغيل",
   "agentsView.fieldRole": "الدور (يظهر تحت المعرّف)",
   "orgView.adminsOnly": "للمسؤولين فقط.",
+  "orgView.serverOnly": "المستخدمون والفرق وحدود الإنفاق موجودة في وضع الخادم فقط. شغّله بالأمر:",
   "orgView.killSwitch": "مفتاح الإيقاف الطارئ",
   "orgView.engaged": "مفعّل",
   "orgView.engagedBy": "بواسطة {by} في {at}",

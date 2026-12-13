@@ -356,6 +356,7 @@
   "agentsView.run": "चलाएँ",
   "agentsView.fieldRole": "भूमिका (आईडी के नीचे दिखती है)",
   "orgView.adminsOnly": "केवल एडमिन के लिए।",
+  "orgView.serverOnly": "उपयोगकर्ता, टीमें और खर्च सीमाएँ केवल सर्वर मोड में होती हैं। इसे ऐसे शुरू करें:",
   "orgView.killSwitch": "आपात स्विच",
   "orgView.engaged": "चालू",
   "orgView.engagedBy": "{by} द्वारा, {at} पर",

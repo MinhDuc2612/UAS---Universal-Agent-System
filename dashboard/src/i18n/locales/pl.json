@@ -356,6 +356,7 @@
   "agentsView.run": "Uruchom",
   "agentsView.fieldRole": "Rola (widoczna pod id)",
   "orgView.adminsOnly": "Tylko dla administratorów.",
+  "orgView.serverOnly": "Użytkownicy, zespoły i limity wydatków istnieją tylko w trybie serwera. Uruchom go poleceniem:",
   "orgView.killSwitch": "Wyłącznik awaryjny",
   "orgView.engaged": "WŁĄCZONY",
   "orgView.engagedBy": "przez {by} o {at}",

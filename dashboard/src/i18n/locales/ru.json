@@ -356,6 +356,7 @@
   "agentsView.run": "Запустить",
   "agentsView.fieldRole": "Роль (видна под id)",
   "orgView.adminsOnly": "Только для администраторов.",
+  "orgView.serverOnly": "Пользователи, команды и лимиты расходов есть только в режиме сервера. Запустите его так:",
   "orgView.killSwitch": "Аварийная остановка",
   "orgView.engaged": "ВКЛЮЧЕНА",
   "orgView.engagedBy": "кем: {by}, когда: {at}",

@@ -356,6 +356,7 @@
   "agentsView.run": "Chạy",
   "agentsView.fieldRole": "Vai trò (hiện dưới mã)",
   "orgView.adminsOnly": "Chỉ dành cho quản trị viên.",
+  "orgView.serverOnly": "Người dùng, nhóm và hạn mức chi tiêu chỉ có ở chế độ máy chủ. Khởi động bằng:",
   "orgView.killSwitch": "Công tắc dừng khẩn cấp",
   "orgView.engaged": "ĐANG BẬT",
   "orgView.engagedBy": "bởi {by} lúc {at}",

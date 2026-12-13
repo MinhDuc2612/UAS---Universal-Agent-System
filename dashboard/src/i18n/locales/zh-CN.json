@@ -356,6 +356,7 @@
   "agentsView.run": "运行",
   "agentsView.fieldRole": "角色（显示在 ID 下方）",
   "orgView.adminsOnly": "仅限管理员。",
+  "orgView.serverOnly": "用户、团队和支出上限仅在服务器模式下可用。用以下命令启动：",
   "orgView.killSwitch": "紧急停止",
   "orgView.engaged": "已启用",
   "orgView.engagedBy": "由 {by} 于 {at} 启用",

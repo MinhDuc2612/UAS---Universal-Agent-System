@@ -209,6 +209,11 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
 
       <aside className="panel" aria-label={t('memoryView.detail')}>
         <h2>{t('memoryView.panelTitle')}</h2>
+        {selected !== null && (
+          <button className="panel-close" aria-label={t('panel.close')} onClick={() => setSelected(null)}>
+            ×
+          </button>
+        )}
         {selected === null ? (
           <p className="empty">{t('memoryView.select')}</p>
         ) : (

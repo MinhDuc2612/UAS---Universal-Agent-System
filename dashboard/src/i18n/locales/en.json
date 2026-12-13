@@ -356,6 +356,7 @@
   "agentsView.run": "Run",
   "agentsView.fieldRole": "Role (shown under the id)",
   "orgView.adminsOnly": "Admins only.",
+  "orgView.serverOnly": "Users, teams and spending limits exist in server mode only. Start it with:",
   "orgView.killSwitch": "Kill switch",
   "orgView.engaged": "ENGAGED",
   "orgView.engagedBy": "by {by} at {at}",

@@ -204,6 +204,10 @@ describe('MonitorView (CC-009)', () => {
     const trace = screen.getByRole('complementary', { name: 'Run trace' });
     expect(await within(trace).findByText('write_file')).toBeInTheDocument();
     expect(within(trace).getByText('file · write · package.json').closest('li')).toHaveClass('risk');
+    // v3 state: glyph + colour; the panel closes with its × (CC-024).
+    expect(within(trace).getByText('completed').parentElement).toHaveClass('st-done');
+    fireEvent.click(within(trace).getByRole('button', { name: 'Close' }));
+    expect(within(trace).getByText('Select a run to see its trace.')).toBeInTheDocument();
   });
 });
 

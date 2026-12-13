@@ -201,6 +201,11 @@ export function WorkflowsView({ connection }: { connection: ConnectionState }) {
 
       <aside className="panel" aria-label={t('workflowsView.detail')}>
         <h2>{t('workflowsView.panelTitle')}</h2>
+        {selected !== null && (
+          <button className="panel-close" aria-label={t('panel.close')} onClick={() => setSelected(null)}>
+            ×
+          </button>
+        )}
         {current === undefined ? (
           <p className="empty">{t('workflowsView.select')}</p>
         ) : (

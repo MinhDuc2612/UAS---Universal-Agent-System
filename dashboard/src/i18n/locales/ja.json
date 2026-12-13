@@ -356,6 +356,7 @@
   "agentsView.run": "実行",
   "agentsView.fieldRole": "役割 (ID の下に表示)",
   "orgView.adminsOnly": "管理者のみ。",
+  "orgView.serverOnly": "ユーザー、チーム、支出上限はサーバーモードでのみ使えます。次のコマンドで起動します:",
   "orgView.killSwitch": "緊急停止",
   "orgView.engaged": "作動中",
   "orgView.engagedBy": "{by} が {at} に作動",

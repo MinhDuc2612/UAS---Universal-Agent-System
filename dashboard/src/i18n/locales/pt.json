@@ -356,6 +356,7 @@
   "agentsView.run": "Executar",
   "agentsView.fieldRole": "Função (aparece abaixo do id)",
   "orgView.adminsOnly": "Só administradores.",
+  "orgView.serverOnly": "Usuários, equipes e limites de gasto só existem no modo servidor. Inicie com:",
   "orgView.killSwitch": "Botão de emergência",
   "orgView.engaged": "ACIONADO",
   "orgView.engagedBy": "por {by} às {at}",

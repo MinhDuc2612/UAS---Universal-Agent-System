@@ -108,7 +108,10 @@ export function MarketplaceView({ connection }: Props) {
                 return (
                   <tr key={s.id}>
                     <td>
-                      {s.id} <span className="mono dim">{s.from}</span>
+                      {s.id}{' '}
+                      <span className="mono dim">
+                        <bdi>{s.from}</bdi>
+                      </span>
                     </td>
                     <td className="mono">
                       {shown?.version ?? '—'}{' '}
@@ -239,7 +242,9 @@ export function MarketplaceView({ connection }: Props) {
                       {c.name} <span className="dim">{c.description}</span>
                     </td>
                     <td>{c.kind}</td>
-                    <td className="mono">{c.source}</td>
+                    <td className="mono">
+                      <bdi>{c.source}</bdi>
+                    </td>
                     <td className="mono">{c.license}</td>
                     <td>
                       {c.blocked !== undefined
