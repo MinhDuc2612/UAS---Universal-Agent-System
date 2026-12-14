@@ -77,7 +77,7 @@ A beginner can open one Settings page and choose which model providers UAS uses.
 
 ### 4. The Settings page
 
-- Sidebar and page layout: see Phase 7e in `UASplan.md` (2026-12-14). With option A, the sidebar holds only Status, Agents, Models, Sessions and Settings, and Permissions, API and Org (server mode) become extra Settings sections after the five below.
+- Sidebar and page layout: see Phase 7e in `UASplan.md` (2026-12-14). Phase 7e makes the whole interface lighter (sidebar groups, sub-pages, hidden advanced controls, side panel). It decides where Settings sits in the sidebar, and it may split the five sections below into sub-pages.
 - A new dashboard view, `dashboard/src/views/SettingsView.tsx`, with a "Settings" item in the side navigation. It uses the v3 section, row and chip patterns (as in CC-024), with i18n keys for all text.
 - It has five sections:
   1. **Providers** — one row per provider: name, on/off switch, key or login state, Sign in / Sign out, the note for locked plans, and "reachable" for local providers. A form adds a custom endpoint (name, base URL, key variable name); it is saved with `enabled: true`, because adding it is the user's own action.
