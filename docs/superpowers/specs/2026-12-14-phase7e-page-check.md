@@ -1,6 +1,6 @@
-# Phase 7e — Page Check and Proposed Page Plan (NOT APPROVED YET)
+# Phase 7e — Page Check and Page Plan (APPROVED: option A)
 
-Date: 2026-12-14. Status: check done, plan waits for the user's choice. No code changed.
+Date: 2026-12-14. Status: the user chose option A on 2026-12-14. Build plan: `docs/superpowers/plans/2026-12-14-interface-lighter.md`. It lists 6 small changes from this report that facts in the code forced (section "Changes from the approved report"). No code changed yet.
 
 User's words: "too damn chunky rn and the design isnt accurate to the planned html design", "I wanna make pages in general sub-pages orr any other measures so the interface looks less chunky".
 
@@ -96,6 +96,6 @@ Tabs use the design's own tab style (the Sessions filter tabs).
 
 ## Order
 
-1. The user picks option A or B, and changes any line in the per-page plan.
-2. Write the Phase 7e build plan (shell, tabs, side panel, banner, then page by page).
+1. Done: the user picked option A (2026-12-14).
+2. Done: the Phase 7e build plan, `docs/superpowers/plans/2026-12-14-interface-lighter.md` (8 tasks).
 3. The Phase 7d Settings page is built inside the new Settings tabs (Plan 2 of Phase 7d).
