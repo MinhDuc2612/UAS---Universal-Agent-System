@@ -10,6 +10,43 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-14-phase7e-page-check.md` (option A, approved 2026-12-14). The design: `UAS Dashboard Design – UAS Dashboard v3 PC.html` in the main checkout.
 
+## Status and how to run (read first)
+
+Updated 2026-12-14, evening.
+
+**Where to build:** `/Users/minhduc/UAS` (the main checkout), branch `feat/phase7e`. This plan file stays at `/Users/minhduc/UAS/.claude/worktrees/phase7d-spec/docs/superpowers/plans/2026-12-14-interface-lighter.md` (also on branch `worktree-phase7d-spec`). Read it by that full path.
+
+**Qwen's first try is not used.** Before this plan existed, Qwen built the old direction in `UASplan.md`: sidebar groups (Project / System / Extend), Models tabs (Providers / Models / Routing), Org tabs, Project worktrees behind a toggle, Permissions "first 5 rules", 13 new text keys. That is option B, which the user did not pick. Every part conflicts with this plan, and the plan's "replace this with that" steps need the unchanged files. (The try passed typecheck and 109 unit tests; prettier failed on 2 files; e2e was not run.) Step 0 keeps it on its own branch and gives a clean start.
+
+**Step 0 (the user runs it once, before Task 1):**
+
+```bash
+cd /Users/minhduc/UAS
+git switch -c phase7e-qwen-try
+git add -u dashboard
+git commit -m "wip(dashboard): Phase 7e sidebar groups try (option B, not used)"
+git switch feat/phase7e
+git status --short
+```
+
+Expected: no `dashboard/` lines in `git status --short`. `feat/phase7e` is at `e2be1c0`, the base this plan was written against.
+
+**One task per fresh session.** One task needs about 80k–110k tokens. A session that does more runs out. Prompt for each session (change `N`):
+
+> Read only these parts of /Users/minhduc/UAS/.claude/worktrees/phase7d-spec/docs/superpowers/plans/2026-12-14-interface-lighter.md: "Status and how to run", "Global Constraints", "Changes from the approved report" and "Task N". Do Task N step by step in /Users/minhduc/UAS on branch feat/phase7e. Copy the plan's code exactly. Do not read all of dashboard/src/styles.css; use grep to find each block to replace. Do not commit. When the task's checks pass, tick the task in the Progress list below and print the task's commit block.
+
+**Progress** (tick a task when its checks pass):
+
+- [ ] Task 1: Shell — 6 sidebar entries, tab rows, Settings › General
+- [ ] Task 2: Layout fixes
+- [ ] Task 3: Blocked banner
+- [ ] Task 4: The "Advanced" fold (the biggest task; if a session runs out, the next one starts at the first unticked step)
+- [ ] Task 5: Agents task form
+- [ ] Task 6: Session panel counts
+- [ ] Task 7: Settings › Permissions and API
+- [ ] Task 8: Changelog and the full check
+- [ ] Claude reviews the branch; then the user opens the PR
+
 ## Global Constraints
 
 - No new dependencies.
@@ -18,7 +55,7 @@
 - All 12 old pages keep their content. Nothing is deleted from the interface.
 - No server code changes.
 - Before Task 1: if `node_modules` is missing at the repo root, run `npm ci` there.
-- Run commands from the repo root. Unit tests: `npm run test -w dashboard -- <files>`. All unit tests: `npm run dashboard:test`. Types: `npm run typecheck -w dashboard`. Lint: `npm run lint`. Format: `npx prettier --write <files>`. Browser tests (builds first): `npm run dashboard:e2e`.
+- Run commands from the repo root (`/Users/minhduc/UAS`). Unit tests: `npm run test -w dashboard -- <files>`. All unit tests: `npm run dashboard:test`. Types: `npm run typecheck -w dashboard`. Lint: `npm run lint`. Format: `npx prettier --write <files>`. Browser tests (builds first): `npm run dashboard:e2e`.
 - Commits: the user commits and pushes. Do not commit or push on your own. At the end of each task, give the user one ready-to-paste block: `cd`, `git add <exact files>`, `git commit -m`, `git push`. Leave the `Co-Authored-By: Claude`, `Claude-Session` and "Generated with Claude Code" lines out of commit and PR text.
 
 ## Changes from the approved report (facts found while planning)
@@ -467,10 +504,10 @@ Expected: PASS (`advanced.spec.ts` now opens Workflows, Memory, Monitor and Perm
 - [ ] **Step 9: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/App.tsx dashboard/src/views/GeneralView.tsx dashboard/src/styles.css dashboard/src/i18n/locales/ dashboard/src/Shell.test.tsx dashboard/src/a11y.test.tsx dashboard/src/i18n/locales.test.tsx dashboard/e2e/advanced.spec.ts
 git commit -m "feat(dashboard): 6 sidebar entries, other pages as tabs; Settings > General (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -641,10 +678,10 @@ Expected: PASS.
 - [ ] **Step 8: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/styles.css dashboard/src/views/MarketplaceView.tsx dashboard/src/views/ProjectView.tsx dashboard/src/views/OrgView.tsx dashboard/src/views/PermissionsView.tsx dashboard/e2e/dashboard.spec.ts dashboard/e2e/advanced.spec.ts
 git commit -m "fix(dashboard): banner touches the header, no empty side boxes, tiles wrap below 1200px (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -724,10 +761,10 @@ Expected: PASS (the e2e checks the text `file write`, which is still there).
 - [ ] **Step 5: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/App.tsx dashboard/src/Shell.test.tsx
 git commit -m "feat(dashboard): Blocked banner names the kind of call, the call in bold (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -984,10 +1021,10 @@ Expected: PASS.
 - [ ] **Step 7: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/components/Advanced.tsx dashboard/src/components/Advanced.test.tsx dashboard/src/views/AgentsView.tsx dashboard/src/views/MarketplaceView.tsx dashboard/src/views/PermissionsView.tsx dashboard/src/views/ProjectView.tsx dashboard/src/views/MemoryView.tsx dashboard/src/views/MonitorView.tsx dashboard/src/views/ModelsView.tsx dashboard/src/styles.css dashboard/src/views/AdvancedViews.test.tsx dashboard/e2e/advanced.spec.ts
 git commit -m "feat(dashboard): CLI lines and the routing editor behind one Advanced fold (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -1147,10 +1184,10 @@ Expected: PASS (the e2e clicks "Start e2e-reviewer", which opens the form).
 - [ ] **Step 5: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/views/AgentsView.tsx dashboard/src/views/AdvancedViews.test.tsx
 git commit -m "feat(dashboard): Agents task form opens from + New task or Start (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -1244,10 +1281,10 @@ Expected: PASS.
 - [ ] **Step 5: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/views/SessionPanel.tsx dashboard/src/views/Views.test.tsx
 git commit -m "feat(dashboard): session panel counts tool calls and risk events (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -1502,10 +1539,10 @@ Expected: PASS.
 - [ ] **Step 7: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add dashboard/src/views/PermissionsView.tsx dashboard/src/views/ApiView.tsx dashboard/src/styles.css dashboard/src/views/AdvancedViews.test.tsx dashboard/src/views/ApiView.test.tsx
 git commit -m "feat(dashboard): API routes grouped by area; no-limits as one line (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
@@ -1537,7 +1574,7 @@ Expected: all PASS.
 
 - [ ] **Step 3: Look at it**
 
-Run `uas serve` (or the Phase 7e page-check preview) and open the dashboard at 1400×900 and 1100×800, dark and light. Check against `UAS Dashboard Design – UAS Dashboard v3 PC.html`:
+Run `uas serve` and open the dashboard at 1400×900 and 1100×800, dark and light. Check against `UAS Dashboard Design – UAS Dashboard v3 PC.html`:
 - 6 sidebar entries, Settings under a rule.
 - No gap above or below the Blocked banner.
 - Workflows, Memory, Monitor and API: the list uses the full width until you pick an item.
@@ -1546,10 +1583,10 @@ Run `uas serve` (or the Phase 7e page-check preview) and open the dashboard at 1
 - [ ] **Step 4: Commit (block for the user)**
 
 ```bash
-cd /Users/minhduc/UAS/.claude/worktrees/phase7d-spec
+cd /Users/minhduc/UAS
 git add CHANGELOG.md
 git commit -m "docs: changelog for the lighter dashboard (Phase 7e)"
-git push
+git push -u origin feat/phase7e
 ```
 
 ---
