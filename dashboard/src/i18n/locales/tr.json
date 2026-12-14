@@ -23,6 +23,8 @@
   "nav.org": "Kuruluş",
   "nav.marketplace": "Katalog",
   "nav.api": "API",
+  "nav.settings": "Ayarlar",
+  "nav.general": "Genel",
   "mode.local-only": "yalnızca yerel",
   "mode.hybrid": "karma",
   "mode.active": "{providers} etkin",

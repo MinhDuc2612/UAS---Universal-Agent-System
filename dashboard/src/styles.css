@@ -310,6 +310,12 @@ a {
   box-shadow: inset -2px 0 0 var(--accent);
 }
 
+/* Phase 7e: Settings sits under a rule, apart from the work pages. */
+.nav button.sep {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 .nav .count {
   margin-inline-start: auto;
   padding: 0 5px;
@@ -1244,7 +1250,8 @@ button.line:hover {
   color: var(--dim);
 }
 
-.filters button[aria-pressed='true'] {
+.filters button[aria-pressed='true'],
+.filters button[aria-current='page'] {
   color: var(--text);
   box-shadow: inset 0 -2px 0 var(--accent);
 }

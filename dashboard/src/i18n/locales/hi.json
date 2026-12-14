@@ -23,6 +23,8 @@
   "nav.org": "संगठन",
   "nav.marketplace": "कैटलॉग",
   "nav.api": "API",
+  "nav.settings": "सेटिंग्स",
+  "nav.general": "सामान्य",
   "mode.local-only": "केवल लोकल",
   "mode.hybrid": "हाइब्रिड",
   "mode.active": "{providers} सक्रिय",

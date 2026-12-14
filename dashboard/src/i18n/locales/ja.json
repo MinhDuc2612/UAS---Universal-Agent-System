@@ -23,6 +23,8 @@
   "nav.org": "組織",
   "nav.marketplace": "カタログ",
   "nav.api": "API",
+  "nav.settings": "設定",
+  "nav.general": "一般",
   "mode.local-only": "ローカルのみ",
   "mode.hybrid": "ハイブリッド",
   "mode.active": "{providers} 使用中",

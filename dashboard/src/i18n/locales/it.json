@@ -23,6 +23,8 @@
   "nav.org": "Organizzazione",
   "nav.marketplace": "Catalogo",
   "nav.api": "API",
+  "nav.settings": "Impostazioni",
+  "nav.general": "Generale",
   "mode.local-only": "solo locale",
   "mode.hybrid": "ibrido",
   "mode.active": "{providers} attivo",

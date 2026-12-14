@@ -23,6 +23,8 @@
   "nav.org": "Organisasi",
   "nav.marketplace": "Katalog",
   "nav.api": "API",
+  "nav.settings": "Pengaturan",
+  "nav.general": "Umum",
   "mode.local-only": "hanya lokal",
   "mode.hybrid": "hibrida",
   "mode.active": "{providers} aktif",

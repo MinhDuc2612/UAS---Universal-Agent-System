@@ -23,6 +23,8 @@
   "nav.org": "المؤسسة",
   "nav.marketplace": "الكتالوج",
   "nav.api": "API",
+  "nav.settings": "الإعدادات",
+  "nav.general": "عام",
   "mode.local-only": "محلي فقط",
   "mode.hybrid": "مختلط",
   "mode.active": "{providers} نشط",

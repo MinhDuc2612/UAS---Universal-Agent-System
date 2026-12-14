@@ -23,6 +23,8 @@
   "nav.org": "Tổ chức",
   "nav.marketplace": "Chợ ứng dụng",
   "nav.api": "API",
+  "nav.settings": "Cài đặt",
+  "nav.general": "Chung",
   "mode.local-only": "chỉ cục bộ",
   "mode.hybrid": "kết hợp",
   "mode.active": "{providers} đang hoạt động",

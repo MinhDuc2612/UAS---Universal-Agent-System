@@ -23,6 +23,8 @@
   "nav.org": "组织",
   "nav.marketplace": "目录",
   "nav.api": "API",
+  "nav.settings": "设置",
+  "nav.general": "常规",
   "mode.local-only": "仅本地",
   "mode.hybrid": "混合",
   "mode.active": "{providers} 已启用",

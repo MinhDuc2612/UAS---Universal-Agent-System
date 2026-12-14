@@ -55,19 +55,27 @@ describe('CC-010 a11y: keyboard and screen reader', () => {
     expect(document.querySelector('a[href], button, input, select, textarea')).toBe(skip);
   });
 
-  it('every control in every view has a name', async () => {
+  it('every control on every page has a name (6 entries, their tabs)', async () => {
     bareServer();
     render(<App />);
-    const views = within(await screen.findByRole('navigation')).getAllByRole('button');
-    expect(views.length).toBeGreaterThan(10);
+    const entries = within(await screen.findByRole('navigation')).getAllByRole('button');
+    expect(entries).toHaveLength(6);
     const problems: string[] = [];
-    for (const view of views) {
-      fireEvent.click(view);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-      problems.push(...unnamed().map((p) => `${view.textContent ?? ''} view, ${p}`));
+    let pages = 0;
+    for (const entry of entries) {
+      fireEvent.click(entry);
+      const label = entry.textContent ?? '';
+      const tabs = screen.queryByRole('group', { name: label });
+      for (const tab of tabs !== null ? within(tabs).getAllByRole('button') : [entry]) {
+        fireEvent.click(tab);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        problems.push(...unnamed().map((p) => `${label} › ${tab.textContent ?? ''}, ${p}`));
+        pages += 1;
+      }
     }
+    expect(pages).toBe(13); // the 12 old pages + Settings › General
     expect(problems).toEqual([]);
   });
 });

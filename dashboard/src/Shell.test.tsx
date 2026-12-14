@@ -41,12 +41,16 @@ async function settle(): Promise<void> {
 describe('CC-020 v3 shell', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('sidebar has the 12 views; the header title follows the view; the clock runs', async () => {
+  it('sidebar has 6 entries; the header title follows the entry; the clock runs (Phase 7e)', async () => {
     server();
     render(<App />);
     await settle();
     const nav = screen.getByRole('navigation', { name: 'Primary' });
-    expect(within(nav).getAllByRole('button')).toHaveLength(12);
+    expect(
+      within(nav)
+        .getAllByRole('button')
+        .map((b) => b.textContent)
+    ).toEqual(['Status', 'Agents', 'Models', 'Sessions', 'Project', 'Settings']);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Status');
     fireEvent.click(within(nav).getByRole('button', { name: 'Models' }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Models');
@@ -56,6 +60,35 @@ describe('CC-020 v3 shell', () => {
     expect(screen.getByText('local-only')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'UAS' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dark/ })).toBeInTheDocument();
+  });
+
+  it('an entry with more than one page shows tabs; Settings › General has the language picker (Phase 7e)', async () => {
+    server();
+    render(<App />);
+    await settle();
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const names = (group: HTMLElement): Array<string | null> =>
+      within(group)
+        .getAllByRole('button')
+        .map((b) => b.textContent);
+    expect(screen.queryByRole('group', { name: 'Status' })).toBeNull(); // one page: no tab row
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Agents' }));
+    const agents = screen.getByRole('group', { name: 'Agents' });
+    expect(names(agents)).toEqual(['Agents', 'Workflows', 'Marketplace']);
+    expect(within(agents).getByRole('button', { name: 'Agents' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(within(agents).getByRole('button', { name: 'Workflows' }));
+    expect(within(agents).getByRole('button', { name: 'Workflows' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: 'Agents' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agents');
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Project' }));
+    expect(names(screen.getByRole('group', { name: 'Project' }))).toEqual(['Project', 'Memory', 'Monitor']);
+
+    expect(screen.queryByRole('combobox', { name: 'Language' })).toBeNull();
+    fireEvent.click(within(nav).getByRole('button', { name: 'Settings' }));
+    expect(names(screen.getByRole('group', { name: 'Settings' }))).toEqual(['General', 'Permissions', 'Org', 'API']);
+    expect(screen.getByRole('combobox', { name: 'Language' })).toBeInTheDocument();
   });
 
   it('names the remote provider in hybrid mode', async () => {
