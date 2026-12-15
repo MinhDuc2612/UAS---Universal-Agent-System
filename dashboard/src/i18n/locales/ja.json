@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "接続が切れる前",
   "app.reconnect": "再接続",
   "app.blockedCount": "{count} 件ブロック中",
+  "app.advanced": "詳細",
   "nav.primary": "メインメニュー",
   "nav.status": "ステータス",
   "nav.agents": "エージェント",

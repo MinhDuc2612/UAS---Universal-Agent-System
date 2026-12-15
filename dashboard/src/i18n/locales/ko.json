@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "연결이 끊기기 전",
   "app.reconnect": "다시 연결",
   "app.blockedCount": "{count}개 차단됨",
+  "app.advanced": "고급",
   "nav.primary": "주 메뉴",
   "nav.status": "상태",
   "nav.agents": "에이전트",

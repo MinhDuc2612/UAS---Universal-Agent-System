@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { ProjectInfo, SessionSummary } from '../api/types';
 import { lockedProps } from '../components/gate';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -95,9 +96,11 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
             ))}
           </div>
         )}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> git worktree list
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> git worktree list
+          </div>
+        </Advanced>
       </section>
 
       <section className="sec" aria-label={t('projectView.sessionsTitle')}>

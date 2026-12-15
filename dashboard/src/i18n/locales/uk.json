@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "до втрати з’єднання",
   "app.reconnect": "Під’єднатися знову",
   "app.blockedCount": "Заблоковано: {count}",
+  "app.advanced": "Додатково",
   "nav.primary": "Головне меню",
   "nav.status": "Стан",
   "nav.agents": "Агенти",

@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "断开连接之前",
   "app.reconnect": "重新连接",
   "app.blockedCount": "{count} 个已阻塞",
+  "app.advanced": "高级",
   "nav.primary": "主菜单",
   "nav.status": "状态",
   "nav.agents": "智能体",

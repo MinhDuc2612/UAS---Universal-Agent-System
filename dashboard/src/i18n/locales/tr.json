@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "bağlantı kopmadan önce",
   "app.reconnect": "Yeniden bağlan",
   "app.blockedCount": "{count} engelli",
+  "app.advanced": "Gelişmiş",
   "nav.primary": "Ana menü",
   "nav.status": "Durum",
   "nav.agents": "Ajanlar",

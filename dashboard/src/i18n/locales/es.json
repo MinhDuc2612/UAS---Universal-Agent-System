@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "antes de perder la conexión",
   "app.reconnect": "Reconectar",
   "app.blockedCount": "{count} bloqueadas",
+  "app.advanced": "Avanzado",
   "nav.primary": "Principal",
   "nav.status": "Estado",
   "nav.agents": "Agentes",

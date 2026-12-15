@@ -2124,3 +2124,26 @@ button.grow[aria-current='true'] {
 [dir='rtl'] .spend-sum .k {
   letter-spacing: 0;
 }
+
+/* ---- Phase 7e: the "Advanced" fold (CLI lines, the routing editor) ---- */
+.adv > summary {
+  width: fit-content;
+  padding: 6px 12px;
+  color: var(--faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.adv > summary:hover,
+.adv[open] > summary {
+  color: var(--dim);
+}
+
+.sec > .adv {
+  border-top: 1px solid var(--border);
+}
+
+.adv > .sec-foot {
+  border-top: 0;
+  padding-top: 0;
+}

@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { AgentDefinition, AgentInput, ModelInfo, TaskInfo, UasId } from '../api/types';
 import { lockedProps } from '../components/gate';
 import { ST, shownState } from '../components/status';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -281,10 +282,12 @@ export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
           </button>
         </div>
         {error !== null && <p className="line error">{error}</p>}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> uas run "task"{agent !== '' ? ` --agent ${agent}` : ''}
-          {model !== '' ? ` --model ${model}` : ''}
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> uas run "task"{agent !== '' ? ` --agent ${agent}` : ''}
+            {model !== '' ? ` --model ${model}` : ''}
+          </div>
+        </Advanced>
       </section>
     </div>
   );

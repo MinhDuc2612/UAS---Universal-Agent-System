@@ -288,6 +288,7 @@ describe('AgentsView (CC-004)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start reviewer' }));
     expect(screen.getByLabelText('Agent (optional)')).toHaveValue('reviewer');
     expect(screen.getByText(/uas run "task" --agent reviewer/)).toBeInTheDocument();
+    expect(screen.getByText(/uas run "task" --agent reviewer/).closest('details')).not.toHaveAttribute('open');
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'review the diff' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() =>

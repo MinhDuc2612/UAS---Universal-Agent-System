@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { InstallResult, MarketCapability, MarketSource } from '../api/types';
 import { lockedProps } from '../components/gate';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT, type MessageKey } from '../i18n';
@@ -331,9 +332,11 @@ export function MarketplaceView({ connection }: Props) {
             })}
           </div>
         )}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> uas capability install &lt;name&gt; &lt;folder&gt;
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> uas capability install &lt;name&gt; &lt;folder&gt;
+          </div>
+        </Advanced>
       </section>
     </div>
   );

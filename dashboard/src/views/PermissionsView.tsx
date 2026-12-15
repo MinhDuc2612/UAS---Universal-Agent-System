@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { PermissionsInfo } from '../api/types';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
+import { Advanced } from '../components/Advanced';
 
 /**
  * Permissions view (re-planned CC-025). Read-only: the policy layers every
@@ -60,9 +61,11 @@ export function PermissionsView() {
             ))
           )}
         </div>
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> edit ~/.uas/policy.json
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> edit ~/.uas/policy.json
+          </div>
+        </Advanced>
       </section>
 
       <section className="sec" aria-label={t('permissionsView.alwaysApproval')}>

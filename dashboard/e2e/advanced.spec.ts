@@ -100,6 +100,7 @@ test('models: Set active and Save routing write the config file and say to resta
   await expect(page.getByRole('button', { name: 'Set active mock-e2e' })).toHaveText('✓ After restart');
   expect(configured().defaultModel).toBe('mock-e2e');
 
+  await page.getByText('Advanced', { exact: true }).click(); // Phase 7e: the routing editor is folded away
   await page.getByLabel('Default model').fill('mock:e2e');
   await page.getByRole('button', { name: 'Save routing' }).click();
   await expect(page.getByText(/Restart `uas serve` to apply/)).toBeVisible();

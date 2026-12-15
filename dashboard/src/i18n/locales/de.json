@@ -10,6 +10,7 @@
   "app.connectionLostBefore": "vor dem Verbindungsverlust",
   "app.reconnect": "Neu verbinden",
   "app.blockedCount": "{count} blockiert",
+  "app.advanced": "Erweitert",
   "nav.primary": "Hauptmenü",
   "nav.status": "Status",
   "nav.agents": "Agenten",

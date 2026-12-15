@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { MemoryEntry, MemoryHit, MemoryInput, MemoryRead } from '../api/types';
 import { lockedProps } from '../components/gate';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -217,9 +218,11 @@ export function MemoryView({ connection }: { connection: ConnectionState }) {
             ))}
           </div>
         )}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> uas memory search "query"
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> uas memory search "query"
+          </div>
+        </Advanced>
       </section>
 
       <aside className="panel" aria-label={t('memoryView.detail')}>
