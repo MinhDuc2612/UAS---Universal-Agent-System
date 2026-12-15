@@ -281,11 +281,16 @@ export function App() {
 
         {!signingIn && gate !== undefined && gateRow !== undefined && (
           <div className="gate-banner" role="region" aria-label={t('approvalsCard.aria')}>
-            <span className="gate-chip">{t('gate.blocked')}</span>
+            {/* The server has no risk level, so the chip names the kind of call (file, command, network). */}
+            <span className="gate-chip">
+              {t('gate.blocked')} · {gate.kind.toUpperCase()}
+            </span>
             <span className="gate-text" dir="ltr">
               {shortId(gateRow.key)}
               {'  '}
-              {gate.kind} {gate.action ?? ''}
+              <b>
+                {gate.kind} {gate.action ?? ''}
+              </b>
               {'  →  '}
               {gate.target}
             </span>

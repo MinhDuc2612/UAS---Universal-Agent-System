@@ -134,8 +134,8 @@ describe('CC-020 v3 shell', () => {
     render(<App />);
     await settle();
     const banner = screen.getByRole('region', { name: 'Waiting for approval' });
-    expect(banner).toHaveTextContent('⏸ BLOCKED');
-    expect(banner).toHaveTextContent('file write');
+    expect(within(banner).getByText('⏸ BLOCKED · FILE')).toBeInTheDocument();
+    expect(within(banner).getByText('file write').tagName).toBe('B');
     expect(
       within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: 'Sessions 1 blocked' })
     ).toBeInTheDocument();
