@@ -324,6 +324,7 @@
   "agentsView.edit": "تعديل",
   "agentsView.delete": "حذف",
   "agentsView.newAgent": "+ وكيل جديد",
+  "agentsView.newTask": "+ مهمة جديدة",
   "agentsView.startTitle": "بدء مهمة",
   "agentsView.task": "المهمة",
   "agentsView.taskPlaceholder": "صِف المهمة…",

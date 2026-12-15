@@ -324,6 +324,7 @@
   "agentsView.edit": "संपादित करें",
   "agentsView.delete": "हटाएँ",
   "agentsView.newAgent": "+ नया एजेंट",
+  "agentsView.newTask": "+ नया कार्य",
   "agentsView.startTitle": "कार्य शुरू करें",
   "agentsView.task": "कार्य",
   "agentsView.taskPlaceholder": "कार्य बताएँ…",

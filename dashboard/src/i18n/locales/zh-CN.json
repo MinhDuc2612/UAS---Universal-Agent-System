@@ -324,6 +324,7 @@
   "agentsView.edit": "编辑",
   "agentsView.delete": "删除",
   "agentsView.newAgent": "+ 新建智能体",
+  "agentsView.newTask": "+ 新建任务",
   "agentsView.startTitle": "开始任务",
   "agentsView.task": "任务",
   "agentsView.taskPlaceholder": "描述任务…",

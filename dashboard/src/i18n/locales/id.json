@@ -324,6 +324,7 @@
   "agentsView.edit": "Ubah",
   "agentsView.delete": "Hapus",
   "agentsView.newAgent": "+ Agen baru",
+  "agentsView.newTask": "+ Tugas baru",
   "agentsView.startTitle": "Mulai tugas",
   "agentsView.task": "Tugas",
   "agentsView.taskPlaceholder": "Jelaskan tugasnya…",

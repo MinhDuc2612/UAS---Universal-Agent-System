@@ -324,6 +324,7 @@
   "agentsView.edit": "Edytuj",
   "agentsView.delete": "Usuń",
   "agentsView.newAgent": "+ Nowy agent",
+  "agentsView.newTask": "+ Nowe zadanie",
   "agentsView.startTitle": "Rozpocznij zadanie",
   "agentsView.task": "Zadanie",
   "agentsView.taskPlaceholder": "Opisz zadanie…",

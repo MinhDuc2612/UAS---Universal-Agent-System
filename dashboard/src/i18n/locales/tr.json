@@ -324,6 +324,7 @@
   "agentsView.edit": "Düzenle",
   "agentsView.delete": "Sil",
   "agentsView.newAgent": "+ Yeni ajan",
+  "agentsView.newTask": "+ Yeni görev",
   "agentsView.startTitle": "Görev başlat",
   "agentsView.task": "Görev",
   "agentsView.taskPlaceholder": "Görevi anlatın…",

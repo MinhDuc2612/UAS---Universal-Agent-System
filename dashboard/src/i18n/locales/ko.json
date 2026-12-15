@@ -324,6 +324,7 @@
   "agentsView.edit": "편집",
   "agentsView.delete": "삭제",
   "agentsView.newAgent": "+ 새 에이전트",
+  "agentsView.newTask": "+ 새 작업",
   "agentsView.startTitle": "작업 시작",
   "agentsView.task": "작업",
   "agentsView.taskPlaceholder": "작업을 설명하세요…",

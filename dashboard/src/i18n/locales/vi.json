@@ -324,6 +324,7 @@
   "agentsView.edit": "Sửa",
   "agentsView.delete": "Xóa",
   "agentsView.newAgent": "+ Agent mới",
+  "agentsView.newTask": "+ Tác vụ mới",
   "agentsView.startTitle": "Bắt đầu một tác vụ",
   "agentsView.task": "Tác vụ",
   "agentsView.taskPlaceholder": "Mô tả tác vụ…",
