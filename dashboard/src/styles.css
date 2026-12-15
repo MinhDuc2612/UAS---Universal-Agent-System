@@ -707,11 +707,13 @@ textarea:focus-visible,
   color: var(--text);
 }
 
-/* Below 1200px the panel covers the page, so it shows only when something is picked. */
-@media (max-width: 1200px) {
-  .panel:has(> .empty) {
-    display: none;
-  }
+/* Phase 7e: the side panel shows only when something is picked; until then the list takes the full width. */
+.panel:has(> .empty) {
+  display: none;
+}
+
+.view:has(> .panel > .empty) {
+  grid-template-columns: 1fr;
 }
 
 /* While the API is unreachable, dim the side panel (v3 rule 2). */
@@ -896,6 +898,17 @@ body.disconnected .panel {
   flex: none;
   border: 1px solid var(--border);
   background: var(--bg-elev);
+}
+
+/* Phase 7e: below 1200px the 4 tiles wrap to 2×2, so their text is not cut. */
+@media (max-width: 1200px) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .strip > .cell:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border);
+  }
 }
 
 .cell {
@@ -1514,6 +1527,11 @@ body.disconnected .sp {
   overflow-x: auto;
 }
 
+/* Phase 7e: an empty list is one line; its column header row hides. */
+.grid-table:has(> .line.empty) > .grow-head {
+  display: none;
+}
+
 .grow {
   display: grid;
   gap: 14px;
@@ -1794,14 +1812,16 @@ pre.out {
   align-self: start;
 }
 
-.page {
+/* A page body: its boxes in a column. Not `.page`: that is the shell's column,
+   and a gap there put space around the Blocked banner (Phase 7e). */
+.stack {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-.page > .lead {
+.stack > .lead {
   max-width: 90ch;
 }
 

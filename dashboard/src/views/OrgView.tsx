@@ -94,7 +94,7 @@ export function OrgView() {
   const name = (id: string): string => users.find((u) => u.id === id)?.name ?? id;
 
   return (
-    <div className="page">
+    <div className="stack">
       {error !== null && <p className="lead err">{error}</p>}
       {note !== null && (
         <p className="lead" role="status">

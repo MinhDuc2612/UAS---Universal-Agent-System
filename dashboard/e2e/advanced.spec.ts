@@ -35,6 +35,8 @@ test('workflow: tasks run, the gate waits with their output, Approve completes i
 
 test('memory: add, read, replace with a new version, search', async ({ page }) => {
   await open(page, 'Project', 'Memory');
+  // Phase 7e: no empty side box; the panel shows once a memory is picked.
+  await expect(page.getByRole('complementary', { name: 'Memory detail' })).toBeHidden();
   await page.getByRole('button', { name: '+ Add memory' }).click();
   await page.getByLabel('Title').fill('E2E uses pnpm');
   await page.getByLabel('Body (Markdown)').fill('We use pnpm for installs.');

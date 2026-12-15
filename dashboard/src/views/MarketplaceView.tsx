@@ -81,7 +81,7 @@ export function MarketplaceView({ connection }: Props) {
           : t('marketplaceView.notInUse');
 
   return (
-    <div className="page">
+    <div className="stack">
       {error !== null && <p className="lead err">{error}</p>}
       {notice !== null && (
         <p className="lead" role="status">

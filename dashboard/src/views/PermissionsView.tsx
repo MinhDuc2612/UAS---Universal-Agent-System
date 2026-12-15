@@ -28,7 +28,7 @@ export function PermissionsView() {
   const limits = Object.entries(info.resourceLimits).filter(([, v]) => v !== undefined);
 
   return (
-    <div className="page">
+    <div className="stack">
       <section className="sec" aria-label={t('permissionsView.rulesTitle')}>
         <div className="sec-head">
           <h2 className="sec-title">{t('permissionsView.rulesTitle')}</h2>

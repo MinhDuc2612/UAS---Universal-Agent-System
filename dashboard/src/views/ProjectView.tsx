@@ -43,7 +43,7 @@ export function ProjectView({ connection }: { connection: ConnectionState }) {
   }
 
   return (
-    <div className="page">
+    <div className="stack">
       {error !== null && <p className="lead err">{error}</p>}
 
       {project === null ? (
