@@ -94,21 +94,23 @@ export function PermissionsView() {
         </div>
       </section>
 
-      <section className="sec" aria-label={t('permissionsView.limitsTitle')}>
-        <div className="sec-head">
-          <h2 className="sec-title">{t('permissionsView.limitsTitle')}</h2>
-        </div>
-        {limits.length === 0 ? (
-          <p className="line empty">{t('permissionsView.noLimits')}</p>
-        ) : (
-          limits.map(([k, v]) => (
+      {limits.length === 0 ? (
+        <p className="line empty">
+          {t('permissionsView.limitsTitle')}: {t('permissionsView.noLimits')}
+        </p>
+      ) : (
+        <section className="sec" aria-label={t('permissionsView.limitsTitle')}>
+          <div className="sec-head">
+            <h2 className="sec-title">{t('permissionsView.limitsTitle')}</h2>
+          </div>
+          {limits.map(([k, v]) => (
             <div className="grow kv-row" key={k}>
               <span className="mono dim">{k}</span>
               <span className="mono">{String(v)}</span>
             </div>
-          ))
-        )}
-      </section>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

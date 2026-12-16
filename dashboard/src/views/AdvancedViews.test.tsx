@@ -251,6 +251,15 @@ describe('PermissionsView', () => {
     expect(screen.getByText('package.json')).toBeInTheDocument();
     expect(screen.getByText('maxCostUsd')).toBeInTheDocument();
   });
+
+  it('no limits set: one line, no box (Phase 7e)', async () => {
+    serve({
+      'GET /api/v1/permissions': { layers: [], resourceLimits: {}, protectedConfigs: [], gatedOps: [], delegation: {} },
+    });
+    render(<PermissionsView />);
+    expect(await screen.findByText('Resource limits: No limits set.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Resource limits' })).toBeNull();
+  });
 });
 
 describe('AgentsView (CC-004)', () => {

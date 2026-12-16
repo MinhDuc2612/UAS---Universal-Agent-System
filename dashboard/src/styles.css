@@ -2147,3 +2147,19 @@ button.grow[aria-current='true'] {
   border-top: 0;
   padding-top: 0;
 }
+
+/* Phase 7e: API routes grouped by area; a group opens on click or while filtering. */
+.api-area {
+  grid-template-columns: 14px max-content 1fr;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.api-area:hover {
+  background: var(--bg-elev-2);
+}
