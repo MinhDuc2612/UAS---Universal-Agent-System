@@ -251,6 +251,15 @@ describe('PermissionsView', () => {
     expect(screen.getByText('package.json')).toBeInTheDocument();
     expect(screen.getByText('maxCostUsd')).toBeInTheDocument();
   });
+
+  it('no limits set: one line, no box (Phase 7e)', async () => {
+    serve({
+      'GET /api/v1/permissions': { layers: [], resourceLimits: {}, protectedConfigs: [], gatedOps: [], delegation: {} },
+    });
+    render(<PermissionsView />);
+    expect(await screen.findByText('Resource limits: No limits set.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Resource limits' })).toBeNull();
+  });
 });
 
 describe('AgentsView (CC-004)', () => {
@@ -275,6 +284,16 @@ describe('AgentsView (CC-004)', () => {
     );
   });
 
+  it('the task form is closed until + New task (Phase 7e)', async () => {
+    serve({ 'GET /api/v1/models': { models: [] }, 'GET /api/v1/agents': { agents: [] } });
+    render(<AgentsView connection="connected" tasks={[]} onDone={vi.fn()} onGo={vi.fn()} />);
+    await screen.findByText('No saved agents. An agent is a name + model + prompt you can reuse.');
+    expect(screen.queryByLabelText('Task')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '+ New task' }));
+    expect(screen.getByLabelText('Task')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ New task' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('Start on a row picks that agent for the task form; Run starts the task (CC-023)', async () => {
     serve({
       'GET /api/v1/models': { models: [] },
@@ -287,7 +306,9 @@ describe('AgentsView (CC-004)', () => {
     expect(screen.getByText('○ idle')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Start reviewer' }));
     expect(screen.getByLabelText('Agent (optional)')).toHaveValue('reviewer');
+    expect(screen.getByLabelText('Task')).toHaveFocus();
     expect(screen.getByText(/uas run "task" --agent reviewer/)).toBeInTheDocument();
+    expect(screen.getByText(/uas run "task" --agent reviewer/).closest('details')).not.toHaveAttribute('open');
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'review the diff' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() =>

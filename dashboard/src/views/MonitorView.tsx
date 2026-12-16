@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { RunSummary, TraceEvent } from '../api/types';
 import { ST, traceText } from '../components/status';
+import { Advanced } from '../components/Advanced';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
@@ -84,9 +85,11 @@ export function MonitorView() {
             ))}
           </div>
         )}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> ls .uas/traces
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> ls .uas/traces
+          </div>
+        </Advanced>
       </section>
 
       <aside className="panel" aria-label={t('monitorView.runTrace')}>

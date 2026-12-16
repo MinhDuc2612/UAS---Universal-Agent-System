@@ -34,6 +34,11 @@ function serve(): void {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+/** Opens a route group (Phase 7e: groups are closed until opened, or while filtering). */
+async function openArea(area: string): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${area}`) }));
+}
+
 describe('CC-010: API explorer', () => {
   it('lists the routes and filters them', async () => {
     serve();
@@ -44,10 +49,25 @@ describe('CC-010: API explorer', () => {
     expect(screen.queryByText('/api/v1/sessions')).toBeNull();
   });
 
+  it('groups the routes by area, closed until opened or filtered (Phase 7e)', async () => {
+    serve();
+    render(<ApiView connection="connected" />);
+    const memory = await screen.findByRole('button', { name: /^memory/ });
+    expect(memory).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Try POST /api/v1/memory' })).toBeNull();
+    fireEvent.click(memory);
+    expect(memory).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Try POST /api/v1/memory' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try GET /api/v1/sessions' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Filter by method, path or text'), { target: { value: 'sessions' } });
+    expect(screen.getByRole('button', { name: 'Try GET /api/v1/sessions' })).toBeInTheDocument();
+  });
+
   it('sends a call with the example body and shows the status, the answer and the curl command', async () => {
     serve();
     render(<ApiView connection="connected" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Try POST /api/v1/memory' }));
+    await openArea('memory');
+    fireEvent.click(screen.getByRole('button', { name: 'Try POST /api/v1/memory' }));
     expect(screen.getByText('This call can change data on the server.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Request body (JSON)'), {
       target: { value: '{"title":"Use SQLite","body":"One file."}' },
@@ -66,7 +86,8 @@ describe('CC-010: API explorer', () => {
   it('an error answer is shown, not thrown; bad JSON is caught before any call', async () => {
     serve();
     render(<ApiView connection="connected" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Try GET /api/v1/memory/:id' }));
+    await openArea('memory');
+    fireEvent.click(screen.getByRole('button', { name: 'Try GET /api/v1/memory/:id' }));
     const send = screen.getByRole('button', { name: 'Send' });
     expect(send).toBeDisabled();
     expect(screen.getByText('Fill in each :name part of the path first.')).toBeInTheDocument();
@@ -86,7 +107,8 @@ describe('CC-010: API explorer', () => {
   it('sends only to this server: a path to another site is refused before any call', async () => {
     serve();
     render(<ApiView connection="connected" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Try GET /api/v1/sessions' }));
+    await openArea('sessions');
+    fireEvent.click(screen.getByRole('button', { name: 'Try GET /api/v1/sessions' }));
     fireEvent.change(screen.getByLabelText('Path'), { target: { value: '//other.example/api/v1/sessions' } });
     const before = calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -97,7 +119,9 @@ describe('CC-010: API explorer', () => {
   it('a route the role may not call, and a lost connection, lock Send', async () => {
     serve();
     const { rerender } = render(<ApiView connection="connected" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Try GET /api/v1/admin/audit' }));
+    await openArea('admin');
+    await openArea('sessions');
+    fireEvent.click(screen.getByRole('button', { name: 'Try GET /api/v1/admin/audit' }));
     expect(screen.getByText('Your role cannot call this route.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 

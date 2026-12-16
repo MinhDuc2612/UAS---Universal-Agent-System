@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { HardwareInfo, ModelCapabilities, ModelInfo, ModelPrice, ProviderDetail, RoutingInfo } from '../api/types';
 import { lockedProps } from '../components/gate';
 import { modelProvider } from '../components/status';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT, type MessageKey } from '../i18n';
@@ -203,7 +204,9 @@ export function ModelsView({ connection, onDone }: Props) {
         </section>
       )}
 
-      <RoutingCard models={models} info={routing} onSaved={loadRouting} />
+      <Advanced>
+        <RoutingCard models={models} info={routing} onSaved={loadRouting} />
+      </Advanced>
     </div>
   );
 }

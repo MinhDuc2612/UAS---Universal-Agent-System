@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '../api/client';
 import type { AgentDefinition, AgentInput, ModelInfo, TaskInfo, UasId } from '../api/types';
 import { lockedProps } from '../components/gate';
 import { ST, shownState } from '../components/status';
+import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -28,7 +30,7 @@ export function agentState(id: string, tasks: readonly TaskInfo[]): 'blocked' | 
 
 /**
  * Agents view (v3, CC-023). The saved agents as one table: model, live state,
- * profile, Start / Stop. Start fills the task form below with that agent; Stop
+ * profile, Start / Stop. Start opens the task form below with that agent ("+ New task" opens it empty); Stop
  * stops its open tasks. All agents share one permission policy, so the page says
  * that once, above the table, instead of a per-agent column. Actions lock while
  * the API is disconnected (v3 rule 2).
@@ -42,6 +44,8 @@ export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
   const [model, setModel] = useState<UasId | ''>('');
   const [agent, setAgent] = useState('');
   const [starting, setStarting] = useState(false);
+  /** Phase 7e: the task form shows only when asked for ("+ New task" or a row's Start). */
+  const [taskOpen, setTaskOpen] = useState(false);
   /** The agent being edited; `isNew` unlocks the id field. */
   const [editing, setEditing] = useState<{ draft: AgentInput; isNew: boolean } | null>(null);
   const taskInput = useRef<HTMLInputElement>(null);
@@ -99,7 +103,11 @@ export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
   }
 
   function prepare(id: string) {
-    setAgent(id);
+    // The form must be on the page before its field can take focus.
+    flushSync(() => {
+      setAgent(id);
+      setTaskOpen(true);
+    });
     taskInput.current?.focus();
   }
 
@@ -151,17 +159,28 @@ export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
           {t('agentsView.seePermissions')}
         </button>
       </p>
+      {error !== null && <p className="line error">{error}</p>}
 
       <section className="sec">
         <div className="sec-head">
           <h2 className="sec-title">{t('agentsView.saved')}</h2>
-          <button
-            className="link-btn acc"
-            {...locked}
-            onClick={() => setEditing({ draft: { ...NEW_AGENT }, isNew: true })}
-          >
-            {t('agentsView.newAgent')}
-          </button>
+          <div className="sec-tools">
+            <button
+              className="link-btn acc"
+              {...locked}
+              aria-expanded={taskOpen}
+              onClick={() => setTaskOpen(!taskOpen)}
+            >
+              {t('agentsView.newTask')}
+            </button>
+            <button
+              className="link-btn acc"
+              {...locked}
+              onClick={() => setEditing({ draft: { ...NEW_AGENT }, isNew: true })}
+            >
+              {t('agentsView.newAgent')}
+            </button>
+          </div>
         </div>
         {editing !== null && (
           <AgentEditor
@@ -233,59 +252,63 @@ export function AgentsView({ connection, tasks, onDone, onGo }: Props) {
         </div>
       </section>
 
-      <section className="sec">
-        <div className="sec-head">
-          <h2 className="sec-title">{t('agentsView.startTitle')}</h2>
-        </div>
-        <div className="form">
-          <div className="field grow-field">
-            <label htmlFor="task">{t('agentsView.task')}</label>
-            <input
-              id="task"
-              ref={taskInput}
-              value={task}
-              placeholder={t('agentsView.taskPlaceholder')}
-              onChange={(e) => setTask(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void startTask()}
-              {...locked}
-            />
+      {taskOpen && (
+        <section className="sec">
+          <div className="sec-head">
+            <h2 className="sec-title">{t('agentsView.startTitle')}</h2>
           </div>
-          <div className="field">
-            <label htmlFor="agent">{t('agentsView.agentOptional')}</label>
-            <select id="agent" value={agent} onChange={(e) => setAgent(e.target.value)} {...locked}>
-              <option value="">{t('agentsView.none')}</option>
-              {(agents ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+          <div className="form">
+            <div className="field grow-field">
+              <label htmlFor="task">{t('agentsView.task')}</label>
+              <input
+                id="task"
+                ref={taskInput}
+                value={task}
+                placeholder={t('agentsView.taskPlaceholder')}
+                onChange={(e) => setTask(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void startTask()}
+                {...locked}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="agent">{t('agentsView.agentOptional')}</label>
+              <select id="agent" value={agent} onChange={(e) => setAgent(e.target.value)} {...locked}>
+                <option value="">{t('agentsView.none')}</option>
+                {(agents ?? []).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="model">{t('agentsView.modelOptional')}</label>
+              <select id="model" value={model} onChange={(e) => setModel(e.target.value)} {...locked}>
+                <option value="">{t('agentsView.default')}</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              className="btn primary"
+              onClick={() => void startTask()}
+              disabled={locked.disabled || task.trim() === '' || starting}
+            >
+              {starting ? t('agentsView.starting') : t('agentsView.run')}
+            </button>
           </div>
-          <div className="field">
-            <label htmlFor="model">{t('agentsView.modelOptional')}</label>
-            <select id="model" value={model} onChange={(e) => setModel(e.target.value)} {...locked}>
-              <option value="">{t('agentsView.default')}</option>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            className="btn primary"
-            onClick={() => void startTask()}
-            disabled={locked.disabled || task.trim() === '' || starting}
-          >
-            {starting ? t('agentsView.starting') : t('agentsView.run')}
-          </button>
-        </div>
-        {error !== null && <p className="line error">{error}</p>}
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> uas run "task"{agent !== '' ? ` --agent ${agent}` : ''}
-          {model !== '' ? ` --model ${model}` : ''}
-        </div>
-      </section>
+
+          <Advanced>
+            <div className="sec-foot mono" dir="ltr">
+              <span className="ok">$</span> uas run "task"{agent !== '' ? ` --agent ${agent}` : ''}
+              {model !== '' ? ` --model ${model}` : ''}
+            </div>
+          </Advanced>
+        </section>
+      )}
     </div>
   );
 }

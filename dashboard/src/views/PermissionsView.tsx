@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { PermissionsInfo } from '../api/types';
 import { errText } from '../hooks/usePoll';
 import { useT } from '../i18n';
+import { Advanced } from '../components/Advanced';
 
 /**
  * Permissions view (re-planned CC-025). Read-only: the policy layers every
@@ -28,7 +29,7 @@ export function PermissionsView() {
   const limits = Object.entries(info.resourceLimits).filter(([, v]) => v !== undefined);
 
   return (
-    <div className="page">
+    <div className="stack">
       <section className="sec" aria-label={t('permissionsView.rulesTitle')}>
         <div className="sec-head">
           <h2 className="sec-title">{t('permissionsView.rulesTitle')}</h2>
@@ -60,9 +61,11 @@ export function PermissionsView() {
             ))
           )}
         </div>
-        <div className="sec-foot mono" dir="ltr">
-          <span className="ok">$</span> edit ~/.uas/policy.json
-        </div>
+        <Advanced>
+          <div className="sec-foot mono" dir="ltr">
+            <span className="ok">$</span> edit ~/.uas/policy.json
+          </div>
+        </Advanced>
       </section>
 
       <section className="sec" aria-label={t('permissionsView.alwaysApproval')}>
@@ -91,21 +94,23 @@ export function PermissionsView() {
         </div>
       </section>
 
-      <section className="sec" aria-label={t('permissionsView.limitsTitle')}>
-        <div className="sec-head">
-          <h2 className="sec-title">{t('permissionsView.limitsTitle')}</h2>
-        </div>
-        {limits.length === 0 ? (
-          <p className="line empty">{t('permissionsView.noLimits')}</p>
-        ) : (
-          limits.map(([k, v]) => (
+      {limits.length === 0 ? (
+        <p className="line empty">
+          {t('permissionsView.limitsTitle')}: {t('permissionsView.noLimits')}
+        </p>
+      ) : (
+        <section className="sec" aria-label={t('permissionsView.limitsTitle')}>
+          <div className="sec-head">
+            <h2 className="sec-title">{t('permissionsView.limitsTitle')}</h2>
+          </div>
+          {limits.map(([k, v]) => (
             <div className="grow kv-row" key={k}>
               <span className="mono dim">{k}</span>
               <span className="mono">{String(v)}</span>
             </div>
-          ))
-        )}
-      </section>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

@@ -43,6 +43,10 @@ test('approval gate: a task waits, shows why and impact, Approve lets it write',
   const banner = page.getByRole('region', { name: 'Waiting for approval' });
   await expect(banner).toContainText('file write');
   await expect(banner).toContainText('package.json');
+  // Phase 7e: the banner touches the header, as in the design (no gap above it).
+  const head = await page.locator('header.topbar').boundingBox();
+  const box = await banner.boundingBox();
+  expect(box?.y).toBeCloseTo((head?.y ?? 0) + (head?.height ?? 0), 0);
   // GET /api/v1/tasks: the waiting task is "blocked" in Active sessions (CC-021).
   await expect(page.getByRole('button', { name: /⏸ blocked edit package\.json/ })).toBeVisible();
   await expect(page.getByRole('navigation').getByRole('button', { name: 'Sessions 1 blocked' })).toBeVisible();
@@ -76,4 +80,14 @@ test('Esc closes the session panel', async ({ page, request }) => {
   await expect(panel.getByText('e2e esc check')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
+});
+
+test('below 1200 px the 4 Status tiles wrap to 2×2 (Phase 7e)', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`/#token=${E2E_KEY}`);
+  const cells = page.getByRole('group', { name: 'Summary' }).locator('.cell');
+  await expect(cells).toHaveCount(4);
+  const first = await cells.nth(0).boundingBox();
+  const third = await cells.nth(2).boundingBox();
+  expect(third?.y ?? 0).toBeGreaterThan(first?.y ?? 0);
 });

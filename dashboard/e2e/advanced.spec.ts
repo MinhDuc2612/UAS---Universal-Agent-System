@@ -7,14 +7,17 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_KEY, E2E_ROOT } from './server';
 
-async function open(page: Page, view: string): Promise<void> {
+/** Opens a sidebar entry, then one of its tabs when given (Phase 7e: 6 entries; the other pages are tabs). */
+async function open(page: Page, entry: string, tab?: string): Promise<void> {
   await page.goto(`/#token=${E2E_KEY}`);
   await expect(page.getByRole('status').first()).toHaveText(/Live/);
-  await page.getByRole('navigation').getByRole('button', { name: view, exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: entry, exact: true }).click();
+  if (tab !== undefined)
+    await page.getByRole('group', { name: entry }).getByRole('button', { name: tab, exact: true }).click();
 }
 
 test('workflow: tasks run, the gate waits with their output, Approve completes it', async ({ page }) => {
-  await open(page, 'Workflows');
+  await open(page, 'Agents', 'Workflows');
   await page.getByRole('button', { name: '+ New workflow' }).click();
   await page.getByLabel('Name', { exact: true }).fill('e2e-flow');
   await page.getByLabel(/^Stage 1/).fill('task A\ntask B');
@@ -31,7 +34,9 @@ test('workflow: tasks run, the gate waits with their output, Approve completes i
 });
 
 test('memory: add, read, replace with a new version, search', async ({ page }) => {
-  await open(page, 'Memory');
+  await open(page, 'Project', 'Memory');
+  // Phase 7e: no empty side box; the panel shows once a memory is picked.
+  await expect(page.getByRole('complementary', { name: 'Memory detail' })).toBeHidden();
   await page.getByRole('button', { name: '+ Add memory' }).click();
   await page.getByLabel('Title').fill('E2E uses pnpm');
   await page.getByLabel('Body (Markdown)').fill('We use pnpm for installs.');
@@ -62,7 +67,7 @@ test('monitor: a run shows in the list and its trace opens', async ({ page, requ
     data: { task: 'e2e monitor run', model: 'mock' },
   });
   expect(started.status()).toBe(202);
-  await open(page, 'Monitor');
+  await open(page, 'Project', 'Monitor');
   await page.getByRole('button', { name: /e2e monitor run/ }).click();
   const trace = page.getByRole('complementary', { name: 'Run trace' });
   await expect(trace.getByText('run.start', { exact: true })).toBeVisible();
@@ -95,6 +100,7 @@ test('models: Set active and Save routing write the config file and say to resta
   await expect(page.getByRole('button', { name: 'Set active mock-e2e' })).toHaveText('✓ After restart');
   expect(configured().defaultModel).toBe('mock-e2e');
 
+  await page.getByText('Advanced', { exact: true }).click(); // Phase 7e: the routing editor is folded away
   await page.getByLabel('Default model').fill('mock:e2e');
   await page.getByRole('button', { name: 'Save routing' }).click();
   await expect(page.getByText(/Restart `uas serve` to apply/)).toBeVisible();
@@ -114,7 +120,8 @@ test('project: worktrees state and two-step session delete; permissions load', a
   await page.getByRole('button', { name: 'Confirm delete' }).click();
   await expect(rows).toHaveCount(before - 1);
 
-  await page.getByRole('navigation').getByRole('button', { name: 'Permissions', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('group', { name: 'Settings' }).getByRole('button', { name: 'Permissions', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Permission rules (by layer)' })).toBeVisible();
   await expect(page.getByText('package.json').first()).toBeVisible();
 });

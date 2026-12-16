@@ -66,9 +66,15 @@ async function renderApp(): Promise<void> {
   });
 }
 
+/** Phase 7e: the language picker is in Settings › General. */
+function openSettings(): void {
+  fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: en['nav.settings'] }));
+}
+
 describe('CC-010: picker on the real menu', () => {
   it('Tiếng Việt changes the menu and <html lang>', async () => {
     await renderApp();
+    openSettings();
     fireEvent.change(screen.getByRole('combobox', { name: en['app.language'] }), { target: { value: 'vi' } });
     const nav = screen.getByRole('navigation', { name: text('vi', 'nav.primary') });
     expect(within(nav).getByRole('button', { name: text('vi', 'nav.agents') })).toBeInTheDocument();
@@ -79,6 +85,7 @@ describe('CC-010: picker on the real menu', () => {
 
   it('Arabic turns the page right-to-left', async () => {
     await renderApp();
+    openSettings();
     fireEvent.change(screen.getByRole('combobox', { name: en['app.language'] }), { target: { value: 'ar' } });
     expect(document.documentElement.dir).toBe('rtl');
     expect(screen.getByRole('combobox', { name: text('ar', 'app.language') })).toHaveValue('ar');

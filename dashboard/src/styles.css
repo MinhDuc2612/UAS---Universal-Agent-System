@@ -310,6 +310,12 @@ a {
   box-shadow: inset -2px 0 0 var(--accent);
 }
 
+/* Phase 7e: Settings sits under a rule, apart from the work pages. */
+.nav button.sep {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 .nav .count {
   margin-inline-start: auto;
   padding: 0 5px;
@@ -701,11 +707,13 @@ textarea:focus-visible,
   color: var(--text);
 }
 
-/* Below 1200px the panel covers the page, so it shows only when something is picked. */
-@media (max-width: 1200px) {
-  .panel:has(> .empty) {
-    display: none;
-  }
+/* Phase 7e: the side panel shows only when something is picked; until then the list takes the full width. */
+.panel:has(> .empty) {
+  display: none;
+}
+
+.view:has(> .panel > .empty) {
+  grid-template-columns: 1fr;
 }
 
 /* While the API is unreachable, dim the side panel (v3 rule 2). */
@@ -890,6 +898,17 @@ body.disconnected .panel {
   flex: none;
   border: 1px solid var(--border);
   background: var(--bg-elev);
+}
+
+/* Phase 7e: below 1200px the 4 tiles wrap to 2×2, so their text is not cut. */
+@media (max-width: 1200px) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .strip > .cell:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border);
+  }
 }
 
 .cell {
@@ -1244,7 +1263,8 @@ button.line:hover {
   color: var(--dim);
 }
 
-.filters button[aria-pressed='true'] {
+.filters button[aria-pressed='true'],
+.filters button[aria-current='page'] {
   color: var(--text);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -1505,6 +1525,11 @@ body.disconnected .sp {
 
 .grid-table {
   overflow-x: auto;
+}
+
+/* Phase 7e: an empty list is one line; its column header row hides. */
+.grid-table:has(> .line.empty) > .grow-head {
+  display: none;
 }
 
 .grow {
@@ -1787,14 +1812,16 @@ pre.out {
   align-self: start;
 }
 
-.page {
+/* A page body: its boxes in a column. Not `.page`: that is the shell's column,
+   and a gap there put space around the Blocked banner (Phase 7e). */
+.stack {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-.page > .lead {
+.stack > .lead {
   max-width: 90ch;
 }
 
@@ -2096,4 +2123,43 @@ button.grow[aria-current='true'] {
 [dir='rtl'] .facts .k,
 [dir='rtl'] .spend-sum .k {
   letter-spacing: 0;
+}
+
+/* ---- Phase 7e: the "Advanced" fold (CLI lines, the routing editor) ---- */
+.adv > summary {
+  width: fit-content;
+  padding: 6px 12px;
+  color: var(--faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.adv > summary:hover,
+.adv[open] > summary {
+  color: var(--dim);
+}
+
+.sec > .adv {
+  border-top: 1px solid var(--border);
+}
+
+.adv > .sec-foot {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* Phase 7e: API routes grouped by area; a group opens on click or while filtering. */
+.api-area {
+  grid-template-columns: 14px max-content 1fr;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.api-area:hover {
+  background: var(--bg-elev-2);
 }

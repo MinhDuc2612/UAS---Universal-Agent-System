@@ -20,6 +20,7 @@ import { PermissionsView } from './views/PermissionsView';
 import { OrgView } from './views/OrgView';
 import { MarketplaceView } from './views/MarketplaceView';
 import { ApiView } from './views/ApiView';
+import { GeneralView } from './views/GeneralView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
 import logoDark from './assets/uas-logo-dark.png';
@@ -37,22 +38,43 @@ type ViewKey =
   | 'permissions'
   | 'org'
   | 'marketplace'
-  | 'api';
+  | 'api'
+  | 'general';
 
-const NAV: Array<{ key: ViewKey; label: MessageKey }> = [
-  { key: 'status', label: 'nav.status' },
-  { key: 'agents', label: 'nav.agents' },
-  { key: 'models', label: 'nav.models' },
-  { key: 'sessions', label: 'nav.sessions' },
-  { key: 'project', label: 'nav.project' },
-  { key: 'workflows', label: 'nav.workflows' },
-  { key: 'memory', label: 'nav.memory' },
-  { key: 'monitor', label: 'nav.monitor' },
-  { key: 'permissions', label: 'nav.permissions' },
-  { key: 'org', label: 'nav.org' },
-  { key: 'marketplace', label: 'nav.marketplace' },
-  { key: 'api', label: 'nav.api' },
+interface NavEntry {
+  readonly label: MessageKey;
+  /** Its pages; the first opens on click. More than one shows a tab row under the header. */
+  readonly tabs: readonly [ViewKey, ...ViewKey[]];
+}
+
+const STATUS_ENTRY: NavEntry = { label: 'nav.status', tabs: ['status'] };
+
+/** Phase 7e: 6 sidebar entries (the design's 4, Project, Settings); the other pages are tabs. */
+const NAV: readonly NavEntry[] = [
+  STATUS_ENTRY,
+  { label: 'nav.agents', tabs: ['agents', 'workflows', 'marketplace'] },
+  { label: 'nav.models', tabs: ['models'] },
+  { label: 'nav.sessions', tabs: ['sessions'] },
+  { label: 'nav.project', tabs: ['project', 'memory', 'monitor'] },
+  { label: 'nav.settings', tabs: ['general', 'permissions', 'org', 'api'] },
 ];
+
+/** A tab's name: the page's old sidebar label (`nav.general` is new). */
+const TAB_LABEL: Record<ViewKey, MessageKey> = {
+  status: 'nav.status',
+  agents: 'nav.agents',
+  models: 'nav.models',
+  sessions: 'nav.sessions',
+  project: 'nav.project',
+  workflows: 'nav.workflows',
+  memory: 'nav.memory',
+  monitor: 'nav.monitor',
+  permissions: 'nav.permissions',
+  org: 'nav.org',
+  marketplace: 'nav.marketplace',
+  api: 'nav.api',
+  general: 'nav.general',
+};
 
 const MODE: Record<FooterMode, MessageKey> = {
   'local-only': 'mode.local-only',
@@ -84,7 +106,7 @@ function Clock({ live }: { live: boolean }) {
 }
 
 /**
- * UAS Dashboard shell (CC-002, v3 design CC-020). Sidebar (logo, 12 views,
+ * UAS Dashboard shell (CC-002, v3 design CC-020). Sidebar (logo, 6 entries whose extra pages are tabs,
  * runtime mode + host), header (view title, clock, theme, Live state), the
  * stale banner, the gate banner and the active view; the session side panel
  * (CC-022) is the third column on any view. The page dims and live actions
@@ -169,7 +191,7 @@ export function App() {
   }, [live]);
 
   const signingIn = signIn.length > 0;
-  const title = NAV.find((n) => n.key === view)?.label ?? 'nav.status';
+  const entry = NAV.find((n) => n.tabs.includes(view)) ?? STATUS_ENTRY;
   // The time goes in a mono span: split the translated sentence around it.
   const [lostBefore = '', lostAfter = ''] = t('app.connectionLost', { time: '\u0000' }).split('\u0000');
 
@@ -185,9 +207,14 @@ export function App() {
         {!signingIn && (
           <nav className="nav" aria-label={t('nav.primary')}>
             {NAV.map((n) => (
-              <button key={n.key} aria-current={view === n.key ? 'page' : undefined} onClick={() => setView(n.key)}>
+              <button
+                key={n.label}
+                className={n.label === 'nav.settings' ? 'sep' : undefined}
+                aria-current={n === entry ? 'page' : undefined}
+                onClick={() => setView(n.tabs[0])}
+              >
                 {t(n.label)}
-                {n.key === 'sessions' && blocked > 0 && (
+                {n.label === 'nav.sessions' && blocked > 0 && (
                   <>
                     <span className="count" aria-hidden="true">
                       {blocked}
@@ -212,7 +239,8 @@ export function App() {
           )}
           <div className="host">{window.location.host}</div>
           <div className="tools">
-            <LanguagePicker />
+            {/* The picker lives in Settings › General; the sign-in page has no Settings, so it keeps one here. */}
+            {signingIn && <LanguagePicker />}
             {signedInWithSso && !signingIn && (
               <button className="btn" onClick={signOut}>
                 {t('app.signOut')}
@@ -224,7 +252,7 @@ export function App() {
 
       <div className="page">
         <header className="topbar">
-          {!signingIn && <h1>{t(title)}</h1>}
+          {!signingIn && <h1>{t(entry.label)}</h1>}
           <Clock live={live} />
           <button
             className="theme-btn"
@@ -253,11 +281,16 @@ export function App() {
 
         {!signingIn && gate !== undefined && gateRow !== undefined && (
           <div className="gate-banner" role="region" aria-label={t('approvalsCard.aria')}>
-            <span className="gate-chip">{t('gate.blocked')}</span>
+            {/* The server has no risk level, so the chip names the kind of call (file, command, network). */}
+            <span className="gate-chip">
+              {t('gate.blocked')} · {gate.kind.toUpperCase()}
+            </span>
             <span className="gate-text" dir="ltr">
               {shortId(gateRow.key)}
               {'  '}
-              {gate.kind} {gate.action ?? ''}
+              <b>
+                {gate.kind} {gate.action ?? ''}
+              </b>
               {'  →  '}
               {gate.target}
             </span>
@@ -271,26 +304,38 @@ export function App() {
           {signingIn ? (
             <SignIn methods={signIn} />
           ) : (
-            <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
-              {view === 'status' && (
-                <StatusView connection={state} tasks={work.tasks} onGo={setView} onOpen={setSelected} />
+            <>
+              {entry.tabs.length > 1 && (
+                <div className="filters" role="group" aria-label={t(entry.label)}>
+                  {entry.tabs.map((k) => (
+                    <button key={k} aria-current={view === k ? 'page' : undefined} onClick={() => setView(k)}>
+                      {t(TAB_LABEL[k])}
+                    </button>
+                  ))}
+                </div>
               )}
-              {view === 'agents' && (
-                <AgentsView connection={state} tasks={work.tasks} onDone={say} onGo={() => setView('permissions')} />
-              )}
-              {view === 'models' && <ModelsView connection={state} onDone={say} />}
-              {view === 'sessions' && (
-                <SessionsView rows={rows} live={live} selected={selectedRow?.key ?? null} onOpen={setSelected} />
-              )}
-              {view === 'project' && <ProjectView connection={state} />}
-              {view === 'workflows' && <WorkflowsView connection={state} />}
-              {view === 'memory' && <MemoryView connection={state} />}
-              {view === 'monitor' && <MonitorView />}
-              {view === 'permissions' && <PermissionsView />}
-              {view === 'org' && <OrgView />}
-              {view === 'marketplace' && <MarketplaceView connection={state} />}
-              {view === 'api' && <ApiView connection={state} />}
-            </div>
+              <div className={WITH_PANEL.has(view) ? 'view' : 'view single'}>
+                {view === 'status' && (
+                  <StatusView connection={state} tasks={work.tasks} onGo={setView} onOpen={setSelected} />
+                )}
+                {view === 'agents' && (
+                  <AgentsView connection={state} tasks={work.tasks} onDone={say} onGo={() => setView('permissions')} />
+                )}
+                {view === 'models' && <ModelsView connection={state} onDone={say} />}
+                {view === 'sessions' && (
+                  <SessionsView rows={rows} live={live} selected={selectedRow?.key ?? null} onOpen={setSelected} />
+                )}
+                {view === 'project' && <ProjectView connection={state} />}
+                {view === 'workflows' && <WorkflowsView connection={state} />}
+                {view === 'memory' && <MemoryView connection={state} />}
+                {view === 'monitor' && <MonitorView />}
+                {view === 'permissions' && <PermissionsView />}
+                {view === 'org' && <OrgView />}
+                {view === 'marketplace' && <MarketplaceView connection={state} />}
+                {view === 'api' && <ApiView connection={state} />}
+                {view === 'general' && <GeneralView />}
+              </div>
+            </>
           )}
         </main>
       </div>

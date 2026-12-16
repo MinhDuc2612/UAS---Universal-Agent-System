@@ -34,8 +34,7 @@ function curl(method: string, path: string, body: string): string {
 }
 
 /**
- * API explorer (CC-010, re-planned CC-025): every route of the native API as
- * one list, with what this tab's role may call. A row opens the side panel,
+ * API explorer (CC-010, re-planned CC-025): every route of the native API, grouped by area (Phase 7e: closed until opened, open while filtering), with what this tab's role may call. A row opens the side panel,
  * which sends that call with this tab's key and shows the answer.
  */
 export function ApiView({ connection }: Props) {
@@ -49,6 +48,15 @@ export function ApiView({ connection }: Props) {
   const [reply, setReply] = useState<{ status: number; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+
+  /** Phase 7e: route groups the user opened (all open while filtering). */
+  const [openAreas, setOpenAreas] = useState<ReadonlySet<string>>(new Set());
+  const toggleArea = (area: string): void =>
+    setOpenAreas((old) => {
+      const next = new Set(old);
+      if (!next.delete(area)) next.add(area);
+      return next;
+    });
 
   useEffect(() => {
     api
@@ -94,6 +102,13 @@ export function ApiView({ connection }: Props) {
   const shown = (routes ?? []).filter((r) => `${r.method} ${r.path} ${r.summary}`.toLowerCase().includes(needle));
   const isPicked = (r: ApiRouteInfo): boolean => picked?.method === r.method && picked.path === r.path;
 
+  /** The routes by area (`/api/v1/<area>/…`), in the server's order. */
+  const areas = new Map<string, ApiRouteInfo[]>();
+  for (const r of shown) {
+    const area = r.path.split('/')[3] ?? '';
+    areas.set(area, [...(areas.get(area) ?? []), r]);
+  }
+
   return (
     <>
       <section className="sec" aria-label={t('apiView.routes')}>
@@ -119,24 +134,37 @@ export function ApiView({ connection }: Props) {
               <span>{t('apiView.summary')}</span>
               <span>{t('apiView.role')}</span>
             </div>
-            {shown.map((r) => (
-              <button
-                key={`${r.method} ${r.path}`}
-                className={r.allowed ? 'grow route-row' : 'grow route-row off'}
-                aria-current={isPicked(r) ? 'true' : undefined}
-                aria-label={t('apiView.tryRoute', { route: `${r.method} ${r.path}` })}
-                onClick={() => pick(r)}
-              >
-                <span className={`method method-${r.method.toLowerCase()}`}>{r.method}</span>
-                <span className="mono ellipsis">
-                  <bdi>{r.path}</bdi>
-                </span>
-                <span className="ellipsis" dir="auto">
-                  {r.summary}
-                </span>
-                <span className="mono dim">{r.permission}</span>
-              </button>
-            ))}
+            {[...areas].map(([area, list]) => {
+              const open = needle !== '' || openAreas.has(area);
+              return (
+                <div key={area}>
+                  <button className="grow api-area" aria-expanded={open} onClick={() => toggleArea(area)}>
+                    <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                    <span className="mono">{area}</span>
+                    <span className="count">{list.length}</span>
+                  </button>
+                  {open &&
+                    list.map((r) => (
+                      <button
+                        key={`${r.method} ${r.path}`}
+                        className={r.allowed ? 'grow route-row' : 'grow route-row off'}
+                        aria-current={isPicked(r) ? 'true' : undefined}
+                        aria-label={t('apiView.tryRoute', { route: `${r.method} ${r.path}` })}
+                        onClick={() => pick(r)}
+                      >
+                        <span className={`method method-${r.method.toLowerCase()}`}>{r.method}</span>
+                        <span className="mono ellipsis">
+                          <bdi>{r.path}</bdi>
+                        </span>
+                        <span className="ellipsis" dir="auto">
+                          {r.summary}
+                        </span>
+                        <span className="mono dim">{r.permission}</span>
+                      </button>
+                    ))}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
