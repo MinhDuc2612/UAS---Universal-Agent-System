@@ -852,6 +852,11 @@ export class UasApiServer {
       return sendJson(res, 200, await detectHardware(local ? { ollamaUrl: ollama } : {}));
     }
 
+    if (path === '/api/v1/resources') {
+      // Live CPU and memory, sampled now. The hardware route is a slow detection; this is cheap.
+      return sendJson(res, 200, this.runtime.modelHub.resources());
+    }
+
     if (path === '/api/v1/doctor') {
       return sendJson(res, 200, { checks: await runDoctorChecks(this.runtime.config, this.runtime.cwd) });
     }

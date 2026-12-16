@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { HardwareInfo } from '../api/types';
-import { errText } from '../hooks/usePoll';
+import type { HardwareInfo, ResourceSnapshot } from '../api/types';
+import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
 
 const num = (bytes: number): string => (bytes / 2 ** 30).toFixed(1);
@@ -19,10 +19,15 @@ export interface Resource {
 }
 
 /** The strip's cells from what the server detected: CPU, RAM, then each GPU. Never guessed. */
-export function resources(hw: HardwareInfo, t: ReturnType<typeof useT>): Resource[] {
+export function resources(hw: HardwareInfo, t: ReturnType<typeof useT>, live?: ResourceSnapshot | null): Resource[] {
   const { memory, cpu, gpus, loadedModels } = hw;
   const temp = (c: number | undefined): string => (c !== undefined ? ` · ${c.toFixed(0)} °C` : '');
-  const used = memory.totalBytes - memory.freeBytes;
+  // The live snapshot wins for the numbers that change; the detection gives the rest.
+  const load1 = live?.cpu.loadAvg[0] ?? cpu.load1;
+  const cores = live?.cpu.cores ?? cpu.cores;
+  const used = live?.memory.used ?? memory.totalBytes - memory.freeBytes;
+  const total = live?.memory.total ?? memory.totalBytes;
+  const free = live?.memory.free ?? memory.freeBytes;
   // A model bigger than its VRAM runs partly from RAM (discrete memory only).
   const spill =
     memory.kind === 'discrete'
@@ -31,21 +36,21 @@ export function resources(hw: HardwareInfo, t: ReturnType<typeof useT>): Resourc
   const out: Resource[] = [
     {
       k: t('resourcesCard.cpu'),
-      v: `${cpu.load1.toFixed(1)} / ${cpu.cores}`,
-      share: Math.min(1, cpu.load1 / cpu.cores),
-      sub: `${cpu.model} · ${t('resourcesCard.cores', { count: cpu.cores })}${temp(cpu.temperatureC)}`,
+      v: `${load1.toFixed(1)} / ${cores}`,
+      share: Math.min(1, load1 / cores),
+      sub: `${cpu.model} · ${t('resourcesCard.cores', { count: cores })}${temp(cpu.temperatureC)}`,
     },
     {
       k: t('resourcesCard.ram'),
-      v: `${num(used)} / ${gb(memory.totalBytes)}`,
-      share: used / memory.totalBytes,
+      v: `${num(used)} / ${gb(total)}`,
+      share: used / total,
       sub:
         memory.kind === 'unified'
           ? `${t('resourcesCard.unified')} · ${t('resourcesCard.gpuMayUse')} ${
               memory.gpuLimitBytes !== undefined ? gb(memory.gpuLimitBytes) : t('resourcesCard.macosDefault')
             }`
           : [
-              t('resourcesCard.free', { size: gb(memory.freeBytes) }),
+              t('resourcesCard.free', { size: gb(free) }),
               ...(spill > 0 ? [t('resourcesCard.runsFromRam', { size: gb(spill) })] : []),
             ].join(' · '),
     },
@@ -78,10 +83,12 @@ export function resources(hw: HardwareInfo, t: ReturnType<typeof useT>): Resourc
 /**
  * Resources strip (memory.md log #41; v3 layout CC-021): CPU load, RAM and
  * each GPU's VRAM as a bar, the values, and a line with the details (unified
- * vs discrete memory, a model that spills to RAM). Read again on reconnect.
+ * vs discrete memory, a model that spills to RAM). The hardware is detected
+ * once per connection; CPU and memory are polled, so the numbers are live.
  */
 export function ResourcesCard({ live = true }: { live?: boolean }) {
   const [hw, setHw] = useState<HardwareInfo | null>(null);
+  const [snapshot, setSnapshot] = useState<ResourceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const t = useT();
 
@@ -104,6 +111,17 @@ export function ResourcesCard({ live = true }: { live?: boolean }) {
     };
   }, [live]);
 
+  usePoll(
+    () => {
+      api
+        .resources()
+        .then((s) => setSnapshot(s))
+        .catch(() => {});
+    },
+    3000,
+    live
+  );
+
   return (
     <section className="sec res">
       <h2 className="res-label">{t('resourcesCard.title')}</h2>
@@ -112,7 +130,7 @@ export function ResourcesCard({ live = true }: { live?: boolean }) {
       ) : hw === null ? (
         <p className="res-note">{t('resourcesCard.loading')}</p>
       ) : (
-        resources(hw, t).map((r, i) => (
+        resources(hw, t, snapshot).map((r, i) => (
           <div key={i} className="res-cell">
             <span className="ink2">{r.k}</span>
             <div className={r.share !== undefined && r.share >= HIGH ? 'bar high' : 'bar'} aria-hidden="true">

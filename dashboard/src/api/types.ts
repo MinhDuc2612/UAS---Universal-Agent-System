@@ -58,6 +58,14 @@ export interface HardwareInfo {
   loadedModels?: readonly { name: string; sizeBytes: number; vramBytes: number }[];
 }
 
+/** `GET /api/v1/resources`: a live snapshot of this machine's CPU and memory. */
+export interface ResourceSnapshot {
+  at: number;
+  memory: { total: number; free: number; used: number };
+  cpu: { cores: number; loadAvg: readonly [number, number, number] };
+  storage?: { total: number; free: number; used: number };
+}
+
 /** `GET /api/v1/providers` details: where a provider sends data and whether it answers. */
 export interface ProviderDetail {
   id: UasId;

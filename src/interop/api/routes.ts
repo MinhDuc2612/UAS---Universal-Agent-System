@@ -22,6 +22,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: 'GET', path: '/api/v1/status', summary: 'Runtime status: tasks, providers, working directory' },
   { method: 'GET', path: '/api/v1/providers', summary: 'Model providers, and which ones are remote' },
   { method: 'GET', path: '/api/v1/hardware', summary: 'This computer, and which local models fit' },
+  { method: 'GET', path: '/api/v1/resources', summary: 'Live CPU and memory usage of this machine' },
   { method: 'GET', path: '/api/v1/doctor', summary: 'Health checks (uas doctor)' },
   { method: 'GET', path: '/api/v1/cost', summary: 'Money spent on models' },
   { method: 'GET', path: '/api/v1/approvals', summary: 'Tool calls that wait for approval' },
