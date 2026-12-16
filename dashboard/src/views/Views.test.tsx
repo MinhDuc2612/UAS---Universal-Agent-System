@@ -385,6 +385,34 @@ describe('Sessions (CC-022)', () => {
     expect(approve).toHaveAttribute('title', 'Reconnect to act on live data');
     expect(screen.getByRole('button', { name: '■ Stop session' })).toBeDisabled();
   });
+
+  it('the panel counts the trace’s tool calls and risk events (Phase 7e, from Monitor)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              events: [
+                { seq: 1, ts: '2026-12-14T10:00:00Z', runId: 'task_1', kind: 'tool.call', data: { tool: 'read_file' } },
+                {
+                  seq: 2,
+                  ts: '2026-12-14T10:00:01Z',
+                  runId: 'task_1',
+                  kind: 'tool.call',
+                  data: { tool: 'write_file' },
+                },
+                { seq: 3, ts: '2026-12-14T10:00:02Z', runId: 'task_1', kind: 'risk', data: { category: 'file' } },
+              ],
+            }),
+            { status: 200 }
+          )
+      )
+    );
+    const row = sessionRows([], TASKS, [APPROVAL]).find((r) => r.key === 's-1')!;
+    render(<SessionPanel row={row} approval={undefined} connection="connected" onClose={() => {}} onDone={() => {}} />);
+    expect(await screen.findByText('Tools 2 · Risk 1')).toBeInTheDocument();
+  });
 });
 
 describe('Status cards (design v3)', () => {

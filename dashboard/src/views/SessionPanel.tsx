@@ -72,6 +72,9 @@ export function SessionPanel({
         ? () => api.decide(approval.id, 'stop')
         : undefined;
   const stoppable = stop !== undefined && (row.state === 'running' || row.state === 'blocked');
+  // Phase 7e: Monitor's per-run counts, from the trace this panel already reads.
+  const tools = events.filter((e) => e.kind === 'tool.call').length;
+  const risks = events.filter((e) => e.kind === 'risk').length;
 
   return (
     <aside className="sp" aria-label={t('sessionsView.detail')}>
@@ -132,6 +135,11 @@ export function SessionPanel({
         <span className="mono faint">
           {taskId !== undefined ? t('panel.events', { count: events.length }) : (messages?.length ?? '')}
         </span>
+        {taskId !== undefined && (
+          <span className={risks > 0 ? 'mono err' : 'mono faint'}>
+            {t('monitorView.colTools')} {tools} · {t('monitorView.colRisk')} {risks}
+          </span>
+        )}
       </div>
       <div className="sp-body">
         {taskId !== undefined
