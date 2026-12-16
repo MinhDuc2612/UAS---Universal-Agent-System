@@ -107,6 +107,25 @@ describe('CustomEndpointAdapter', () => {
     expect(text).toBe('Hello');
   });
 
+  it('offers only its fixed model list, and refuses any other model', async () => {
+    const { fetch, calls } = mockFetch([jsonResponse(openaiChatResponse('a-1'))]);
+    const a = new CustomEndpointAdapter({
+      providerId: 'nim',
+      apiKey: 'k',
+      baseUrl: 'https://example.test/v1',
+      models: ['a-1', 'b-2'],
+      fetch,
+    });
+    // The endpoint's own catalog is not asked for; the fixed list is the offer.
+    expect((await a.listModels()).map((m) => m.id)).toEqual(['a-1', 'b-2']);
+    expect(calls).toHaveLength(0);
+    await a.chat({ model: 'a-1', messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] });
+    expect(callBody(calls[0] as RecordedCall).model).toBe('a-1');
+    await expect(
+      a.chat({ model: 'other', messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] })
+    ).rejects.toThrow('offers only: a-1, b-2');
+  });
+
   it('surfaces a non-OK response as a structured ProviderError', async () => {
     const a = new CustomEndpointAdapter({
       providerId: 'myserver',

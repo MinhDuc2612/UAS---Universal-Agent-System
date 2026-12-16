@@ -34,6 +34,12 @@ export interface CustomEndpointOptions {
   baseUrl?: string;
   /** Map a UAS model id to the endpoint's model id before sending. */
   modelMap?: Partial<Record<UasId, UasId>>;
+  /**
+   * Only these models. The endpoint's own `/v1/models` list is ignored, and a
+   * call for any other model is refused — a curated list (like opencode's free
+   * models), not the whole catalog of the endpoint.
+   */
+  models?: readonly UasId[];
   /** Injectable fetch for testing. Defaults to the platform `fetch`. */
   fetch?: FetchFn;
   /** Time limit for one chat call, ms. */
@@ -50,6 +56,8 @@ export class CustomEndpointAdapter implements ProviderAdapter {
   private readonly inner: OpenAIAdapter;
   private readonly baseUrl: string;
   private readonly fetch: FetchFn;
+  /** The fixed model list, when the provider offers only these. */
+  private readonly allow: readonly UasId[] | undefined;
   /** Offline cache of discovered models (lets listModels work without network). */
   private modelCache: readonly ModelInfo[] = [];
 
@@ -58,6 +66,7 @@ export class CustomEndpointAdapter implements ProviderAdapter {
     this.name = options.name ?? 'Custom endpoint';
     this.baseUrl = apiRoot(options.baseUrl ?? '');
     this.fetch = options.fetch ?? defaultFetch;
+    this.allow = options.models;
     const innerOptions: OpenAIOptions = {
       ...(options.auth !== undefined ? { auth: options.auth } : {}),
       ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
@@ -75,6 +84,7 @@ export class CustomEndpointAdapter implements ProviderAdapter {
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
+    if (this.allow !== undefined) return this.allow.map((id) => this.toModelInfo(id));
     if (this.baseUrl.length === 0) return this.modelCache;
     try {
       const res = await this.fetch(`${this.baseUrl}/v1/models`, { signal: AbortSignal.timeout(10_000) });
@@ -90,11 +100,20 @@ export class CustomEndpointAdapter implements ProviderAdapter {
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
+    this.checkAllowed(request.model);
     return this.inner.chat(request);
   }
 
   async *chatStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+    this.checkAllowed(request.model);
     yield* this.inner.chatStream(request);
+  }
+
+  /** A provider with a fixed list offers only those models. */
+  private checkAllowed(model: UasId): void {
+    if (this.allow !== undefined && !this.allow.includes(model)) {
+      throw new Error(`Provider "${this.id}" offers only: ${this.allow.join(', ')}`);
+    }
   }
 
   private toModelInfo(id: string): ModelInfo {
