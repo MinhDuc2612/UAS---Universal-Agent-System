@@ -110,6 +110,35 @@ describe('provider routing never leaks local work to the cloud', () => {
   });
 });
 
+describe('a custom provider may offer a fixed list of models', () => {
+  it('offers only those models and refuses the others', async () => {
+    const endpoint = await fakeProvider(200, {
+      id: 'm',
+      model: 'a-1',
+      choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    });
+    servers.push(endpoint.server);
+    const router = buildProviderRouter(
+      config({
+        providers: {
+          nim: { baseUrl: endpoint.url, apiKey: 'k', models: ['a-1', 'b-2'] },
+          ollama: { baseUrl: endpoint.url },
+        },
+        routes: [
+          { match: 'a-1', provider: 'nim' },
+          { match: 'other-model', provider: 'nim' },
+        ],
+      })
+    );
+    const offered = (await router.listModels()).filter((m) => m.provider === 'nim').map((m) => m.id);
+    expect(offered).toEqual(['a-1', 'b-2']);
+    await router.chat(ask('a-1'));
+    expect(endpoint.hits.filter((h) => h.model === 'a-1')).toHaveLength(1);
+    await expect(router.chat(ask('other-model'))).rejects.toThrow('offers only: a-1, b-2');
+  });
+});
+
 describe('providerEndpoint', () => {
   it('gives the configured or built-in endpoint of each provider', () => {
     const cfg = config({ providers: { ollama: { baseUrl: 'http://192.168.1.50:11434' } } });

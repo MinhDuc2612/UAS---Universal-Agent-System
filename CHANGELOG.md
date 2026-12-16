@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Providers: a curated model list
+
+- A custom provider can declare `models: [...]` in `~/.uas/config.json` and then offers exactly that list.
+- A call for a model outside the list is refused, and the error names the list.
+
 ### Dashboard: a lighter interface (Phase 7e)
 
 - The sidebar has 6 entries: Status, Agents, Models, Sessions, Project, Settings. The other pages are tabs: Agents › Workflows, Marketplace; Project › Memory, Monitor; Settings › General, Permissions, Org, API.

@@ -692,12 +692,14 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
     if (baseUrl === undefined) continue;
     const apiKey = cfg['apiKey'] as string | undefined;
     const modelMap = cfg['modelMap'] as Partial<Record<UasId, UasId>> | undefined;
+    const models = cfg['models'] as readonly UasId[] | undefined;
     router.register(
       new CustomEndpointAdapter({
         providerId: id,
         baseUrl,
         ...(apiKey !== undefined ? { apiKey } : {}),
         ...(modelMap !== undefined ? { modelMap } : {}),
+        ...(models !== undefined ? { models } : {}),
         fetch,
       })
     );
