@@ -26,6 +26,7 @@ import type {
   ModelPrice,
   PendingApproval,
   PermissionsInfo,
+  ResourceSnapshot,
   AuditEntry,
   CostReport,
   KillState,
@@ -165,6 +166,9 @@ export const api = {
   },
   hardware(): Promise<HardwareInfo> {
     return get('/api/v1/hardware');
+  },
+  resources(): Promise<ResourceSnapshot> {
+    return get('/api/v1/resources');
   },
   models(): Promise<{ models: readonly ModelInfo[]; prices?: Readonly<Record<string, ModelPrice>> }> {
     return get('/api/v1/models');

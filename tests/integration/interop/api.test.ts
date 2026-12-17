@@ -93,6 +93,22 @@ describe('IP-004 integration: UasApiServer + typed SDK', () => {
     await server.close();
   });
 
+  it('serves /api/v1/resources: a live CPU and memory snapshot', async () => {
+    const server = new UasApiServer({ runtime });
+    const port = await server.listen();
+    const body = (await (await fetch(`${server.baseUrl(port)}/api/v1/resources`)).json()) as {
+      at: number;
+      memory: { total: number; free: number; used: number };
+      cpu: { cores: number; loadAvg: number[] };
+    };
+    expect(typeof body.at).toBe('number');
+    expect(body.memory.total).toBeGreaterThan(0);
+    expect(body.memory.used).toBeGreaterThan(0);
+    expect(body.cpu.cores).toBeGreaterThan(0);
+    expect(body.cpu.loadAvg).toHaveLength(3);
+    await server.close();
+  });
+
   it('GET /api/v1/models returns the price table of the config (Phase 7b, CC-023)', async () => {
     const prices = { 'anthropic:claude-x': { inputPerMTokens: 3, outputPerMTokens: 15 } };
     const priced = createRuntime({

@@ -44,6 +44,13 @@ const HARDWARE = {
   loadedModels: [{ name: 'qwen3:32b', sizeBytes: 26 * GB, vramBytes: 22 * GB }],
 };
 
+/** The live snapshot: the numbers the polled route reports (they differ from the detection). */
+const LIVE = {
+  at: 1,
+  memory: { total: 64 * GB, free: 30 * GB, used: 34 * GB },
+  cpu: { cores: 32, loadAvg: [3.2, 3, 3] },
+};
+
 function mockFetch(): void {
   vi.stubGlobal(
     'fetch',
@@ -109,7 +116,9 @@ function mockFetch(): void {
                               { id: 'anthropic', remote: true, auth: 'key set (environment)', reachable: true },
                             ],
                           }
-                        : {};
+                        : url.includes('/api/v1/resources')
+                          ? LIVE
+                          : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     })
   );
@@ -240,8 +249,10 @@ describe('ResourcesCard', () => {
   it('shows CPU, RAM and each GPU as a bar with values; a full bar is high', async () => {
     const { container } = render(<ResourcesCard />);
     expect(await screen.findByText('RAM')).toBeInTheDocument();
-    expect(screen.getByText('24.0 / 64.0 GB')).toBeInTheDocument();
-    expect(screen.getByText('40.0 GB free · 4.0 GB runs from RAM (slower)')).toBeInTheDocument();
+    // CPU and RAM come from the live snapshot, not the detection (load 3.2 of 32 cores, 34 GB used).
+    expect(await screen.findByText('3.2 / 32')).toBeInTheDocument();
+    expect(await screen.findByText('34.0 / 64.0 GB')).toBeInTheDocument();
+    expect(await screen.findByText('30.0 GB free · 4.0 GB runs from RAM (slower)')).toBeInTheDocument();
     expect(screen.getByText('20.0 / 24.0 GB')).toBeInTheDocument();
     expect(screen.getByText('VRAM · RTX 3090 · 90% busy')).toBeInTheDocument();
     // VRAM 20/24 = 83%: at or over 80% the bar turns --warn.
