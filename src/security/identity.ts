@@ -47,8 +47,13 @@ export function can(role: Role, permission: Permission): boolean {
 /** The permission an API request needs (SG-018: every route maps to one). */
 export function requiredPermission(method: string, path: string): Permission {
   if (path.startsWith('/api/v1/admin/') || path === '/api/v1/admin') return 'admin';
-  // Routing writes the server's global config.
-  if (path === '/api/v1/routing' && method !== 'GET') return 'admin';
+  // Routing and provider setup write the server's global config and provider secrets.
+  if (
+    (path === '/api/v1/routing' || path === '/api/v1/providers' || path === '/api/v1/providers/test') &&
+    method !== 'GET'
+  ) {
+    return 'admin';
+  }
   // Imported capabilities are used by everyone on this server; approve is a trust decision.
   if (path.startsWith('/api/v1/capabilities/') && method !== 'GET') return 'admin';
   // Work items are one list for the whole server (ECC control pane).

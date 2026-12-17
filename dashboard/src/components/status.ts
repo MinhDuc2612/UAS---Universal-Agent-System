@@ -39,6 +39,11 @@ export function modelProvider(m: ModelInfo, providers: readonly ProviderDetail[]
   return m.provider ?? (providers.length === 1 ? providers[0]!.id : undefined);
 }
 
+/** The NIM-backed catalog is branded UAS; its configuration id stays `nim`. */
+export function providerLabel(id: string): string {
+  return id === 'nim' ? 'UAS' : id;
+}
+
 /** A short id for tables: a session UUID's first 8 characters, a task's random part. */
 export function shortId(id: string): string {
   if (id.startsWith('task_')) return `task_${id.slice(id.lastIndexOf('_') + 1)}`;

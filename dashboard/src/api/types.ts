@@ -69,11 +69,34 @@ export interface ResourceSnapshot {
 /** `GET /api/v1/providers` details: where a provider sends data and whether it answers. */
 export interface ProviderDetail {
   id: UasId;
+  name?: string;
+  /** A fixed model list that the Add model panel can extend. */
+  curated?: boolean;
   remote: boolean;
   auth: string;
   endpoint?: string;
   /** Absent = no known endpoint to check. */
   reachable?: boolean;
+}
+
+export interface ProviderTestInput {
+  providerId: UasId;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+export interface ProviderSaveInput extends ProviderTestInput {
+  newProvider?: boolean;
+  name?: string;
+  models: string[];
+  makeDefault?: boolean;
+}
+
+export interface ProviderSaveResult {
+  ok: boolean;
+  providerId: UasId;
+  models: readonly string[];
+  restartRequired: boolean;
 }
 
 export interface DoctorCheck {

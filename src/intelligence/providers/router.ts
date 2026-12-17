@@ -71,7 +71,7 @@ export class ModelRouter {
   private readonly rules: RouteRule[];
   private readonly prices: Map<UasId, ModelPrice>;
   private readonly costLog: CostEntry[] = [];
-  private readonly defaultModel: UasId | undefined;
+  private defaultModel: UasId | undefined;
 
   constructor(options: RouterOptions = {}) {
     this.rules = [...(options.rules ?? [])];
@@ -88,6 +88,19 @@ export class ModelRouter {
     if (this.adapters.some((a) => a.id === adapter.id)) return this;
     this.adapters.push(adapter);
     return this;
+  }
+
+  /** Reload configured providers in place, keeping plugin adapters and the cost history. */
+  reloadFrom(next: ModelRouter): void {
+    const nextIds = new Set(next.adapters.map((a) => a.id));
+    const plugins = this.adapters.filter((a) => !nextIds.has(a.id));
+    const pluginIds = new Set(plugins.map((a) => a.id));
+    const pluginRules = this.rules.filter((rule) => pluginIds.has(rule.provider));
+    this.adapters.splice(0, this.adapters.length, ...next.adapters, ...plugins);
+    this.rules.splice(0, this.rules.length, ...pluginRules, ...next.rules);
+    this.prices.clear();
+    for (const [model, price] of next.prices) this.prices.set(model, price);
+    this.defaultModel = next.defaultModel;
   }
 
   /** Add a routing rule (appended; earlier rules take precedence). */

@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 /** HTTPS, or HTTP only to this machine (tokens must not cross the network in clear text). */
-const secureUrl = z
+export const secureUrl = z
   .string()
   .refine((u) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(u), {
     message: 'must be https:// (or http:// to localhost)',
@@ -358,6 +358,66 @@ function readJsonFile(path: string): Record<string, unknown> | undefined {
   }
 }
 
+/** The raw global file, before project/session/environment layers. */
+export function readGlobalConfig(globalDir: string): Record<string, unknown> {
+  return readJsonFile(join(globalDir, 'config.json')) ?? {};
+}
+
+/** Read `NAME=value` pairs without letting the file override the shell. */
+function readEnvFile(path: string): Record<string, string> {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (match === null) continue;
+    let value = match[2]!.trim();
+    if (value.startsWith('"')) {
+      try {
+        value = JSON.parse(value) as string;
+      } catch {
+        // Keep the literal value; the config's consumer validates what it needs.
+      }
+    } else if (value.startsWith("'") && value.endsWith("'")) {
+      value = value.slice(1, -1);
+    }
+    out[match[1]!] = value;
+  }
+  return out;
+}
+
+/** Set one provider key in `<globalDir>/.env`, preserving every other line. */
+export function writeEnvValue(globalDir: string, name: string, value: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new ConfigError(`Invalid environment variable name: ${name}`);
+  const path = join(globalDir, '.env');
+  let raw = '';
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch {
+    // A new file is fine.
+  }
+  const entry = `${name}=${JSON.stringify(value)}`;
+  const lines = raw === '' ? [] : raw.split(/\r?\n/);
+  let replaced = false;
+  const next = lines.map((line) => {
+    if (!new RegExp(`^\\s*(?:export\\s+)?${name}=`).test(line)) return line;
+    replaced = true;
+    return entry;
+  });
+  if (!replaced) {
+    while (next.at(-1) === '') next.pop();
+    next.push(entry);
+  }
+  mkdirSync(globalDir, { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${next.join('\n')}\n`, { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
 /** Keys a project's own `.uas/config.json` may set (see file header). */
 export const PROJECT_KEYS: ReadonlySet<string> = new Set(['logLevel']);
 
@@ -388,8 +448,8 @@ export interface LoadConfigOptions {
 /** Load layered config: defaults < global file < project file < session < env. */
 export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
   const cwd = options.cwd ?? process.cwd();
-  const env = options.env ?? process.env;
   const globalDir = options.globalDir ?? join(homedir(), '.uas');
+  const env = { ...readEnvFile(join(globalDir, '.env')), ...(options.env ?? process.env) };
 
   const global = readJsonFile(join(globalDir, 'config.json')) ?? {};
   // IF-007 env profiles: UAS_PROFILE (or "profile" in config.json) adds config.<profile>.json.
@@ -419,6 +479,16 @@ export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
 
   let merged: Record<string, unknown> = {};
   for (const layer of layers) merged = deepMerge(merged, layer);
+
+  // Provider secrets live in `.env`; only their variable names live in JSON.
+  const configuredProviders = merged['providers'];
+  if (isPlainObject(configuredProviders)) {
+    for (const provider of Object.values(configuredProviders)) {
+      if (!isPlainObject(provider)) continue;
+      const variable = provider['apiKeyEnv'];
+      if (typeof variable === 'string' && env[variable] !== undefined) provider['apiKey'] = env[variable];
+    }
+  }
 
   const result = UasConfigSchema.safeParse(merged);
   if (!result.success) {

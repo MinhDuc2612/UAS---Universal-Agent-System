@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StatusPill } from './components/StatusPill';
 import { useConnection } from './hooks/useConnection';
 import { useWork } from './hooks/useWork';
-import { approvalOf, sessionRows, shortId } from './components/status';
+import { approvalOf, providerLabel, sessionRows, shortId } from './components/status';
 import { useTheme } from './hooks/useTheme';
 import { api, signedInWithSso, UNAUTHORIZED, type SignInMethod } from './api/client';
 import { SignIn } from './components/SignIn';
@@ -83,7 +83,7 @@ const MODE: Record<FooterMode, MessageKey> = {
 };
 
 /** Views with their own list + side panel layout (the session panel is App's third column). */
-const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['workflows', 'memory', 'monitor', 'api']);
+const WITH_PANEL: ReadonlySet<ViewKey> = new Set(['models', 'workflows', 'memory', 'monitor', 'api']);
 
 /** How long a toast stays (v3: 2.4 s). */
 const TOAST_MS = 2400;
@@ -234,7 +234,7 @@ export function App() {
                 {mode === 'disconnected' ? '◌' : '●'}
               </span>{' '}
               {t(MODE[mode])}
-              {mode === 'hybrid' && ` · ${t('mode.active', { providers: remote.join(', ') })}`}
+              {mode === 'hybrid' && ` · ${t('mode.active', { providers: remote.map(providerLabel).join(', ') })}`}
             </div>
           )}
           <div className="host">{window.location.host}</div>

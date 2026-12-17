@@ -21,6 +21,18 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { method: 'GET', path: '/api/v1/routes', summary: 'This list, with what your role may call' },
   { method: 'GET', path: '/api/v1/status', summary: 'Runtime status: tasks, providers, working directory' },
   { method: 'GET', path: '/api/v1/providers', summary: 'Model providers, and which ones are remote' },
+  {
+    method: 'POST',
+    path: '/api/v1/providers/test',
+    summary: 'Test an OpenAI-compatible provider and list its models (admin)',
+    body: { providerId: 'nim', baseUrl: 'https://integrate.api.nvidia.com/v1', apiKey: 'your-api-key' },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/providers',
+    summary: 'Add models or create a curated custom provider (admin)',
+    body: { providerId: 'nim', models: ['deepseek-ai/deepseek-v3.2'], makeDefault: false },
+  },
   { method: 'GET', path: '/api/v1/hardware', summary: 'This computer, and which local models fit' },
   { method: 'GET', path: '/api/v1/resources', summary: 'Live CPU and memory usage of this machine' },
   { method: 'GET', path: '/api/v1/doctor', summary: 'Health checks (uas doctor)' },
