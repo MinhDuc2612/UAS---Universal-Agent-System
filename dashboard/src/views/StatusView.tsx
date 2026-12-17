@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { CostInfo, DoctorCheck, ModelCapabilities, ModelInfo, ProviderDetail, TaskInfo } from '../api/types';
-import { ST, modelProvider, shortId, shownState } from '../components/status';
+import { ST, modelProvider, providerLabel, shortId, shownState } from '../components/status';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText, usePoll } from '../hooks/usePoll';
 import { useT } from '../i18n';
@@ -115,7 +115,7 @@ export function StatusView({
         models === null || models.length === 0
           ? ''
           : stale.size > 0
-            ? t('statusView.stale', { names: [...stale].join(', ') })
+            ? t('statusView.stale', { names: [...stale].map(providerLabel).join(', ') })
             : t('statusView.allReachable'),
     },
     {
@@ -155,7 +155,7 @@ export function StatusView({
           const remote = providers.find((d) => d.id === p)?.remote;
           const caps = CAPS.filter(([k]) => m.capabilities[k]).map(([, c]) => c);
           return {
-            a: `${up ? '●' : '◌'} ${p}`,
+            a: `${up ? '●' : '◌'} ${providerLabel(p)}`,
             cls: up ? 'acc' : 'faint',
             b: remote === undefined ? '' : t(remote ? 'statusView.hosted' : 'statusView.local'),
             t: [m.id.slice(p.length + 1), ...caps].join('  '),

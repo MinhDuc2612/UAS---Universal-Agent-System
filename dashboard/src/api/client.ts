@@ -36,6 +36,9 @@ import type {
   Role,
   ProjectInfo,
   ProviderDetail,
+  ProviderSaveInput,
+  ProviderSaveResult,
+  ProviderTestInput,
   RoutingInfo,
   Route,
   RunSummary,
@@ -151,6 +154,12 @@ export const api = {
   },
   providers(): Promise<{ providers: readonly UasId[]; remote: readonly UasId[]; details: readonly ProviderDetail[] }> {
     return get('/api/v1/providers');
+  },
+  testProvider(body: ProviderTestInput): Promise<{ models: readonly string[] }> {
+    return post('/api/v1/providers/test', body);
+  },
+  saveProvider(body: ProviderSaveInput): Promise<ProviderSaveResult> {
+    return post('/api/v1/providers', body);
   },
   doctor(): Promise<{ checks: readonly DoctorCheck[] }> {
     return get('/api/v1/doctor');

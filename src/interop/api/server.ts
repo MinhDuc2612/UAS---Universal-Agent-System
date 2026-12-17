@@ -49,6 +49,12 @@ import { WorkflowManager, WorkflowSpecSchema } from './workflows.js';
 import { updateGlobalConfig, UasConfigSchema } from '../../infrastructure/config/index.js';
 import { listTraces, readTrace } from '../../infrastructure/observability/tracer.js';
 import { AgentInputSchema } from '../../runtime/agents.js';
+import {
+  discoverProviderModels,
+  ProviderSaveInputSchema,
+  ProviderTestInputSchema,
+  saveProviderModels,
+} from '../../runtime/provider-setup.js';
 import type { SaveMemoryInput } from '../../runtime/memory/vault.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -812,7 +818,7 @@ export class UasApiServer {
       });
     }
 
-    if (path === '/api/v1/providers') {
+    if (path === '/api/v1/providers' && method === 'GET') {
       const providers = this.runtime.listProviders();
       // Providers whose endpoint is off this machine (an unknown endpoint counts as remote).
       const remote = providers.filter((id) => {
@@ -828,11 +834,13 @@ export class UasApiServer {
           const auth =
             id === 'ollama'
               ? 'no key needed'
-              : typeof configured[id]?.['apiKey'] === 'string'
+              : typeof configured[id]?.['apiKey'] === 'string' && typeof configured[id]?.['apiKeyEnv'] !== 'string'
                 ? 'key set (config)'
                 : 'key set (environment)';
           return {
             id,
+            ...(typeof configured[id]?.['name'] === 'string' ? { name: configured[id]['name'] } : {}),
+            curated: Array.isArray(configured[id]?.['models']),
             remote: remote.includes(id),
             auth,
             ...(endpoint !== undefined ? { endpoint } : {}),
@@ -841,6 +849,35 @@ export class UasApiServer {
         })
       );
       return sendJson(res, 200, { providers, remote, details });
+    }
+    if (path === '/api/v1/providers/test' && method === 'POST') {
+      const parsed = ProviderTestInputSchema.safeParse(await readJsonBody(req));
+      if (!parsed.success) return sendJson(res, 400, { error: zodMessage(parsed.error) });
+      try {
+        const models = await discoverProviderModels(parsed.data, {
+          configDir: this.configDir,
+          cwd: this.runtime.cwd,
+        });
+        return sendJson(res, 200, { models });
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (path === '/api/v1/providers' && method === 'POST') {
+      const parsed = ProviderSaveInputSchema.safeParse(await readJsonBody(req));
+      if (!parsed.success) return sendJson(res, 400, { error: zodMessage(parsed.error) });
+      try {
+        const saved = saveProviderModels(parsed.data, { configDir: this.configDir, cwd: this.runtime.cwd });
+        this.runtime.reloadProviders(saved.config);
+        return sendJson(res, 200, {
+          ok: true,
+          providerId: saved.providerId,
+          models: saved.models,
+          restartRequired: false,
+        });
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err));
+      }
     }
 
     if (path === '/api/v1/hardware') {

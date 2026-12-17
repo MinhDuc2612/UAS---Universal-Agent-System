@@ -206,6 +206,8 @@ export interface UasRuntime {
   listProviders(): readonly UasId[];
   /** All models across registered providers. */
   listModels(): Promise<readonly ModelInfo[]>;
+  /** Reload provider configuration without dropping runs or the inference wrappers. */
+  reloadProviders(config: UasConfig): void;
   /** Calls, tokens and cost used since this runtime started, and the policy limits (absent = no limit). */
   usage(): {
     readonly used: BudgetUsage;
@@ -696,6 +698,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
     router.register(
       new CustomEndpointAdapter({
         providerId: id,
+        ...(typeof cfg['name'] === 'string' ? { name: cfg['name'] } : {}),
         baseUrl,
         ...(apiKey !== undefined ? { apiKey } : {}),
         ...(modelMap !== undefined ? { modelMap } : {}),
@@ -739,6 +742,7 @@ const liveReloaders = new Set<() => void>();
 export function createRuntime(options: RuntimeOptions): UasRuntime {
   const cwd = resolve(options.cwd ?? process.cwd());
   const config = options.config ?? loadConfig({ cwd });
+  let activeConfig = config;
   const storage =
     options.storage ??
     createStorage({
@@ -822,7 +826,7 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   const lowEnd = lowEndProfile(modelHub.hardware(), config.lowEnd);
   const fitModel = async (model: string): Promise<string> => {
     const local = [...modelHub.listInstalled(), ...(await modelHub.engineModels().catch(() => []))];
-    const id = model === DEFAULT_MODEL ? config.defaultModel : model;
+    const id = model === DEFAULT_MODEL ? activeConfig.defaultModel : model;
     if (id === undefined) return pickModel(local, lowEnd)?.id ?? model; // no default set: best local fit
     const size = local.find((m) => m.id === id)?.sizeBytes;
     if (size === undefined || size <= lowEnd.maxModelBytes) return model; // cloud, unknown size, or fits
@@ -1119,7 +1123,9 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
   }
 
   const runtime: UasRuntime = {
-    config,
+    get config() {
+      return activeConfig;
+    },
     cwd,
     storage,
     sessions,
@@ -1188,6 +1194,12 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
       const p = options.provider;
       if ('listModels' in p) return (p as ProviderAdapter).listModels();
       return [];
+    },
+    reloadProviders(nextConfig) {
+      const p = options.provider;
+      if (!(p instanceof ModelRouter)) throw new Error('This runtime cannot reload providers.');
+      p.reloadFrom(buildProviderRouter(nextConfig, audit));
+      activeConfig = nextConfig;
     },
     reloadPolicy() {
       for (const reload of liveReloaders) reload();

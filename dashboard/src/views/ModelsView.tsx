@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { HardwareInfo, ModelCapabilities, ModelInfo, ModelPrice, ProviderDetail, RoutingInfo } from '../api/types';
+import type {
+  HardwareInfo,
+  ModelCapabilities,
+  ModelInfo,
+  ModelPrice,
+  ProviderDetail,
+  ProviderSaveResult,
+  RoutingInfo,
+} from '../api/types';
 import { lockedProps } from '../components/gate';
-import { modelProvider } from '../components/status';
+import { modelProvider, providerLabel } from '../components/status';
 import { Advanced } from '../components/Advanced';
 import type { ConnectionState } from '../hooks/useConnection';
 import { errText } from '../hooks/usePoll';
 import { useT, type MessageKey } from '../i18n';
 import { RoutingCard } from './RoutingCard';
+import { AddModelPanel } from './AddModelPanel';
 
 const CAP_LABELS: Array<{ key: keyof ModelCapabilities; label: MessageKey }> = [
   { key: 'toolCalling', label: 'modelsView.capTools' },
@@ -44,8 +53,11 @@ export function ModelsView({ connection, onDone }: Props) {
   const [prices, setPrices] = useState<Readonly<Record<string, ModelPrice>>>({});
   const [error, setError] = useState<string | null>(null);
   const [providers, setProviders] = useState<readonly ProviderDetail[]>([]);
+  const [providersReady, setProvidersReady] = useState(false);
   const [routing, setRouting] = useState<RoutingInfo | null>(null);
   const [hardware, setHardware] = useState<HardwareInfo | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [reload, setReload] = useState(0);
   const t = useT();
   const locked = lockedProps(connection, t);
 
@@ -58,10 +70,15 @@ export function ModelsView({ connection, onDone }: Props) {
 
   useEffect(() => {
     let alive = true;
+    setProvidersReady(false);
     api
       .providers()
-      .then((p) => alive && setProviders(p.details))
-      .catch(() => {});
+      .then((p) => {
+        if (!alive) return;
+        setProviders(p.details);
+        setProvidersReady(true);
+      })
+      .catch(() => alive && setProvidersReady(true));
     api
       .hardware()
       .then((h) => alive && setHardware(h))
@@ -79,7 +96,7 @@ export function ModelsView({ connection, onDone }: Props) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reload]);
 
   async function setActive(id: string) {
     try {
@@ -89,6 +106,13 @@ export function ModelsView({ connection, onDone }: Props) {
     } catch (e) {
       onDone(t('toast.failed', { error: errText(e) }));
     }
+  }
+
+  function added(result: ProviderSaveResult): void {
+    setAdding(false);
+    setReload((n) => n + 1);
+    loadRouting();
+    onDone(t('addModel.added', { count: result.models.length, provider: providerLabel(result.providerId) }));
   }
 
   if (error !== null) return <p className="line error">{t('modelsView.failed', { error })}</p>;
@@ -143,70 +167,89 @@ export function ModelsView({ connection, onDone }: Props) {
   };
 
   return (
-    <div className="status">
-      <p className="lead">
-        {active !== undefined ? (
-          <>
-            {t('modelsView.newSessionsUse')}{' '}
-            <span className="mono acc" dir="ltr">
-              {active}
-            </span>
-            .{' '}
-          </>
-        ) : (
-          <>{t('modelsView.noDefault')} </>
-        )}
-        {saved !== active && saved !== undefined && (
-          <span className="warn">{t('modelsView.pendingDefault', { id: saved })} </span>
-        )}
-        {t('modelsView.detected')}
-      </p>
+    <>
+      <div className="status">
+        <p className="lead">
+          {active !== undefined ? (
+            <>
+              {t('modelsView.newSessionsUse')}{' '}
+              <span className="mono acc" dir="ltr">
+                {active}
+              </span>
+              .{' '}
+            </>
+          ) : (
+            <>{t('modelsView.noDefault')} </>
+          )}
+          {saved !== active && saved !== undefined && (
+            <span className="warn">{t('modelsView.pendingDefault', { id: saved })} </span>
+          )}
+          {t('modelsView.detected')}
+        </p>
+        <div className="actions">
+          <button
+            className="link-btn acc push"
+            {...locked}
+            disabled={locked.disabled || !providersReady}
+            onClick={() => setAdding(true)}
+          >
+            {t('addModel.button')}
+          </button>
+        </div>
 
-      {models.length === 0 && <p className="line empty">{t('modelsView.noModels')}</p>}
+        {models.length === 0 && <p className="line empty">{t('modelsView.noModels')}</p>}
 
-      {providers.map((p) => {
-        const mine = models.filter((m) => providerOf(m) === p.id);
-        return (
-          <section key={p.id} className="sec" aria-label={p.id}>
-            <div className="sec-head prov-head">
-              <b className="prov-name">{p.id}</b>
-              <span className="dim small">{p.remote ? t('modelsView.remote') : t('modelsView.thisMachine')}</span>
-              {p.endpoint !== undefined && (
-                <span className="mono faint ellipsis" dir="ltr">
-                  {p.endpoint}
-                </span>
-              )}
-              <span className="prov-meta">
-                <span className="mono dim" dir="auto">
-                  {p.auth}
-                </span>
-                {p.reachable !== undefined && (
-                  <span className={p.reachable ? 'ok' : 'st-stale'}>
-                    {p.reachable ? t('modelsView.reachable') : t('modelsView.notReachable')}
+        {providers.map((p) => {
+          const mine = models.filter((m) => providerOf(m) === p.id);
+          return (
+            <section key={p.id} className="sec" aria-label={p.name ?? providerLabel(p.id)}>
+              <div className="sec-head prov-head">
+                <b className="prov-name">{p.name ?? providerLabel(p.id)}</b>
+                <span className="dim small">{p.remote ? t('modelsView.remote') : t('modelsView.thisMachine')}</span>
+                {p.endpoint !== undefined && (
+                  <span className="mono faint ellipsis" dir="ltr">
+                    {p.endpoint}
                   </span>
                 )}
-              </span>
+                <span className="prov-meta">
+                  <span className="mono dim" dir="auto">
+                    {p.auth}
+                  </span>
+                  {p.reachable !== undefined && (
+                    <span className={p.reachable ? 'ok' : 'st-stale'}>
+                      {p.reachable ? t('modelsView.reachable') : t('modelsView.notReachable')}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className="grid-table">
+                {mine.length === 0 && <p className="line empty">{t('modelsView.noProviderModels')}</p>}
+                {mine.map((m) => row(m, p.remote))}
+              </div>
+            </section>
+          );
+        })}
+
+        {others.length > 0 && (
+          <section className="sec">
+            <div className="sec-head prov-head">
+              <b className="prov-name">{t('modelsView.otherModels')}</b>
             </div>
-            <div className="grid-table">
-              {mine.length === 0 && <p className="line empty">{t('modelsView.noProviderModels')}</p>}
-              {mine.map((m) => row(m, p.remote))}
-            </div>
+            <div className="grid-table">{others.map((m) => row(m, undefined))}</div>
           </section>
-        );
-      })}
+        )}
 
-      {others.length > 0 && (
-        <section className="sec">
-          <div className="sec-head prov-head">
-            <b className="prov-name">{t('modelsView.otherModels')}</b>
-          </div>
-          <div className="grid-table">{others.map((m) => row(m, undefined))}</div>
-        </section>
-      )}
-
-      <Advanced>
-        <RoutingCard models={models} info={routing} onSaved={loadRouting} />
-      </Advanced>
-    </div>
+        <Advanced>
+          <RoutingCard models={models} info={routing} onSaved={loadRouting} />
+        </Advanced>
+      </div>
+      <aside className="panel" aria-label={t('addModel.title')}>
+        {adding ? (
+          <AddModelPanel providers={providers} onClose={() => setAdding(false)} onSaved={added} />
+        ) : (
+          <p className="empty">{t('addModel.empty')}</p>
+        )}
+      </aside>
+    </>
   );
 }

@@ -107,6 +107,25 @@ test('models: Set active and Save routing write the config file and say to resta
   expect(configured().defaultModel).toBe('mock:e2e');
 });
 
+test('models: Add model creates a provider without terminal or JSON editing', async ({ page }) => {
+  await open(page, 'Models');
+  await page.getByRole('button', { name: '+ Add model' }).click();
+  const panel = page.getByRole('complementary', { name: 'Add model' });
+  await panel.getByLabel('Provider', { exact: true }).selectOption('new');
+  await panel.getByLabel('Provider name').fill('E2E NIM');
+  await panel.getByLabel('OpenAI-compatible endpoint').fill('http://127.0.0.1:9/v1');
+  await panel.getByLabel('API key (optional)').fill('e2e-not-a-real-secret');
+  await panel.getByLabel('Model IDs (one per line)').fill('e2e/model-a');
+  await panel.getByRole('button', { name: 'Add models', exact: true }).click();
+
+  const provider = page.getByRole('region', { name: 'E2E NIM' });
+  await expect(provider).toBeVisible();
+  await expect(provider.getByText('e2e/model-a', { exact: true })).toBeVisible();
+  const configured = readFileSync(join(E2E_ROOT, 'global', 'config.json'), 'utf8');
+  expect(configured).toContain('e2e-nim');
+  expect(configured).not.toContain('e2e-not-a-real-secret');
+});
+
 test('project: worktrees state and two-step session delete; permissions load', async ({ page }) => {
   await open(page, 'Project');
   await expect(page.getByText('uas-dashboard-e2e').first()).toBeVisible();
