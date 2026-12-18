@@ -9,7 +9,8 @@ import { mkdir } from 'node:fs/promises';
 import type { UasConfig } from '../infrastructure/config/index.js';
 import { detectHardware } from '../infrastructure/resource-cost/hardware.js';
 import { Sandbox } from '../security/sandbox.js';
-import { buildProviderRouter, resolveHomeDir } from './factory.js';
+import { buildProviderRouter, providerEndpoint, resolveHomeDir } from './factory.js';
+import { isProviderOn, savedProviders } from './provider-switches.js';
 import { MemoryVault } from './memory/vault.js';
 import { createStorage } from './storage/index.js';
 
@@ -19,7 +20,11 @@ export interface DoctorCheck {
   readonly detail: string;
 }
 
-export async function runDoctorChecks(config: UasConfig, cwd: string): Promise<DoctorCheck[]> {
+export async function runDoctorChecks(
+  config: UasConfig,
+  cwd: string,
+  options: { globalDir?: string } = {}
+): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
 
   // 1. Node version (>= 22 required).
@@ -41,18 +46,50 @@ export async function runDoctorChecks(config: UasConfig, cwd: string): Promise<D
     checks.push({ name: 'storage', ok: false, detail: String(err) });
   }
 
-  // 4. Providers: exactly what the real router registers (no network call).
-  // Local Ollama is always registered, so this never fails on its own.
+  // 4. Providers: exactly what the real router registers, plus legacy config warnings.
   const providerIds = buildProviderRouter(config).providerIds;
   checks.push({
     name: 'providers',
-    ok: true,
+    ok: providerIds.length > 0,
     detail:
-      `${providerIds.join(', ')} · ` +
+      `${providerIds.length === 0 ? 'No provider is on. Open Settings or run: uas provider on <name>' : providerIds.join(', ')} · ` +
       (config.defaultModel !== undefined
         ? `default model ${config.defaultModel}`
         : 'no defaultModel (pass --model, or set it in ~/.uas/config.json)'),
   });
+  const globalDir = options.globalDir ?? resolveHomeDir(config);
+  const saved = savedProviders(globalDir);
+  const legacyKeys = Object.keys(saved).filter((id) => typeof saved[id]?.['apiKey'] === 'string');
+  if (legacyKeys.length > 0) {
+    checks.push({
+      name: 'provider keys',
+      ok: false,
+      detail: `Move keys out of config.json: uas doctor --fix (${legacyKeys.join(', ')})`,
+    });
+  }
+  const noSwitch = Object.keys(saved).filter((id) => saved[id]?.['enabled'] === undefined);
+  if (noSwitch.length > 0) {
+    checks.push({
+      name: 'provider switches',
+      ok: false,
+      detail: `Off until explicitly enabled: ${noSwitch.join(', ')}. Run: uas provider on <name>`,
+    });
+  }
+  if (!isProviderOn(config, 'ollama')) {
+    const endpoint = providerEndpoint(config, 'ollama');
+    try {
+      const res = await fetch(`${endpoint}/api/tags`, { signal: AbortSignal.timeout(750) });
+      if (res.ok)
+        checks.push({
+          name: 'Ollama',
+          ok: false,
+          detail: 'Ollama is reachable but off. Turn it on: uas provider on ollama',
+        });
+      await res.body?.cancel().catch(() => {});
+    } catch {
+      // An unreachable Ollama needs no extra warning.
+    }
+  }
 
   // 5. Sandbox (informational): no isolation backend is the local-first
   // default — file tools still work and bash is default-deny.

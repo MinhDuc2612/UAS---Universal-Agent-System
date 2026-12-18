@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_MODEL, ModelRouter } from '../../src/intelligence/providers/router.js';
+import { DEFAULT_MODEL, ModelRouter, NO_PROVIDER_ON } from '../../src/intelligence/providers/router.js';
 import type {
   ChatRequest,
   ChatResponse,
@@ -292,5 +292,27 @@ describe('ModelRouter.listModels', () => {
     vi.spyOn(bad, 'listModels').mockRejectedValue(new Error('offline'));
     const router = new ModelRouter().register(bad).register(good);
     expect((await router.listModels()).map((m) => [m.id, m.provider])).toEqual([['ollama:qwen3', 'ollama']]);
+  });
+});
+
+describe('strict provider selection (Phase 7d)', () => {
+  const ask = (model: string): ChatRequest => ({ model, messages: [] });
+
+  it('says no provider is on when none is registered', () => {
+    const router = new ModelRouter({ strict: true, rules: [{ match: /^/, provider: 'ollama' }] });
+    expect(() => router.resolve(ask('llama3'))).toThrow(NO_PROVIDER_ON);
+  });
+
+  it('fails a model whose provider is off instead of using another provider', () => {
+    const router = new ModelRouter({
+      strict: true,
+      rules: [
+        { match: /^claude-/, provider: 'anthropic' },
+        { match: /^/, provider: 'ollama' },
+      ],
+    });
+    router.register(new StubAdapter('anthropic'));
+    expect(router.resolve(ask('claude-x')).id).toBe('anthropic');
+    expect(() => router.resolve(ask('llama3'))).toThrow('No provider is on for model "llama3"');
   });
 });

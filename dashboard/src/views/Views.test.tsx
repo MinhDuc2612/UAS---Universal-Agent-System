@@ -101,24 +101,26 @@ function mockFetch(): void {
                           active: { defaultModel: 'llama3.1:8b', routes: [] },
                           saved: { defaultModel: 'claude-sonnet-4-5', routes: [] },
                         }
-                      : url.includes('/api/v1/providers')
-                        ? {
-                            providers: ['ollama', 'anthropic'],
-                            remote: ['anthropic'],
-                            details: [
-                              {
-                                id: 'ollama',
-                                remote: false,
-                                auth: 'no key needed',
-                                endpoint: 'http://127.0.0.1:11434',
-                                reachable: false,
-                              },
-                              { id: 'anthropic', remote: true, auth: 'key set (environment)', reachable: true },
-                            ],
-                          }
-                        : url.includes('/api/v1/resources')
-                          ? LIVE
-                          : {};
+                      : url.includes('/api/v1/settings')
+                        ? { providers: [], defaultModel: null, spendingLimit: {} }
+                        : url.includes('/api/v1/providers')
+                          ? {
+                              providers: ['ollama', 'anthropic'],
+                              remote: ['anthropic'],
+                              details: [
+                                {
+                                  id: 'ollama',
+                                  remote: false,
+                                  auth: 'no key needed',
+                                  endpoint: 'http://127.0.0.1:11434',
+                                  reachable: false,
+                                },
+                                { id: 'anthropic', remote: true, auth: 'key set (environment)', reachable: true },
+                              ],
+                            }
+                          : url.includes('/api/v1/resources')
+                            ? LIVE
+                            : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     })
   );

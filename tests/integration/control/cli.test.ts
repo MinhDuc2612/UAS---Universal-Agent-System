@@ -166,7 +166,10 @@ describe('CC-001 integration: uas CLI commands', () => {
       cwd: root,
       env: { UAS_HOME_DIR: join(root, 'home'), UAS_STORAGE_PATH: join(root, 'home', 'uas-doctor.sqlite') },
     });
-    const code = await cli.execute('doctor', [], { ...ctxFor(runtime, root, captured), config });
+    const code = await cli.execute('doctor', [], {
+      ...ctxFor(runtime, root, captured),
+      config: { ...config, providers: { ollama: { enabled: true } } },
+    });
     expect(code).toBe(0);
     const text = captured.out.join('\n');
     for (const name of ['node version', 'config', 'storage', 'providers', 'sandbox', 'memory vault']) {

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig, type UasConfig } from '../../src/infrastructure/config/index.js';
 import type { ChatResponse } from '../../src/intelligence/providers/interface.js';
 import type { InferenceEngine } from '../../src/runtime/agent-loop.js';
@@ -44,6 +44,7 @@ const runtimes: UasRuntime[] = [];
 afterEach(() => {
   for (const r of runtimes.splice(0)) r.close();
   for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+  vi.unstubAllEnvs();
 });
 
 function project(policy?: unknown): string {
@@ -130,9 +131,10 @@ describe('security modules are wired into the runtime', () => {
 
   it('blocks a cloud model call that carries a secret, before any network, with a readable error', async () => {
     const root = project();
+    vi.stubEnv('ANTHROPIC_API_KEY', 'test-key');
     const config: UasConfig = {
       ...configFor(root),
-      providers: { anthropic: { apiKey: 'test-key', baseUrl: 'https://api.anthropic.invalid' } },
+      providers: { anthropic: { enabled: true, baseUrl: 'https://api.anthropic.invalid' } },
     };
     const audit = new AuditLog({ dir: join(root, 'audit') });
     const runtime = createRuntime({

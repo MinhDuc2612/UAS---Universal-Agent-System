@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 7: provider experience and live resources
+
+- Resources now refresh live CPU and memory usage. Providers are off until explicitly enabled, with a first-run Settings banner and clear CLI errors.
+- Settings › General holds the default model, per-task spending limit, language and theme. Settings › Providers adds switches, environment-file keys and official plan sign-in with notes for plans that are still locked.
+- Models › + Add model discovers or accepts custom model IDs and applies them without a restart. Ollama models can be downloaded from Settings › Providers with progress.
+- Provider changes apply in the running router. New keys stay in the private environment file, legacy JSON keys migrate with `uas doctor --fix`, and `uas provider list|on|off` covers terminal users. Setup notes: `docs/guides/provider-sign-in.md`.
+
 ### Providers: a curated model list
 
 - A custom provider can declare `models: [...]` in `~/.uas/config.json` and then offers exactly that list.

@@ -140,7 +140,7 @@ describe('offline guarantee', () => {
       await mkdir(globalDir);
       await writeFile(
         join(globalDir, 'config.json'),
-        JSON.stringify({ homeDir: join(root, 'home'), providers: { ollama: { baseUrl: url } } })
+        JSON.stringify({ homeDir: join(root, 'home'), providers: { ollama: { enabled: true, baseUrl: url } } })
       );
       const project = join(root, 'project');
       await mkdir(project);

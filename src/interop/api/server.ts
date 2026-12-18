@@ -46,7 +46,14 @@ import { detectHardware } from '../../infrastructure/resource-cost/hardware.js';
 import { runDoctorChecks } from '../../runtime/doctor.js';
 import type { ApprovalDecision, ApprovalEvent, ApprovalQueue } from './approvals.js';
 import { WorkflowManager, WorkflowSpecSchema } from './workflows.js';
-import { updateGlobalConfig, UasConfigSchema } from '../../infrastructure/config/index.js';
+import {
+  loadConfig,
+  secureUrl,
+  updateGlobalConfig,
+  UasConfigSchema,
+  type UasConfig,
+} from '../../infrastructure/config/index.js';
+import { writeEnvValue } from '../../infrastructure/config/env-file.js';
 import { listTraces, readTrace } from '../../infrastructure/observability/tracer.js';
 import { AgentInputSchema } from '../../runtime/agents.js';
 import {
@@ -55,6 +62,10 @@ import {
   ProviderTestInputSchema,
   saveProviderModels,
 } from '../../runtime/provider-setup.js';
+import { checkKey, providerRows } from '../../runtime/provider-settings.js';
+import { keyEnvName, PROVIDER_ID, setProviderOn, updateSavedProvider } from '../../runtime/provider-switches.js';
+import { SubscriptionSessionError, SubscriptionSessions } from './subscriptions.js';
+import { OllamaPulls } from './ollama-pulls.js';
 import type { SaveMemoryInput } from '../../runtime/memory/vault.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -128,6 +139,8 @@ export interface ApiServerOptions {
   readonly saml?: { readonly sso: SamlSso; readonly orgId: string };
   /** A runtime rooted at a shared workspace's project dir (same storage); default: the main runtime. */
   readonly workspaceRuntime?: (workspace: Workspace) => UasRuntime;
+  /** Test seam for OAuth sessions (memory token store + fake OAuth); production uses the OS keychain. */
+  readonly subscriptionSessions?: SubscriptionSessions;
   /** More admin routes (kill switch, org policy, ...), tried after the built-in ones. */
   readonly adminHandlers?: readonly AdminHandler[];
 }
@@ -439,6 +452,8 @@ export class UasApiServer {
   /** IF-014: per-tenant models, limits, and data on the shared model server. */
   readonly tenants: TenantRegistry;
   private readonly forwardModel: ModelForwarder;
+  private readonly subscriptions: SubscriptionSessions;
+  private readonly ollamaPulls: OllamaPulls;
   /** SSO logins between /auth/login and /auth/callback, by `state`. */
   private readonly pendingLogins = new Map<string, { pending: PendingLogin; expires: number }>();
 
@@ -466,6 +481,9 @@ export class UasApiServer {
     this.adminHandlers = options.adminHandlers ?? [];
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
+    this.subscriptions =
+      options.subscriptionSessions ?? new SubscriptionSessions(undefined, undefined, options.runtime.audit);
+    this.ollamaPulls = new OllamaPulls(options.runtime.modelHub);
     // Approvals asked by a workflow's tasks name the workflow, so "stop" on one stops it.
     this.workflows = new WorkflowManager((o, workflowId) =>
       this.approvals !== undefined
@@ -518,6 +536,8 @@ export class UasApiServer {
   /** Stop the server and close the runtime. */
   async close(): Promise<void> {
     this.workflows.close();
+    await this.subscriptions.close();
+    await this.ollamaPulls.close();
     this.approvals?.close();
     for (const task of this.tasks.values()) {
       for (const listener of task.listeners) listener({ type: 'done' });
@@ -526,6 +546,12 @@ export class UasApiServer {
     const force = setTimeout(() => this.server.closeAllConnections(), CLOSE_GRACE_MS);
     await new Promise<void>((resolvePromise) => this.server.close(() => resolvePromise()));
     clearTimeout(force);
+  }
+
+  private reloadSettings(): UasConfig {
+    const config = loadConfig({ globalDir: this.configDir, cwd: this.runtime.cwd });
+    this.runtime.reloadProviders(config);
+    return config;
   }
 
   /** The base URL once listening (e.g. `http://127.0.0.1:5123`). */
@@ -895,7 +921,9 @@ export class UasApiServer {
     }
 
     if (path === '/api/v1/doctor') {
-      return sendJson(res, 200, { checks: await runDoctorChecks(this.runtime.config, this.runtime.cwd) });
+      return sendJson(res, 200, {
+        checks: await runDoctorChecks(this.runtime.config, this.runtime.cwd, { globalDir: this.configDir }),
+      });
     }
 
     if (path === '/api/v1/cost') {
@@ -927,6 +955,19 @@ export class UasApiServer {
 
     if (path === '/api/v1/models/hub') {
       return sendJson(res, 200, { ...(await this.runtime.modelHub.overview()), lowEnd: this.runtime.lowEnd });
+    }
+    if (path === '/api/v1/models/ollama/pull' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const model = body['model'];
+      if (typeof model !== 'string' || !/^\S{1,512}$/.test(model)) {
+        return sendJson(res, 400, { error: '`model` must be one Ollama model id' });
+      }
+      return sendJson(res, 202, this.ollamaPulls.start(model));
+    }
+    if (path === '/api/v1/models/ollama/pull' && method === 'GET') {
+      const model = url.searchParams.get('model');
+      if (model === null || model === '') return sendJson(res, 400, { error: '`model` is required' });
+      return sendJson(res, 200, this.ollamaPulls.status(model));
     }
 
     if (path === '/api/v1/plugins') {
@@ -1130,6 +1171,112 @@ export class UasApiServer {
       return this.runtime.agents.delete(decodeURIComponent(agentMatch[1]!))
         ? sendJson(res, 200, { ok: true })
         : sendJson(res, 404, { error: 'Agent not found' });
+    }
+
+    // ── Phase 7d: provider and everyday settings ──────────────────────────
+    if (path === '/api/v1/settings' && method === 'GET') {
+      const providers = await providerRows(this.runtime.config, {
+        signedIn: (id) => this.subscriptions.signedIn(id),
+      });
+      return sendJson(res, 200, {
+        providers,
+        defaultModel: this.runtime.config.defaultModel ?? null,
+        spendingLimit: this.runtime.config.spendingLimit,
+      });
+    }
+    if (path === '/api/v1/settings' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const patch: Record<string, unknown> = {};
+      if ('defaultModel' in body) {
+        const value = body['defaultModel'];
+        if (value !== null && (typeof value !== 'string' || value.trim() === '')) {
+          return sendJson(res, 400, { error: '`defaultModel` must be a model id or null' });
+        }
+        patch['defaultModel'] = value === null ? undefined : (value as string).trim();
+      }
+      if ('spendingLimit' in body) {
+        const value = body['spendingLimit'];
+        if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+          return sendJson(res, 400, { error: '`spendingLimit` must be a non-negative number or null' });
+        }
+        patch['spendingLimit'] = value === null ? {} : { perTaskUsd: value };
+      }
+      if (Object.keys(patch).length === 0)
+        return sendJson(res, 400, { error: 'Send `defaultModel` and/or `spendingLimit`' });
+      updateGlobalConfig(this.configDir, patch);
+      this.reloadSettings();
+      return sendJson(res, 200, { ok: true });
+    }
+    if (path === '/api/v1/settings/providers' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const id = body['id'];
+      if (typeof id !== 'string' || !PROVIDER_ID.test(id)) return sendJson(res, 400, { error: 'Invalid provider id' });
+      if (typeof body['baseUrl'] !== 'string') return sendJson(res, 400, { error: '`baseUrl` is required' });
+      if (this.runtime.config.subscriptions[id] !== undefined)
+        return sendJson(res, 409, { error: 'That id is already a plan' });
+      const name = body['name'];
+      if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) {
+        return sendJson(res, 400, { error: '`name` must be non-empty' });
+      }
+      const apiKeyEnv = body['apiKeyEnv'];
+      if (apiKeyEnv !== undefined && (typeof apiKeyEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv))) {
+        return sendJson(res, 400, { error: 'Invalid `apiKeyEnv`' });
+      }
+      updateSavedProvider(this.configDir, id, {
+        enabled: true,
+        baseUrl: secureUrl.parse(body['baseUrl']),
+        ...(typeof name === 'string' ? { name: name.trim() } : {}),
+        ...(typeof apiKeyEnv === 'string' ? { apiKeyEnv } : {}),
+      });
+      this.reloadSettings();
+      return sendJson(res, 200, { ok: true, id });
+    }
+    const signInPath = path.match(/^\/api\/v1\/settings\/providers\/([^/]+)\/sign-in$/);
+    if (signInPath && (method === 'POST' || method === 'GET' || method === 'DELETE')) {
+      const id = decodeURIComponent(signInPath[1]!);
+      try {
+        if (method === 'POST') return sendJson(res, 200, await this.subscriptions.start(this.runtime.config, id));
+        if (method === 'GET') return sendJson(res, 200, await this.subscriptions.status(id));
+        return sendJson(res, 200, await this.subscriptions.logout(this.runtime.config, id));
+      } catch (err) {
+        if (err instanceof SubscriptionSessionError) return sendJson(res, err.status, { error: err.message });
+        throw err;
+      }
+    }
+    const settingsProvider = path.match(/^\/api\/v1\/settings\/providers\/([^/]+)$/);
+    if (settingsProvider && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (typeof body['enabled'] !== 'boolean') return sendJson(res, 400, { error: '`enabled` must be boolean' });
+      const id = decodeURIComponent(settingsProvider[1]!);
+      setProviderOn(this.configDir, id, body['enabled']);
+      this.reloadSettings();
+      return sendJson(res, 200, { ok: true, id, enabled: body['enabled'] });
+    }
+    const providerKeyPath = path.match(/^\/api\/v1\/settings\/providers\/([^/]+)\/key$/);
+    if (providerKeyPath && (method === 'PUT' || method === 'DELETE')) {
+      const id = decodeURIComponent(providerKeyPath[1]!);
+      const config = this.runtime.config;
+      const name = keyEnvName(config, id);
+      const baseUrl = providerEndpoint(config, id);
+      if (name === undefined || baseUrl === undefined)
+        return sendJson(res, 400, { error: 'This provider does not use an API key' });
+      const envPath = join(this.configDir, '.env');
+      if (method === 'DELETE') {
+        writeEnvValue(envPath, name, undefined);
+        updateSavedProvider(this.configDir, id, { apiKey: undefined, apiKeyEnv: undefined });
+        this.runtime.audit.record({ action: 'provider.key.remove', target: id, outcome: 'ok' });
+        this.reloadSettings();
+        return sendJson(res, 200, { ok: true });
+      }
+      const body = await readJsonBody(req);
+      const key = body['key'];
+      if (typeof key !== 'string' || key === '') return sendJson(res, 400, { error: '`key` is required' });
+      writeEnvValue(envPath, name, key);
+      updateSavedProvider(this.configDir, id, { apiKey: undefined, apiKeyEnv: name });
+      this.runtime.audit.record({ action: 'provider.key.set', target: id, outcome: 'ok' });
+      this.reloadSettings();
+      const result = await checkKey(id, key, baseUrl);
+      return sendJson(res, 200, result);
     }
 
     // ── CC-005: routing (default model + routes) ──────────────────────────

@@ -6,7 +6,7 @@
 
 ## Status
 
-🟡 **M0 — Foundation & Repository** (scaffolding)
+🟢 **M7 — Advanced provider experience complete** (Phase 8 evaluation next)
 
 ## Architecture
 

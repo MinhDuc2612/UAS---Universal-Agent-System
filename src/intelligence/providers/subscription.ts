@@ -55,39 +55,42 @@ export interface SubscriptionAdapter {
   readonly oauth?: OAuthClient;
 }
 
-const NO_CONFIRMATION = (provider: string, plan: string, instead: string): string =>
-  `UAS has no confirmation that ${provider}'s terms allow third-party apps to use ${plan} sign-in, ` +
-  `and no official OAuth client for it. Use ${instead} instead.`;
+const GEMINI_NOTE =
+  "Google allows Gemini Ultra sign-in only through approved coding-app partners. UAS is not an approved partner. Use a Gemini API key or apply to Google's pilot.";
+const COPILOT_NOTE =
+  'GitHub supports Copilot OAuth apps, but UAS has not registered an OAuth app or wired the Copilot SDK. Use another provider.';
 
-/** Known plans. All ship disabled until their provider confirms third-party use. */
+/** Every plan is listed; a locked plan says why. There is no bypass. */
 export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
   {
     id: 'claude',
     name: 'Claude plan (Pro/Max)',
     method: 'oauth-pkce',
-    terms: 'unconfirmed',
-    termsNote: NO_CONFIRMATION('Anthropic', 'Claude plan', 'an Anthropic API key'),
+    terms: 'forbidden',
+    termsNote:
+      "Anthropic's terms do not allow other apps to use Claude plan sign-in. Use an Anthropic API key instead.",
   },
   {
     id: 'chatgpt',
-    name: 'ChatGPT plan (Plus/Pro)',
+    name: 'ChatGPT plan (Plus/Pro) · Codex',
     method: 'oauth-pkce',
-    terms: 'unconfirmed',
-    termsNote: NO_CONFIRMATION('OpenAI', 'ChatGPT plan', 'an OpenAI API key'),
+    terms: 'allowed',
+    termsNote:
+      'OpenAI allows this, but UAS does not have its own OpenAI app ID (client ID) yet. Use an OpenAI API key for now.',
   },
   {
     id: 'gemini-plan',
     name: 'Gemini plan (Google AI)',
     method: 'oauth-pkce',
     terms: 'unconfirmed',
-    termsNote: NO_CONFIRMATION('Google', 'Gemini plan', 'a Gemini API key'),
+    termsNote: GEMINI_NOTE,
   },
   {
     id: 'copilot',
     name: 'GitHub Copilot',
     method: 'device-code',
-    terms: 'unconfirmed',
-    termsNote: NO_CONFIRMATION('GitHub', 'Copilot plan', 'another provider'),
+    terms: 'allowed',
+    termsNote: COPILOT_NOTE,
   },
 ];
 
@@ -115,11 +118,17 @@ export class OAuthError extends Error {
   }
 }
 
-async function postForm(fetch: FetchFn, url: string, form: Record<string, string>): Promise<Record<string, unknown>> {
+async function postForm(
+  fetch: FetchFn,
+  url: string,
+  form: Record<string, string>,
+  signal?: AbortSignal
+): Promise<Record<string, unknown>> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(form).toString(),
+    ...(signal !== undefined ? { signal } : {}),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || typeof body['error'] === 'string') {
@@ -137,9 +146,10 @@ async function tokenRequest(
   url: string,
   form: Record<string, string>,
   now: number,
-  previous?: TokenSet
+  previous?: TokenSet,
+  signal?: AbortSignal
 ): Promise<TokenSet> {
-  const body = await postForm(fetch, url, form);
+  const body = await postForm(fetch, url, form, signal);
   const access = body['access_token'];
   if (typeof access !== 'string') throw new OAuthError('invalid_response', 'no access_token');
   const refresh = typeof body['refresh_token'] === 'string' ? body['refresh_token'] : previous?.refreshToken;
@@ -156,7 +166,14 @@ export interface SignInDeps {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   /** Device code: show the code and where to enter it. */
-  readonly showCode?: (prompt: { userCode: string; verificationUri: string; verificationUriComplete?: string }) => void;
+  readonly showCode?: (prompt: {
+    userCode: string;
+    verificationUri: string;
+    verificationUriComplete?: string;
+    expiresAt?: number;
+  }) => void;
+  /** Cancel a dashboard sign-in; no late completion may save tokens. */
+  readonly signal?: AbortSignal;
   /** PKCE: open (or print) the provider's sign-in page. */
   readonly openUrl?: (url: string) => void | Promise<void>;
   /** PKCE: how long to wait for the browser redirect. Default 5 minutes. */
@@ -166,6 +183,25 @@ export interface SignInDeps {
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const base64url = (buf: Buffer): string => buf.toString('base64url');
 const sleepFor = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const cancelled = (): Error => new Error('Sign-in cancelled');
+const throwIfCancelled = (signal?: AbortSignal): void => {
+  if (signal?.aborted === true) throw cancelled();
+};
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) return sleepFor(ms);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(cancelled());
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /** RFC 8628 device authorization grant. */
 export async function signInDeviceCode(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
@@ -173,10 +209,15 @@ export async function signInDeviceCode(oauth: OAuthClient, deps: SignInDeps = {}
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? sleepFor;
   if (oauth.deviceUrl === undefined) throw new Error('device-code sign-in needs "deviceUrl"');
-  const d = await postForm(fetch, oauth.deviceUrl, {
-    client_id: oauth.clientId,
-    ...(oauth.scopes !== undefined && oauth.scopes.length > 0 ? { scope: oauth.scopes.join(' ') } : {}),
-  });
+  const d = await postForm(
+    fetch,
+    oauth.deviceUrl,
+    {
+      client_id: oauth.clientId,
+      ...(oauth.scopes !== undefined && oauth.scopes.length > 0 ? { scope: oauth.scopes.join(' ') } : {}),
+    },
+    deps.signal
+  );
   const deviceCode = d['device_code'];
   const userCode = d['user_code'];
   const verificationUri = d['verification_uri'];
@@ -184,18 +225,20 @@ export async function signInDeviceCode(oauth: OAuthClient, deps: SignInDeps = {}
     throw new OAuthError('invalid_response', 'no device_code / user_code / verification_uri');
   }
   const complete = d['verification_uri_complete'];
+  const deadline = now() + (typeof d['expires_in'] === 'number' ? d['expires_in'] : 900) * 1000;
   deps.showCode?.({
     userCode,
     verificationUri,
     ...(typeof complete === 'string' ? { verificationUriComplete: complete } : {}),
+    expiresAt: deadline,
   });
   let interval = (typeof d['interval'] === 'number' ? d['interval'] : 5) * 1000;
-  const deadline = now() + (typeof d['expires_in'] === 'number' ? d['expires_in'] : 900) * 1000;
   while (now() < deadline) {
-    await sleep(interval);
+    throwIfCancelled(deps.signal);
+    await (deps.signal === undefined ? sleep(interval) : sleepAbortable(interval, deps.signal));
     try {
       const form = { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: oauth.clientId };
-      return await tokenRequest(fetch, oauth.tokenUrl, form, now());
+      return await tokenRequest(fetch, oauth.tokenUrl, form, now(), undefined, deps.signal);
     } catch (err) {
       if (err instanceof OAuthError && err.code === 'authorization_pending') continue;
       if (err instanceof OAuthError && err.code === 'slow_down') {
@@ -243,6 +286,14 @@ export async function signInPkce(oauth: OAuthClient, deps: SignInDeps = {}): Pro
       },
       deps.timeoutMs ?? 5 * 60_000
     );
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      server.close();
+      reject(cancelled());
+    };
+    if (deps.signal?.aborted === true) onAbort();
+    else deps.signal?.addEventListener('abort', onAbort, { once: true });
+    server.on('close', () => deps.signal?.removeEventListener('abort', onAbort));
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
@@ -265,7 +316,7 @@ export async function signInPkce(oauth: OAuthClient, deps: SignInDeps = {}): Pro
     client_id: oauth.clientId,
     code_verifier: verifier,
   };
-  return tokenRequest(fetch, oauth.tokenUrl, form, now());
+  return tokenRequest(fetch, oauth.tokenUrl, form, now(), undefined, deps.signal);
 }
 
 /** Sign in with the adapter's method. Refuses a disabled adapter. */
@@ -315,7 +366,7 @@ export class SubscriptionAuth implements ProviderAuth {
 
   /** Load the tokens from the keychain and refresh them when they are (about to be) expired. */
   async ensureFresh(): Promise<void> {
-    this.tokens ??= await this.store.get(this.adapter.id);
+    this.tokens = await this.store.get(this.adapter.id);
     if (this.tokens === undefined) throw new Error(this.notSignedIn());
     const now = (this.deps.now ?? Date.now)();
     const expiresAt = this.tokens.expiresAt;

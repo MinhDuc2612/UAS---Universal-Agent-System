@@ -17,6 +17,10 @@
 import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, StreamEvent, UasId } from './interface.js';
 import { toProviderErrorFromUnknown } from './http.js';
 
+/** Clear guidance when every provider is off (Phase 7d). */
+export const NO_PROVIDER_ON =
+  'No provider is on. Open Settings in the dashboard (uas serve) or run: uas provider on <name>';
+
 /** Model id a caller sends when it names no model; replaced by `defaultModel`. */
 export const DEFAULT_MODEL = 'default';
 
@@ -54,6 +58,8 @@ export interface CostEntry {
 }
 
 export interface RouterOptions {
+  /** Fail instead of sending an unmatched model to the first adapter. */
+  readonly strict?: boolean;
   /** Initial routing rules. */
   readonly rules?: readonly RouteRule[];
   /** Per-model prices (USD per 1M tokens). Unknown models cost 0. */
@@ -69,11 +75,13 @@ export interface RouterOptions {
 export class ModelRouter {
   private readonly adapters: ProviderAdapter[] = [];
   private readonly rules: RouteRule[];
+  private readonly strict: boolean;
   private readonly prices: Map<UasId, ModelPrice>;
   private readonly costLog: CostEntry[] = [];
   private defaultModel: UasId | undefined;
 
   constructor(options: RouterOptions = {}) {
+    this.strict = options.strict === true;
     this.rules = [...(options.rules ?? [])];
     this.defaultModel = options.defaultModel;
     const entries: Array<[UasId, ModelPrice]> = [];
@@ -145,13 +153,18 @@ export class ModelRouter {
 
   /** First rule whose match hits and whose provider is registered. */
   private route(request: ChatRequest): { adapter: ProviderAdapter; rule?: RouteRule } {
-    if (this.adapters.length === 0) throw new Error('ModelRouter: no adapters registered');
+    if (this.adapters.length === 0) {
+      throw new Error(this.strict ? NO_PROVIDER_ON : 'ModelRouter: no adapters registered');
+    }
     for (const rule of this.rules) {
       const hit =
         typeof rule.match === 'string' ? request.model.startsWith(rule.match) : rule.match.test(request.model);
       if (!hit) continue;
       const adapter = this.adapters.find((a) => a.id === rule.provider);
       if (adapter) return { adapter, rule };
+    }
+    if (this.strict) {
+      throw new Error(`No provider is on for model "${request.model}". Open Settings or run: uas provider list`);
     }
     return { adapter: this.adapters[0]! };
   }

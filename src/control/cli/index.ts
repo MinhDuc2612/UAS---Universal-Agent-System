@@ -29,6 +29,7 @@ import { eccCommand } from './commands/ecc.js';
 import { pluginsCommand } from './commands/plugins.js';
 import { capabilityCommand } from './commands/capability.js';
 import { authCommand } from './commands/auth.js';
+import { providerCommand } from './commands/provider.js';
 import type { TokenStore } from '../../security/token-store.js';
 import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
@@ -113,6 +114,8 @@ export function flagBool(args: ParsedArgs, name: string): boolean {
 export interface CliContext {
   readonly cwd: string;
   readonly config: UasConfig;
+  /** Global config directory for provider switches. Defaults to ~/.uas. */
+  readonly globalDir?: string;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
   /**
@@ -225,6 +228,7 @@ export function createCli(): UasCli {
     .register(pluginsCommand)
     .register(capabilityCommand)
     .register(authCommand)
+    .register(providerCommand)
     .register(doctorCommand)
     .register(acpCommand)
     .register(mcpCommand)

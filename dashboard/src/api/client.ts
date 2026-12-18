@@ -24,6 +24,7 @@ import type {
   MemoryRead,
   ModelInfo,
   ModelPrice,
+  OllamaPullStatus,
   PendingApproval,
   PermissionsInfo,
   ResourceSnapshot,
@@ -41,6 +42,8 @@ import type {
   ProviderTestInput,
   RoutingInfo,
   Route,
+  SettingsInfo,
+  SubscriptionStatus,
   RunSummary,
   SessionDetail,
   SessionSummary,
@@ -160,6 +163,36 @@ export const api = {
   },
   saveProvider(body: ProviderSaveInput): Promise<ProviderSaveResult> {
     return post('/api/v1/providers', body);
+  },
+  settings(): Promise<SettingsInfo> {
+    return get('/api/v1/settings');
+  },
+  saveSettings(body: { defaultModel?: string | null; spendingLimit?: number | null }): Promise<{ ok: boolean }> {
+    return post('/api/v1/settings', body);
+  },
+  setProviderEnabled(id: UasId, enabled: boolean): Promise<{ ok: boolean }> {
+    return post(`/api/v1/settings/providers/${enc(id)}`, { enabled });
+  },
+  setProviderKey(id: UasId, key: string): Promise<{ works: boolean; error?: string }> {
+    return send('PUT', `/api/v1/settings/providers/${enc(id)}/key`, { key });
+  },
+  deleteProviderKey(id: UasId): Promise<{ ok: boolean }> {
+    return send('DELETE', `/api/v1/settings/providers/${enc(id)}/key`);
+  },
+  startPlanSignIn(id: UasId): Promise<SubscriptionStatus> {
+    return post(`/api/v1/settings/providers/${enc(id)}/sign-in`, {});
+  },
+  planSignInStatus(id: UasId): Promise<SubscriptionStatus> {
+    return get(`/api/v1/settings/providers/${enc(id)}/sign-in`);
+  },
+  signOutPlan(id: UasId): Promise<SubscriptionStatus> {
+    return send('DELETE', `/api/v1/settings/providers/${enc(id)}/sign-in`);
+  },
+  startOllamaPull(model: string): Promise<OllamaPullStatus> {
+    return post('/api/v1/models/ollama/pull', { model });
+  },
+  ollamaPullStatus(model: string): Promise<OllamaPullStatus> {
+    return get(`/api/v1/models/ollama/pull?model=${enc(model)}`);
   },
   doctor(): Promise<{ checks: readonly DoctorCheck[] }> {
     return get('/api/v1/doctor');

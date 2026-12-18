@@ -21,9 +21,24 @@ function server({ up = true, remote = [] as string[], routes = {} as Record<stri
           ? routes[route]
           : url.endsWith('/health')
             ? { ok: true }
-            : url.endsWith('/api/v1/providers')
-              ? { providers: remote, remote, details: [] }
-              : null;
+            : url.endsWith('/api/v1/settings')
+              ? {
+                  providers: [
+                    {
+                      id: 'ollama',
+                      name: 'Ollama (local)',
+                      kind: 'local',
+                      enabled: false,
+                      locked: false,
+                      credential: 'not-needed',
+                    },
+                  ],
+                  defaultModel: null,
+                  spendingLimit: {},
+                }
+              : url.endsWith('/api/v1/providers')
+                ? { providers: remote, remote, details: [] }
+                : null;
       return new Response(JSON.stringify(body ?? { error: 'not found' }), {
         status: body === null ? 404 : 200,
         headers: { 'content-type': 'application/json' },
@@ -56,10 +71,20 @@ describe('CC-020 v3 shell', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Models');
     expect(within(nav).getByRole('button', { name: 'Models' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText(/^\d\d:\d\d:\d\d$/)).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Live');
+    expect(screen.getByRole('status', { name: 'API live' })).toHaveTextContent('Live');
     expect(screen.getByText('local-only')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'UAS' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dark/ })).toBeInTheDocument();
+  });
+
+  it('first run: the no-provider banner opens Settings › Providers', async () => {
+    server();
+    render(<App />);
+    await settle();
+    expect(screen.getByText('No provider is on. Open Settings.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+    expect(screen.getByRole('group', { name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByText('Ollama (local)')).toBeInTheDocument();
   });
 
   it('an entry with more than one page shows tabs; Settings › General has the language picker (Phase 7e)', async () => {
@@ -87,7 +112,13 @@ describe('CC-020 v3 shell', () => {
 
     expect(screen.queryByRole('combobox', { name: 'Language' })).toBeNull();
     fireEvent.click(within(nav).getByRole('button', { name: 'Settings' }));
-    expect(names(screen.getByRole('group', { name: 'Settings' }))).toEqual(['General', 'Permissions', 'Org', 'API']);
+    expect(names(screen.getByRole('group', { name: 'Settings' }))).toEqual([
+      'General',
+      'Providers',
+      'Permissions',
+      'Org',
+      'API',
+    ]);
     expect(screen.getByRole('combobox', { name: 'Language' })).toBeInTheDocument();
   });
 

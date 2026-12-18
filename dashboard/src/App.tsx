@@ -21,6 +21,7 @@ import { OrgView } from './views/OrgView';
 import { MarketplaceView } from './views/MarketplaceView';
 import { ApiView } from './views/ApiView';
 import { GeneralView } from './views/GeneralView';
+import { ProvidersView } from './views/ProvidersView';
 import { footerMode, type FooterMode } from './footerMode';
 import { LanguagePicker, useT, type MessageKey } from './i18n';
 import logoDark from './assets/uas-logo-dark.png';
@@ -39,7 +40,8 @@ type ViewKey =
   | 'org'
   | 'marketplace'
   | 'api'
-  | 'general';
+  | 'general'
+  | 'providers';
 
 interface NavEntry {
   readonly label: MessageKey;
@@ -56,7 +58,7 @@ const NAV: readonly NavEntry[] = [
   { label: 'nav.models', tabs: ['models'] },
   { label: 'nav.sessions', tabs: ['sessions'] },
   { label: 'nav.project', tabs: ['project', 'memory', 'monitor'] },
-  { label: 'nav.settings', tabs: ['general', 'permissions', 'org', 'api'] },
+  { label: 'nav.settings', tabs: ['general', 'providers', 'permissions', 'org', 'api'] },
 ];
 
 /** A tab's name: the page's old sidebar label (`nav.general` is new). */
@@ -74,6 +76,7 @@ const TAB_LABEL: Record<ViewKey, MessageKey> = {
   marketplace: 'nav.marketplace',
   api: 'nav.api',
   general: 'nav.general',
+  providers: 'nav.providers',
 };
 
 const MODE: Record<FooterMode, MessageKey> = {
@@ -118,6 +121,7 @@ export function App() {
   const t = useT();
   const { state, refresh, lastOk } = useConnection();
   const [remote, setRemote] = useState<readonly UasId[]>([]);
+  const [providerCount, setProviderCount] = useState(0);
   const [signIn, setSignIn] = useState<readonly SignInMethod[]>([]);
 
   // The server refuses this tab's key: offer its company sign-in, when it has one.
@@ -147,7 +151,10 @@ export function App() {
     if (state !== 'connected') return;
     api
       .providers()
-      .then((p) => setRemote(p.remote))
+      .then((p) => {
+        setRemote(p.remote);
+        setProviderCount(p.providers.length);
+      })
       .catch(() => {});
   }, [state]);
 
@@ -279,6 +286,15 @@ export function App() {
           </div>
         )}
 
+        {!signingIn && state === 'connected' && providerCount === 0 && (
+          <div className="banner" role="status">
+            <span>{t('providersView.noProvider')}</span>
+            <button className="link-btn acc" onClick={() => setView('providers')}>
+              {t('providersView.openSettings')}
+            </button>
+          </div>
+        )}
+
         {!signingIn && gate !== undefined && gateRow !== undefined && (
           <div className="gate-banner" role="region" aria-label={t('approvalsCard.aria')}>
             {/* The server has no risk level, so the chip names the kind of call (file, command, network). */}
@@ -333,7 +349,8 @@ export function App() {
                 {view === 'org' && <OrgView />}
                 {view === 'marketplace' && <MarketplaceView connection={state} />}
                 {view === 'api' && <ApiView connection={state} />}
-                {view === 'general' && <GeneralView />}
+                {view === 'general' && <GeneralView theme={theme} onToggleTheme={toggle} />}
+                {view === 'providers' && <ProvidersView />}
               </div>
             </>
           )}

@@ -8,10 +8,14 @@
  * (`npm link`), `uas <command> [args]`.
  */
 import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createCli, defaultCwd, loadCliConfig, type CliContext } from './index.js';
+import { loadEnvFile } from '../../infrastructure/config/env-file.js';
 
 export async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
+  for (const warning of loadEnvFile(join(homedir(), '.uas', '.env'))) process.stderr.write(`Warning: ${warning}\n`);
   const cwd = defaultCwd();
   let config;
   try {
@@ -23,6 +27,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   const ctx: CliContext = {
     cwd,
     config,
+    globalDir: join(homedir(), '.uas'),
     out: (line) => process.stdout.write(line + '\n'),
     err: (line) => process.stderr.write(line + '\n'),
   };
