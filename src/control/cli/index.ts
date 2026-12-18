@@ -36,6 +36,7 @@ import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { mcpCommand } from './commands/mcp.js';
 import { workCommand } from './commands/work.js';
+import { notifyCommand } from './commands/notify.js';
 import { sessionCommand } from './commands/session.js';
 import { feedbackCommand } from './commands/feedback.js';
 import { welcomeCommand } from './commands/welcome.js';
@@ -218,6 +219,7 @@ export function createCli(): UasCli {
     .register(memoryCommand)
     .register(statusCommand)
     .register(workCommand)
+    .register(notifyCommand)
     .register(sessionCommand)
     .register(feedbackCommand)
     .register(welcomeCommand)

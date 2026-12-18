@@ -104,7 +104,7 @@
 | ----------------- | ------------------------------------ | ---------- | ----------------------------------- | ------ | ------------------------------------------------- |
 | Config system | `config/` | IF-001 | `src/infrastructure/config/` | ✅ | `tests/unit/config.test.ts` |
 | Observability | `scripts/observability-readiness.js` | IF-002 | `src/infrastructure/observability/` | ✅ | `tests/unit/observability/*.test.ts` + `tests/integration/observability.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
-| Notifications | — | IF-004 | `src/infrastructure/notifications/` | ⬜ | `tests/unit/infrastructure/notifications.test.ts` |
+| Notifications | — | IF-004 | `src/infrastructure/notifications/` | ✅ | `tests/unit/infrastructure/notifications.test.ts` |
 | Distributed infra | — | IF-005 | `src/infrastructure/distributed/index.ts` + `uas worker` | ✅ | `tests/integration/infra.test.ts` |
 | Environment | — | IF-006 | `src/infrastructure/environment/index.ts` + `uas env` | ✅ | `tests/integration/infra.test.ts` |
 | Resource cost | — | IF-008 | `src/infrastructure/resource-cost/` | ✅ | `tests/unit/resource-cost.test.ts` + `tests/integration/resource-cost.test.ts` + `tests/integration/security-wiring.test.ts` (runtime) |
@@ -199,12 +199,12 @@
 | Runtime & Providers | 17 | 17 | 0 | 0 | 0 | 0 |
 | Ecosystem & Import | 12 | 12 | 0 | 0 | 0 | 0 |
 | Security & Governance | 11 | 11 | 0 | 0 | 0 | 0 |
-| Infrastructure | 7 | 6 | 0 | 0 | 1 | 0 |
+| Infrastructure | 7 | 7 | 0 | 0 | 0 | 0 |
 | Interoperability | 11 | 11 | 0 | 0 | 0 | 0 |
 | Control Center | 11 | 11 | 0 | 0 | 0 | 0 |
 | Evaluation | 5 | 0 | 0 | 0 | 5 | 0 |
 | Software Engineering | 7 | 7 | 0 | 0 | 0 | 0 |
 | Intelligence (beyond ECC) | 10 | 9 | 0 | 0 | 1 | 0 |
-| **Total** | **103** | **96** | **0** | **0** | **7** | **0** |
+| **Total** | **103** | **97** | **0** | **0** | **6** | **0** |
 
 > **Note**: This matrix is the living parity tracker. As each UAS requirement is implemented and tested, the corresponding row is updated. The CI pipeline enforces that no row is marked ✅ without a passing test in the `Test` column.
