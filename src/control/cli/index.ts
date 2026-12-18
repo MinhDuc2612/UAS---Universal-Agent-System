@@ -28,6 +28,7 @@ import { compatCommand } from './commands/compat.js';
 import { eccCommand } from './commands/ecc.js';
 import { pluginsCommand } from './commands/plugins.js';
 import { capabilityCommand } from './commands/capability.js';
+import { newCommand, schemaCommand } from './commands/devtools.js';
 import { authCommand } from './commands/auth.js';
 import { providerCommand } from './commands/provider.js';
 import type { TokenStore } from '../../security/token-store.js';
@@ -228,6 +229,8 @@ export function createCli(): UasCli {
     .register(eccCommand)
     .register(pluginsCommand)
     .register(capabilityCommand)
+    .register(schemaCommand)
+    .register(newCommand)
     .register(authCommand)
     .register(providerCommand)
     .register(doctorCommand)

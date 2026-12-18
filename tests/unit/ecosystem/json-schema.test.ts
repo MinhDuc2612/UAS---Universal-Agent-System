@@ -75,9 +75,16 @@ describe('validateJson', () => {
 describe('unknownKeywords', () => {
   it('finds keywords the checker does not know, at any depth; notes are fine', () => {
     expect(unknownKeywords({ title: 't', $schema: 's', properties: { a: { type: 'string' } } })).toEqual([]);
-    expect(unknownKeywords({ properties: { a: { exclusiveMinimum: 1 } }, anyOf: [{ dependencies: {} }] })).toEqual([
-      'exclusiveMinimum',
+    expect(unknownKeywords({ properties: { a: { multipleOf: 2 } }, anyOf: [{ dependencies: {} }] })).toEqual([
+      'multipleOf',
       'dependencies',
     ]);
+  });
+
+  it('exclusiveMinimum / exclusiveMaximum (zod writes them for positive numbers)', () => {
+    const schema = { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 10 };
+    expect(validateJson(schema, 5)).toEqual([]);
+    expect(validateJson(schema, 0)).not.toEqual([]);
+    expect(validateJson(schema, 10)).not.toEqual([]);
   });
 });
