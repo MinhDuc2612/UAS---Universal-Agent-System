@@ -9,6 +9,8 @@ export default tseslint.config(
       'reference/**',
       'dashboard/node_modules/**',
       'dashboard/dist/**',
+      'desktop/target/**',
+      'desktop/gen/**',
       'scripts/**',
       '.remember/**',
     ],
