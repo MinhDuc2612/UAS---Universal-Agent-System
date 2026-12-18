@@ -137,7 +137,9 @@ function ruleMatches(rule: PermissionRule, op: Operation): boolean {
   // grant.
   if (rule.actions && rule.actions.length > 0 && (op.action === undefined || !rule.actions.includes(op.action)))
     return false;
-  if (rule.match !== undefined && !matchGlob(rule.match, normalizeTarget(op.target))) return false;
+  // A URL is not a file path: path clean-up would turn `https://` into `https:/`.
+  const target = op.kind === 'network' ? op.target : normalizeTarget(op.target);
+  if (rule.match !== undefined && !matchGlob(rule.match, target)) return false;
   // A classification-scoped rule matches only ops whose level is known and listed.
   if (rule.classification && rule.classification.length > 0) {
     if (op.classification === undefined || !rule.classification.includes(op.classification)) return false;

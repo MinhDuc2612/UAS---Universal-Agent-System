@@ -48,6 +48,8 @@ export interface ToolContext {
    * on one file (e.g. `.env`) would not stop `grep` from reading it.
    */
   canRead?: (relPath: string) => boolean;
+  /** Per-request network check for tools that fetch more than their own target (browser). */
+  canReach?: (url: string) => boolean;
   /** The run's abort signal (kill switch, cancel): long tools stop when it fires. */
   signal?: AbortSignal;
 }
@@ -360,6 +362,7 @@ export class ToolExecutor {
       root: resolve(options.root),
       sandbox: options.sandbox,
       canRead: (rel) => this.permissions.isAllowed({ kind: 'file', target: rel, action: 'read' }),
+      canReach: (url) => this.permissions.isAllowed({ kind: 'network', target: url, action: 'browse' }),
     };
     this.approver = options.approver;
     this.tools = new Map();
