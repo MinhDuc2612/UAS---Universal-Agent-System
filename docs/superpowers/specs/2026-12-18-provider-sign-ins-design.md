@@ -116,7 +116,7 @@ Each part gets its own spec, plan, and build. Part 1 below.
 **Code changes to the sign-in core** (`src/intelligence/providers/subscription.ts`):
 - `OAuthClient` gets: `callbackPath` (default `/callback`), `callbackHost` (default `127.0.0.1`), `extraParams` (added to the authorize URL and the token form, e.g. `resource`), `registration: 'dynamic'` (ChatGPT).
 - The PKCE callback also returns any `client_id` it receives.
-- Keychain records: `chatgpt` holds the token set; `chatgpt:client` holds `{ clientId, hostId }`.
+- Keychain records: `chatgpt` holds the token set; `chatgpt-client` holds `{ clientId, hostId }` (keychain ids allow only `a-z0-9_-`, so no colon). The token set also keeps the issued `clientId`, so refresh and revoke need no second read.
 
 **Requests: new Responses adapter** (`src/intelligence/providers/openai-responses.ts`):
 - `POST https://api.openai.com/v1/responses`, `Authorization: Bearer <token>`, body always has `store: false`, `stream: true`.
@@ -163,7 +163,7 @@ Error messages keep the HTTP status, the error code, and the `x-request-id`. The
 
 - Tokens and keys never go to `config.json`, logs, API responses, or the audit log. Auth objects hide secrets in `toJSON` and `inspect`, as `SubscriptionAuth` does now.
 - OAuth calls (authorize, token, refresh, revoke, key exchange) go to the provider's auth host directly, not through DLP; they carry secrets by design. This matches the current refresh path.
-- The callback server listens on loopback only, checks `state`, and closes after one request or 5 minutes.
+- The callback server listens on loopback only, checks `state`, and closes after one request or 5 minutes. Exception: the OpenRouter key exchange sends no `state` (OpenRouter's docs do not echo it); PKCE binds the code to the sign-in.
 
 ### 6. Tests
 
