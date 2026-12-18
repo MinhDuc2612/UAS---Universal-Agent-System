@@ -411,6 +411,21 @@ export class ToolExecutor {
     }
     return tool.execute(input, signal !== undefined ? { ...this.ctx, signal } : this.ctx);
   }
+
+  /**
+   * RT-013 dry run: a call that only reads files runs as normal. Any other
+   * call is checked against the policy and described, not run.
+   */
+  async dryRun(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    const op = this.tools.get(name)?.operation(input);
+    if (op === undefined || (op.kind === 'file' && op.action === 'read')) return this.execute(name, input, signal);
+    const decision = this.permissions.evaluate(op);
+    if (decision.decision === 'deny') {
+      return { ok: false, output: '', error: `Denied by policy: ${decision.reason}` };
+    }
+    const ask = decision.decision === 'approval-required' ? ', after approval' : '';
+    return { ok: true, output: `dry run: not run. It would ${op.action ?? 'use'} ${op.kind} ${op.target}${ask}.` };
+  }
 }
 
 /**
