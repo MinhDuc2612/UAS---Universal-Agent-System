@@ -51,6 +51,7 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  vi.unstubAllEnvs();
 });
 
 function config(extra: Partial<UasConfig>): UasConfig {
@@ -62,9 +63,10 @@ describe('provider routing never leaks local work to the cloud', () => {
     const cloud = await fakeProvider(404, { error: { message: 'no such model' } });
     const local = await fakeProvider(200, OLLAMA_OK);
     servers.push(cloud.server, local.server);
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-fake');
     const router = buildProviderRouter(
       config({
-        providers: { anthropic: { apiKey: 'sk-fake', baseUrl: cloud.url }, ollama: { baseUrl: local.url } },
+        providers: { anthropic: { enabled: true, baseUrl: cloud.url }, ollama: { enabled: true, baseUrl: local.url } },
       })
     );
 
@@ -79,9 +81,10 @@ describe('provider routing never leaks local work to the cloud', () => {
     const cloud = await fakeProvider(200, {});
     const local = await fakeProvider(500, { error: 'ollama crashed' });
     servers.push(cloud.server, local.server);
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-fake');
     const router = buildProviderRouter(
       config({
-        providers: { anthropic: { apiKey: 'sk-fake', baseUrl: cloud.url }, ollama: { baseUrl: local.url } },
+        providers: { anthropic: { enabled: true, baseUrl: cloud.url }, ollama: { enabled: true, baseUrl: local.url } },
       })
     );
     await expect(router.chat(ask('qwen3:27b'))).rejects.toBeDefined();
@@ -97,9 +100,10 @@ describe('provider routing never leaks local work to the cloud', () => {
       usage: { input_tokens: 1, output_tokens: 1 },
     });
     servers.push(cloud.server);
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-fake');
     const router = buildProviderRouter(
       config({
-        providers: { anthropic: { apiKey: 'sk-fake', baseUrl: cloud.url } },
+        providers: { anthropic: { enabled: true, baseUrl: cloud.url } },
         defaultModel: 'claude-sonnet-4-5',
         prices: { 'claude-sonnet-4-5': { inputPerMTokens: 3, outputPerMTokens: 15 } },
       })
@@ -119,11 +123,12 @@ describe('a custom provider may offer a fixed list of models', () => {
       usage: { prompt_tokens: 1, completion_tokens: 1 },
     });
     servers.push(endpoint.server);
+    vi.stubEnv('UAS_NIM_API_KEY', 'k');
     const router = buildProviderRouter(
       config({
         providers: {
-          nim: { baseUrl: endpoint.url, apiKey: 'k', models: ['a-1', 'b-2'] },
-          ollama: { baseUrl: endpoint.url },
+          nim: { enabled: true, baseUrl: endpoint.url, models: ['a-1', 'b-2'] },
+          ollama: { enabled: true, baseUrl: endpoint.url },
         },
         routes: [
           { match: 'a-1', provider: 'nim' },

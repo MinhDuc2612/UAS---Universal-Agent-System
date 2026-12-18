@@ -2150,6 +2150,43 @@ button.grow[aria-current='true'] {
   overflow-wrap: anywhere;
 }
 
+.provider-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.provider-setting-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.provider-actions,
+.provider-key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.provider-key-form {
+  grid-column: 1 / -1;
+}
+
+.provider-key-form input {
+  flex: 1 1 220px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: 13px var(--font-mono);
+}
+
 /* English text (dir=auto) in an Arabic page keeps the column's side; its
    ellipsis still cuts the end, not the start. */
 [dir='rtl'] .grow [dir='auto'] {

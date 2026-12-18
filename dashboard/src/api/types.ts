@@ -99,6 +99,40 @@ export interface ProviderSaveResult {
   restartRequired: boolean;
 }
 
+export type ProviderCredential = 'shell' | 'envFile' | 'login' | 'none' | 'not-needed';
+export interface ProviderRow {
+  id: UasId;
+  name: string;
+  kind: 'api' | 'local' | 'custom' | 'plan';
+  enabled: boolean;
+  locked: boolean;
+  credential: ProviderCredential;
+  keyEnv?: string;
+  baseUrl?: string;
+  note?: string;
+}
+
+export interface SettingsInfo {
+  providers: readonly ProviderRow[];
+  defaultModel: string | null;
+  spendingLimit: { perTaskUsd?: number };
+}
+
+export interface SubscriptionStatus {
+  state: 'pending' | 'signed-in' | 'signed-out' | 'error';
+  userCode?: string;
+  verificationUrl?: string;
+  expiresAt?: number;
+  error?: string;
+}
+
+export interface OllamaPullStatus {
+  state: 'downloading' | 'done' | 'error';
+  received: number;
+  total?: number;
+  error?: string;
+}
+
 export interface DoctorCheck {
   name: string;
   ok: boolean;

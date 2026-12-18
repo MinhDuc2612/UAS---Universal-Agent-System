@@ -12,7 +12,7 @@
  */
 import type { UasId } from '../providers/interface.js';
 import { defaultFetch, readJson, type FetchFn } from '../providers/http.js';
-import type { HubModel, InferenceConfig, ModelEngine } from './types.js';
+import type { DownloadProgress, HubModel, InferenceConfig, ModelEngine } from './types.js';
 
 export const OLLAMA_DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
 
@@ -77,6 +77,49 @@ export class OllamaEngine implements ModelEngine {
   /** Unload a model (no-op when not loaded). */
   async unload(id: UasId): Promise<void> {
     await this.post(`${this.baseUrl}/api/generate`, { model: id, keep_alive: 0, stream: false });
+  }
+
+  /** Download a model with Ollama's NDJSON progress stream. */
+  async pull(
+    id: UasId,
+    options: { onProgress?: (progress: DownloadProgress) => void; signal?: AbortSignal } = {}
+  ): Promise<void> {
+    const res = await this.fetch(`${this.baseUrl}/api/pull`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: id, stream: true }),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    if (!res.ok) throw new Error(`Ollama pull ${id} → HTTP ${res.status}`);
+    if (res.body === null) throw new Error('Ollama pull returned no progress stream');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let succeeded = false;
+    let received = 0;
+    const consume = (line: string): void => {
+      if (line.trim() === '') return;
+      const event = JSON.parse(line) as { status?: string; error?: string; completed?: number; total?: number };
+      if (typeof event.error === 'string') throw new Error(event.error);
+      if (event.completed !== undefined) received = event.completed;
+      options.onProgress?.({
+        received,
+        ...(event.total !== undefined ? { total: event.total } : {}),
+        done: event.status === 'success',
+      });
+      if (event.status === 'success') succeeded = true;
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) consume(line);
+    }
+    buffer += decoder.decode();
+    if (buffer !== '') consume(buffer);
+    if (!succeeded) throw new Error(`Ollama pull ${id} ended before success`);
   }
 
   /** Live loaded-model state from the engine. */

@@ -75,7 +75,7 @@ describe('CC-010 a11y: keyboard and screen reader', () => {
         pages += 1;
       }
     }
-    expect(pages).toBe(13); // the 12 old pages + Settings › General
+    expect(pages).toBe(14); // the 12 old pages + Settings › General + Settings › Providers
     expect(problems).toEqual([]);
   });
 });

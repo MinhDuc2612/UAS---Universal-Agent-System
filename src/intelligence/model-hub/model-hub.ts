@@ -168,6 +168,15 @@ export class ModelHub {
     await this.engine.unload(id);
   }
 
+  /** Download into an engine that supports pulls (Ollama). */
+  async pull(
+    id: UasId,
+    options: { onProgress?: (progress: DownloadProgress) => void; signal?: AbortSignal } = {}
+  ): Promise<void> {
+    if (this.engine?.pull === undefined) throw new Error('This engine does not support model downloads');
+    await this.engine.pull(id, options);
+  }
+
   // ── LMH-009: serve local models (OpenAI-compatible endpoint) ─────────────
   /**
    * The base URL that serves local models over an OpenAI-compatible endpoint

@@ -77,7 +77,7 @@ test('Esc closes the session panel', async ({ page, request }) => {
     .first()
     .click();
   const panel = page.getByRole('complementary', { name: 'Session detail' });
-  await expect(panel.getByText('e2e esc check')).toBeVisible();
+  await expect(panel.getByText('e2e esc check').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
 });

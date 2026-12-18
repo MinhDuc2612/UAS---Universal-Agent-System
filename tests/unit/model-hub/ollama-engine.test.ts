@@ -85,4 +85,21 @@ describe('OllamaEngine (LMH-006)', () => {
     const engine = new OllamaEngine({ fetch });
     await expect(engine.list()).rejects.toThrow(/HTTP 404/);
   });
+
+  it('pull() reads NDJSON progress through success', async () => {
+    const body = [
+      '{"status":"pulling manifest"}',
+      '{"status":"downloading","completed":50,"total":100}',
+      '{"status":"downloading","completed":100,"total":100}',
+      '{"status":"success"}',
+    ].join('\n');
+    const { fetch, calls } = mockFetch([new Response(body, { status: 200 })]);
+    const engine = new OllamaEngine({ fetch });
+    const progress: Array<{ received: number; total?: number; done: boolean }> = [];
+    await engine.pull('qwen3:8b', { onProgress: (event) => progress.push(event) });
+    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/api/pull');
+    expect(callBody(calls[0]!)).toEqual({ model: 'qwen3:8b', stream: true });
+    expect(progress.at(-1)).toMatchObject({ received: 100, done: true });
+    expect(progress.some((event) => event.received === 100 && event.total === 100)).toBe(true);
+  });
 });

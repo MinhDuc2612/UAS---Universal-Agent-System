@@ -10,6 +10,7 @@ import {
 } from '../infrastructure/config/index.js';
 import { apiRoot } from '../intelligence/providers/openai.js';
 import { defaultFetch, type FetchFn } from '../intelligence/providers/http.js';
+import { providerKey } from './provider-switches.js';
 
 const providerId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'use lowercase letters, digits, _ and -');
 const apiKey = z.string().min(1).max(16_384).optional();
@@ -40,7 +41,7 @@ interface SetupOptions {
 }
 
 const BUILT_INS = new Set(['anthropic', 'openai', 'ollama', 'gemini']);
-const envName = (id: string): string => `UAS_PROVIDER_${id.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_API_KEY`;
+const envName = (id: string): string => `UAS_${id.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_API_KEY`;
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
@@ -49,10 +50,11 @@ export async function discoverProviderModels(
   input: ProviderTestInput,
   options: SetupOptions
 ): Promise<readonly string[]> {
-  const configured = record(loadConfig({ globalDir: options.configDir, cwd: options.cwd }).providers[input.providerId]);
+  const config = loadConfig({ globalDir: options.configDir, cwd: options.cwd });
+  const configured = record(config.providers[input.providerId]);
   const baseUrl = input.baseUrl ?? (configured?.['baseUrl'] as string | undefined);
   if (baseUrl === undefined) throw new Error('Enter the provider endpoint.');
-  const key = input.apiKey ?? (configured?.['apiKey'] as string | undefined);
+  const key = input.apiKey ?? providerKey(config, input.providerId);
   const fetch = options.fetch ?? defaultFetch;
   const res = await fetch(`${apiRoot(secureUrl.parse(baseUrl))}/v1/models`, {
     ...(key !== undefined ? { headers: { authorization: `Bearer ${key}` } } : {}),
@@ -103,6 +105,7 @@ export function saveProviderModels(input: ProviderSaveInput, options: SetupOptio
     ...existing,
     baseUrl: secureUrl.parse(baseUrl),
     models,
+    ...(input.newProvider === true ? { enabled: true } : {}),
     ...(input.name !== undefined ? { name: input.name } : {}),
   };
   if (input.apiKey !== undefined) {

@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { parseEnvFile, writeEnvValue as writeEnvValueAtPath } from './env-file.js';
 
 /** HTTPS, or HTTP only to this machine (tokens must not cross the network in clear text). */
 export const secureUrl = z
@@ -70,6 +71,8 @@ export const UasConfigSchema = z.object({
       })
     )
     .default([]),
+  /** Optional local per-task spending cap; absent means unlimited. */
+  spendingLimit: z.object({ perTaskUsd: z.number().nonnegative().optional() }).default({}),
   /** Model prices, USD per 1M tokens (cost tracking + budgets). Unpriced models cost 0. */
   prices: z
     .record(
@@ -363,59 +366,17 @@ export function readGlobalConfig(globalDir: string): Record<string, unknown> {
   return readJsonFile(join(globalDir, 'config.json')) ?? {};
 }
 
-/** Read `NAME=value` pairs without letting the file override the shell. */
 function readEnvFile(path: string): Record<string, string> {
-  let raw: string;
   try {
-    raw = readFileSync(path, 'utf8');
+    return Object.fromEntries(parseEnvFile(readFileSync(path, 'utf8')));
   } catch {
     return {};
   }
-  const out: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (match === null) continue;
-    let value = match[2]!.trim();
-    if (value.startsWith('"')) {
-      try {
-        value = JSON.parse(value) as string;
-      } catch {
-        // Keep the literal value; the config's consumer validates what it needs.
-      }
-    } else if (value.startsWith("'") && value.endsWith("'")) {
-      value = value.slice(1, -1);
-    }
-    out[match[1]!] = value;
-  }
-  return out;
 }
 
-/** Set one provider key in `<globalDir>/.env`, preserving every other line. */
+/** Backward-compatible provider-setup writer. New code uses env-file directly. */
 export function writeEnvValue(globalDir: string, name: string, value: string): void {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new ConfigError(`Invalid environment variable name: ${name}`);
-  const path = join(globalDir, '.env');
-  let raw = '';
-  try {
-    raw = readFileSync(path, 'utf8');
-  } catch {
-    // A new file is fine.
-  }
-  const entry = `${name}=${JSON.stringify(value)}`;
-  const lines = raw === '' ? [] : raw.split(/\r?\n/);
-  let replaced = false;
-  const next = lines.map((line) => {
-    if (!new RegExp(`^\\s*(?:export\\s+)?${name}=`).test(line)) return line;
-    replaced = true;
-    return entry;
-  });
-  if (!replaced) {
-    while (next.at(-1) === '') next.pop();
-    next.push(entry);
-  }
-  mkdirSync(globalDir, { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${next.join('\n')}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  writeEnvValueAtPath(join(globalDir, '.env'), name, value);
 }
 
 /** Keys a project's own `.uas/config.json` may set (see file header). */
@@ -486,7 +447,7 @@ export function loadConfig(options: LoadConfigOptions = {}): UasConfig {
     for (const provider of Object.values(configuredProviders)) {
       if (!isPlainObject(provider)) continue;
       const variable = provider['apiKeyEnv'];
-      if (typeof variable === 'string' && env[variable] !== undefined) provider['apiKey'] = env[variable];
+      if (typeof variable === 'string' && env[variable] !== undefined) provider['apiKeyRuntime'] = env[variable];
     }
   }
 

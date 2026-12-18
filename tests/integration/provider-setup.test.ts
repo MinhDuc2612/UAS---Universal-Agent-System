@@ -95,7 +95,7 @@ describe('dashboard provider setup', () => {
     expect(json).not.toContain('fake-provider-secret');
     expect(JSON.parse(json)).toMatchObject({
       defaultModel: 'a-1',
-      providers: { nim: { name: 'UAS', apiKeyEnv: 'UAS_PROVIDER_NIM_API_KEY', models: ['a-1'] } },
+      providers: { nim: { name: 'UAS', enabled: true, apiKeyEnv: 'UAS_NIM_API_KEY', models: ['a-1'] } },
       routes: [{ match: 'a-1', provider: 'nim' }],
     });
     expect(readFileSync(join(configDir, '.env'), 'utf8')).toContain('fake-provider-secret');
@@ -111,11 +111,11 @@ describe('dashboard provider setup', () => {
     expect(added.status).toBe(200);
     expect(await added.json()).toMatchObject({ models: ['a-1', 'b-2'] });
     const restarted = loadConfig({ cwd: root, globalDir: configDir, env: {} });
-    expect(restarted.providers['nim']).toMatchObject({ apiKey: 'fake-provider-secret', models: ['a-1', 'b-2'] });
+    expect(restarted.providers['nim']).toMatchObject({ apiKeyRuntime: 'fake-provider-secret', models: ['a-1', 'b-2'] });
     expect(
-      loadConfig({ cwd: root, globalDir: configDir, env: { UAS_PROVIDER_NIM_API_KEY: 'shell-wins' } }).providers['nim']
+      loadConfig({ cwd: root, globalDir: configDir, env: { UAS_NIM_API_KEY: 'shell-wins' } }).providers['nim']
     ).toMatchObject({
-      apiKey: 'shell-wins',
+      apiKeyRuntime: 'shell-wins',
     });
   });
 });

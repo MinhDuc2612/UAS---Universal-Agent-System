@@ -120,6 +120,11 @@ export interface ModelEngine {
   load(id: UasId, config?: InferenceConfig): Promise<void>;
   /** Unload a model (no-op when not loaded). */
   unload(id: UasId): Promise<void>;
+  /** Download a model into the engine, when supported (Ollama `/api/pull`). */
+  pull?(
+    id: UasId,
+    options?: { onProgress?: (progress: DownloadProgress) => void; signal?: AbortSignal }
+  ): Promise<void>;
   /** Live loaded-model state from the engine (e.g. Ollama `/api/ps`). */
   status(): Promise<readonly HubModel[]>;
   /**

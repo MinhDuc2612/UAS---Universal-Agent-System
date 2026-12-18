@@ -30,6 +30,7 @@ import { TaskLifecycle } from './task-lifecycle.js';
 import { AgentLoop, type AgentResult, type InferenceEngine, type IterationInfo } from './agent-loop.js';
 import { MemoryVault } from './memory/vault.js';
 import { AgentStore } from './agents.js';
+import { isProviderOn, providerKey } from './provider-switches.js';
 import type { PermissionRule } from '../security/permissions.js';
 import { AuditLog, defaultAuditDir } from '../security/audit-log.js';
 import { createPolicyEngine, PolicyFileSchema, type PolicyEngine } from '../security/policy-engine.js';
@@ -484,6 +485,8 @@ export const runContext = new AsyncLocalStorage<{
   readonly actor?: string;
   readonly tenant?: string;
   readonly role?: Role;
+  readonly costAtStart?: number;
+  readonly perTaskUsd?: number;
 }>();
 
 /**
@@ -502,6 +505,10 @@ function withBudget(provider: InferenceEngine, policy: PolicyEngine, byActor?: S
     async chat(request) {
       const check = policy.checkResource({ calls: 1 });
       if (!check.allowed) throw new Error(`Budget limit reached (policy.json): ${check.reasons.join('; ')}`);
+      const budget = runContext.getStore();
+      if (budget?.perTaskUsd !== undefined && spent() - (budget.costAtStart ?? 0) >= budget.perTaskUsd) {
+        throw new Error(`Task spending limit of $${budget.perTaskUsd} reached. Increase it in Settings.`);
+      }
       const response = await provider.chat(request);
       const total = spent();
       policy.consumeResource({
@@ -576,7 +583,7 @@ export interface PlanEntry {
 export function subscriptionPlans(config: UasConfig): PlanEntry[] {
   const reserved = new Set([
     ...BUILTIN_PROVIDERS,
-    ...Object.keys(config.providers),
+    ...Object.keys(config.providers).filter((id) => providerEndpoint(config, id) !== undefined),
     ...BUILTIN_SUBSCRIPTIONS.map((a) => a.id),
   ]);
   const configured = Object.entries(config.subscriptions).map(([id, c]): PlanEntry => {
@@ -622,7 +629,9 @@ export interface PlanOptions {
 }
 
 export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOptions: PlanOptions = {}): ModelRouter {
+  const on = (id: string): boolean => isProviderOn(config, id);
   const router = new ModelRouter({
+    strict: true,
     rules: [
       ...config.routes.map((route) => ({
         match: toMatcher(route.match),
@@ -632,27 +641,27 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
       { match: /^claude-[^:]*$/, provider: 'anthropic' },
       { match: /^(gpt-(?!oss)|o\d|chatgpt-)[^:]*$/, provider: 'openai' },
       { match: /^gemini-[^:]*$/, provider: 'gemini' },
-      { match: /^/, provider: 'ollama' },
+      ...(on('ollama') ? [{ match: /^/, provider: 'ollama' }] : []),
     ],
     prices: config.prices,
     ...(config.defaultModel !== undefined ? { defaultModel: config.defaultModel } : {}),
   });
   const providers = config.providers as Record<string, Record<string, unknown>>;
-  const anthropic = providers['anthropic'] ?? {};
-  const anthropicKey = (anthropic['apiKey'] as string | undefined) ?? process.env.ANTHROPIC_API_KEY;
+  const anthropicKey = on('anthropic') ? providerKey(config, 'anthropic') : undefined;
   const anthropicUrl = providerEndpoint(config, 'anthropic') ?? ANTHROPIC_URL;
-  const openai = providers['openai'] ?? {};
-  const openaiKey = (openai['apiKey'] as string | undefined) ?? process.env.OPENAI_API_KEY;
+  const openaiKey = on('openai') ? providerKey(config, 'openai') : undefined;
   const openaiUrl = providerEndpoint(config, 'openai') ?? OPENAI_URL;
+  const ollamaOn = on('ollama');
   const ollamaUrl = providerEndpoint(config, 'ollama') ?? OLLAMA_URL;
-  const gemini = providers['gemini'] ?? {};
-  const geminiKey = (gemini['apiKey'] as string | undefined) ?? process.env.GEMINI_API_KEY;
+  const geminiKey = on('gemini') ? providerKey(config, 'gemini') : undefined;
   const geminiUrl = providerEndpoint(config, 'gemini') ?? GEMINI_URL;
-  // Any other provider id in config is a user custom endpoint (IN-006).
-  const customEndpoints = Object.entries(providers).filter(([id]) => !BUILTIN_PROVIDERS.has(id));
-  // IN-015: plans whose terms gate is open and that have an endpoint.
+  // Only enabled custom endpoints; an enabled-only entry can be a plan switch.
+  const customEndpoints = Object.entries(providers).filter(
+    ([id]) => !BUILTIN_PROVIDERS.has(id) && on(id) && providerEndpoint(config, id) !== undefined
+  );
+  // Plans also need an explicit switch and a usable official sign-in.
   const plans = subscriptionPlans(config).filter(
-    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined
+    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined && on(p.adapter.id)
   );
 
   // Model calls may go only to the endpoints of the providers set up here (the
@@ -670,7 +679,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
           .map(([id]) => providerEndpoint(config, id))
           .filter((u): u is string => typeof u === 'string'),
         ...plans.map((p) => p.endpoint?.baseUrl ?? ''),
-        ollamaUrl,
+        ...(ollamaOn ? [ollamaUrl] : []),
       ],
       ...(audit !== undefined ? { audit } : {}),
     }),
@@ -692,7 +701,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
   for (const [id, cfg] of customEndpoints) {
     const baseUrl = providerEndpoint(config, id);
     if (baseUrl === undefined) continue;
-    const apiKey = cfg['apiKey'] as string | undefined;
+    const apiKey = providerKey(config, id);
     const modelMap = cfg['modelMap'] as Partial<Record<UasId, UasId>> | undefined;
     const models = cfg['models'] as readonly UasId[] | undefined;
     router.register(
@@ -725,9 +734,8 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
         : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
     router.register(new SubscriptionProvider(inner, auth, new PlanQuota(endpoint.quota)));
   }
-  // Ollama is local-first and needs no key; register it by default so local
-  // models are always available.
-  router.register(new OllamaAdapter({ baseUrl: ollamaUrl, fetch }));
+  // Ollama is local and needs no key, but still requires an explicit switch.
+  if (ollamaOn) router.register(new OllamaAdapter({ baseUrl: ollamaUrl, fetch }));
 
   return router;
 }
@@ -1074,6 +1082,10 @@ export function createRuntime(options: RuntimeOptions): UasRuntime {
     let result: AgentResult;
     try {
       const ctx = {
+        costAtStart: options.provider instanceof ModelRouter ? options.provider.totalCostUsd() : 0,
+        ...(activeConfig.spendingLimit.perTaskUsd !== undefined
+          ? { perTaskUsd: activeConfig.spendingLimit.perTaskUsd }
+          : {}),
         ...(runOptions.actor !== undefined ? { actor: runOptions.actor } : {}),
         ...(runOptions.tenant !== undefined ? { tenant: runOptions.tenant } : {}),
         ...(runOptions.role !== undefined ? { role: runOptions.role } : {}),
