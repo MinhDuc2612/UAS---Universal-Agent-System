@@ -102,6 +102,8 @@ export class AuditLog {
   private readonly entries: AuditEntry[];
   private readonly listeners = new Set<(entry: AuditEntry) => void>();
   private seq: number;
+  /** The file ends in a half line (a crash or power loss mid-write). */
+  private torn = false;
 
   constructor(options: AuditLogOptions = {}) {
     this.actor = options.actor;
@@ -143,7 +145,9 @@ export class AuditLog {
     };
     this.entries.push(recorded);
     ensureLocalDir(dirname(this.filePath));
-    appendFileSync(this.filePath, `${JSON.stringify(recorded)}\n`, 'utf8');
+    // After a torn last line, start a new line, else this entry is glued to it and lost.
+    appendFileSync(this.filePath, `${this.torn ? '\n' : ''}${JSON.stringify(recorded)}\n`, 'utf8');
+    this.torn = false;
     // Listeners (SG-015 alerts, IF-013 SIEM) see the entry after it is on disk.
     // A failing listener must never stop the audit trail.
     for (const listener of this.listeners) {
@@ -209,6 +213,7 @@ export class AuditLog {
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     writeFileSync(tmp, keep.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
     renameSync(tmp, this.filePath);
+    this.torn = false;
     this.entries.splice(0, this.entries.length, ...keep);
     return removed;
   }
@@ -216,17 +221,8 @@ export class AuditLog {
   private load(): AuditEntry[] {
     if (!existsSync(this.filePath)) return [];
     const raw = readFileSync(this.filePath, 'utf8');
-    const out: AuditEntry[] = [];
-    for (const line of raw.split('\n')) {
-      const trimmed = line.trim();
-      if (trimmed === '') continue;
-      try {
-        out.push(JSON.parse(trimmed) as AuditEntry);
-      } catch {
-        // A malformed line must not break the whole log.
-      }
-    }
-    return out;
+    this.torn = raw !== '' && !raw.endsWith('\n');
+    return readAuditLog(this.filePath);
   }
 }
 

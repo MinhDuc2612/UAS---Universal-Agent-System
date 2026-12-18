@@ -46,6 +46,7 @@ import { adminCommand, secretsCommand } from './commands/admin.js';
 import {
   classifyCommand,
   killCommand,
+  incidentCommand,
   licenseScanCommand,
   policyCommand,
   reportCommand,
@@ -240,6 +241,7 @@ export function createCli(): UasCli {
     .register(adminCommand)
     .register(secretsCommand)
     .register(killCommand)
+    .register(incidentCommand)
     .register(classifyCommand)
     .register(policyCommand)
     .register(reportCommand)
