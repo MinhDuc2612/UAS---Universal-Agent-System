@@ -214,6 +214,8 @@
   "providersView.loading": "Loading providers…",
   "providersView.credentialShell": "Key from your shell",
   "providersView.credentialEnvFile": "Key saved in ~/.uas/.env",
+  "providersView.credentialKeychain": "Ключ із входу (звʼязка ключів)",
+  "providersView.groupCustom": "Власні кінцеві точки",
   "providersView.signedIn": "Signed in",
   "providersView.noKeyNeeded": "No key needed",
   "providersView.noKey": "No key",

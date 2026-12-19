@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { api } from '../api/client';
 import type { OllamaPullStatus, ProviderRow, SettingsInfo, SubscriptionStatus } from '../api/types';
 import { errText, usePoll } from '../hooks/usePoll';
@@ -7,10 +7,21 @@ import { useT } from '../i18n';
 function credential(row: ProviderRow, t: ReturnType<typeof useT>): string {
   if (row.credential === 'shell') return t('providersView.credentialShell');
   if (row.credential === 'envFile') return t('providersView.credentialEnvFile');
+  if (row.credential === 'keychain') return t('providersView.credentialKeychain');
   if (row.credential === 'login') return t('providersView.signedIn');
   if (row.credential === 'not-needed') return t('providersView.noKeyNeeded');
   return t('providersView.noKey');
 }
+
+/** Company names are brands: the same in every language. */
+const GROUP_NAMES: Readonly<Record<string, string>> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  google: 'Google',
+  github: 'GitHub',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+};
 
 /** Settings › Providers: explicit switches, keys, local downloads and official plan sign-in. */
 export function ProvidersView() {
@@ -106,8 +117,8 @@ export function ProvidersView() {
   async function signOut(row: ProviderRow): Promise<void> {
     setBusy(row.id);
     try {
-      await api.signOutPlan(row.id);
-      setAuth((old) => ({ ...old, [row.id]: { state: 'signed-out' } }));
+      const next = await api.signOutPlan(row.id);
+      setAuth((old) => ({ ...old, [row.id]: next }));
       refresh();
     } catch (e) {
       setError(errText(e));
@@ -179,86 +190,100 @@ export function ProvidersView() {
         {info === null ? (
           <p className="line empty">{t('providersView.loading')}</p>
         ) : (
-          info.providers.map((row) => {
+          info.providers.map((row, i) => {
             const status = auth[row.id];
+            const signsIn = (row.way === 'plan' || row.way === 'key-sign-in') && !row.locked;
+            const newGroup = i === 0 || info.providers[i - 1]?.group !== row.group;
             return (
-              <div className="provider-setting" key={row.id}>
-                <div className="provider-setting-main">
-                  <b>{row.name}</b>
-                  <span className="dim small">{credential(row, t)}</span>
-                  {row.note !== undefined && <span className="faint small">{row.note}</span>}
-                </div>
-                <div className="provider-actions">
-                  {row.kind !== 'plan' && row.keyEnv !== undefined && (
-                    <>
-                      <button
-                        className="link-btn"
-                        onClick={() => {
-                          setKeyFor(keyFor === row.id ? '' : row.id);
-                          setKeyResult('');
-                        }}
-                      >
-                        {t('providersView.setKey')}
-                      </button>
-                      {(row.credential === 'shell' || row.credential === 'envFile') && (
-                        <button className="link-btn" onClick={() => void api.deleteProviderKey(row.id).then(refresh)}>
-                          {t('providersView.removeKey')}
+              <Fragment key={row.id}>
+                {newGroup && (
+                  <h3 className="provider-group">{GROUP_NAMES[row.group] ?? t('providersView.groupCustom')}</h3>
+                )}
+                <div className="provider-setting">
+                  <div className="provider-setting-main">
+                    <b>{row.name}</b>
+                    <span className="dim small">{credential(row, t)}</span>
+                    {row.note !== undefined && <span className="faint small">{row.note}</span>}
+                  </div>
+                  <div className="provider-actions">
+                    {row.kind !== 'plan' && row.keyEnv !== undefined && row.credential !== 'keychain' && (
+                      <>
+                        <button
+                          className="link-btn"
+                          onClick={() => {
+                            setKeyFor(keyFor === row.id ? '' : row.id);
+                            setKeyResult('');
+                          }}
+                        >
+                          {t('providersView.setKey')}
                         </button>
-                      )}
-                    </>
-                  )}
-                  {row.kind === 'plan' && !row.locked && row.credential !== 'login' && (
+                        {(row.credential === 'shell' || row.credential === 'envFile') && (
+                          <button className="link-btn" onClick={() => void api.deleteProviderKey(row.id).then(refresh)}>
+                            {t('providersView.removeKey')}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {signsIn && row.credential === 'none' && (
+                      <button
+                        className="link-btn acc"
+                        disabled={busy === row.id || status?.state === 'pending'}
+                        onClick={() => void signIn(row)}
+                      >
+                        {status?.state === 'pending' ? t('providersView.pending') : t('providersView.signIn')}
+                      </button>
+                    )}
+                    {(row.credential === 'login' || row.credential === 'keychain') && (
+                      <button className="link-btn" disabled={busy === row.id} onClick={() => void signOut(row)}>
+                        {t('providersView.signOut')}
+                      </button>
+                    )}
                     <button
-                      className="link-btn acc"
-                      disabled={busy === row.id || status?.state === 'pending'}
-                      onClick={() => void signIn(row)}
+                      className="row-btn"
+                      role="switch"
+                      aria-checked={row.enabled}
+                      aria-label={`${row.enabled ? t('providersView.turnOff') : t('providersView.turnOn')} ${row.name}`}
+                      disabled={busy === row.id || (row.kind === 'plan' && row.locked)}
+                      onClick={() => void toggle(row)}
                     >
-                      {status?.state === 'pending' ? t('providersView.pending') : t('providersView.signIn')}
-                    </button>
-                  )}
-                  {row.kind === 'plan' && row.credential === 'login' && (
-                    <button className="link-btn" disabled={busy === row.id} onClick={() => void signOut(row)}>
-                      {t('providersView.signOut')}
-                    </button>
-                  )}
-                  <button
-                    className="row-btn"
-                    role="switch"
-                    aria-checked={row.enabled}
-                    aria-label={`${row.enabled ? t('providersView.turnOff') : t('providersView.turnOn')} ${row.name}`}
-                    disabled={busy === row.id || (row.kind === 'plan' && row.locked)}
-                    onClick={() => void toggle(row)}
-                  >
-                    {row.enabled ? t('providersView.on') : t('providersView.off')}
-                  </button>
-                </div>
-                {keyFor === row.id && (
-                  <div className="provider-key-form">
-                    <input
-                      aria-label={t('providersView.keyFor', { name: row.name })}
-                      type="password"
-                      dir="ltr"
-                      autoComplete="off"
-                      value={key}
-                      placeholder={row.keyEnv}
-                      onChange={(e) => setKey(e.target.value)}
-                    />
-                    <button className="btn" disabled={key === '' || busy === row.id} onClick={() => void saveKey(row)}>
-                      {t('providersView.saveKey')}
+                      {row.enabled ? t('providersView.on') : t('providersView.off')}
                     </button>
                   </div>
-                )}
-                {keyFor === row.id && keyResult !== '' && <p className="line small">{keyResult}</p>}
-                {status?.state === 'pending' && status.verificationUrl !== undefined && (
-                  <p className="line small">
-                    {status.userCode !== undefined && <strong className="mono">{status.userCode} · </strong>}
-                    <a className="acc" href={status.verificationUrl} target="_blank" rel="noreferrer noopener">
-                      {t('providersView.openSignIn')}
-                    </a>
-                  </p>
-                )}
-                {status?.state === 'error' && <p className="line error">{status.error}</p>}
-              </div>
+                  {keyFor === row.id && (
+                    <div className="provider-key-form">
+                      <input
+                        aria-label={t('providersView.keyFor', { name: row.name })}
+                        type="password"
+                        dir="ltr"
+                        autoComplete="off"
+                        value={key}
+                        placeholder={row.keyEnv}
+                        onChange={(e) => setKey(e.target.value)}
+                      />
+                      <button
+                        className="btn"
+                        disabled={key === '' || busy === row.id}
+                        onClick={() => void saveKey(row)}
+                      >
+                        {t('providersView.saveKey')}
+                      </button>
+                    </div>
+                  )}
+                  {keyFor === row.id && keyResult !== '' && <p className="line small">{keyResult}</p>}
+                  {status?.state === 'pending' && status.verificationUrl !== undefined && (
+                    <p className="line small">
+                      {status.userCode !== undefined && <strong className="mono">{status.userCode} · </strong>}
+                      <a className="acc" href={status.verificationUrl} target="_blank" rel="noreferrer noopener">
+                        {t('providersView.openSignIn')}
+                      </a>
+                    </p>
+                  )}
+                  {status?.state === 'signed-out' && status.note !== undefined && (
+                    <p className="line small">{status.note}</p>
+                  )}
+                  {status?.state === 'error' && <p className="line error">{status.error}</p>}
+                </div>
+              </Fragment>
             );
           })
         )}

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProvidersView } from './ProvidersView';
 import type { SettingsInfo } from '../api/types';
 
@@ -8,17 +8,37 @@ const BASE: SettingsInfo = {
   defaultModel: null,
   spendingLimit: {},
   providers: [
-    { id: 'ollama', name: 'Ollama (local)', kind: 'local', enabled: false, locked: false, credential: 'not-needed' },
+    {
+      id: 'ollama',
+      name: 'Ollama (local)',
+      group: 'ollama',
+      way: 'local',
+      kind: 'local',
+      enabled: false,
+      locked: false,
+      credential: 'not-needed',
+    },
     {
       id: 'claude',
       name: 'Claude plan (Pro/Max)',
+      group: 'anthropic',
+      way: 'plan',
       kind: 'plan',
       enabled: false,
       locked: true,
       credential: 'none',
       note: "Anthropic's terms do not allow other apps to use Claude plan sign-in. Use an Anthropic API key instead.",
     },
-    { id: 'testplan', name: 'Test plan', kind: 'plan', enabled: false, locked: false, credential: 'none' },
+    {
+      id: 'testplan',
+      name: 'Test plan',
+      group: 'custom',
+      way: 'plan',
+      kind: 'plan',
+      enabled: false,
+      locked: false,
+      credential: 'none',
+    },
   ],
 };
 
@@ -54,7 +74,9 @@ function mockApi(info: SettingsInfo, onCall?: (method: string, url: string) => v
         planSignedIn = true;
         return new Promise((resolve) => setTimeout(() => resolve(Response.json({ state: 'signed-in' })), 1500));
       }
-      if (url.endsWith('/sign-in') && method === 'DELETE') return Response.json({ state: 'signed-out' });
+      if (url.endsWith('/sign-in') && method === 'DELETE') {
+        return Response.json({ state: 'signed-out', note: 'To cancel it, go to https://openrouter.ai/keys' });
+      }
       return Response.json({ ok: true });
     })
   );
@@ -88,5 +110,50 @@ describe('ProvidersView', () => {
       'https://auth.example/activate'
     );
     expect(await screen.findByText('Signed in', {}, { timeout: 2500 })).toBeInTheDocument();
+  });
+
+  const openrouter = (credential: 'none' | 'keychain'): SettingsInfo => ({
+    ...BASE,
+    providers: [
+      BASE.providers[1]!, // Claude (anthropic)
+      {
+        id: 'openrouter',
+        name: 'OpenRouter',
+        group: 'openrouter',
+        way: 'key-sign-in',
+        kind: 'api',
+        enabled: false,
+        locked: false,
+        credential,
+        keyEnv: 'OPENROUTER_API_KEY',
+      },
+      BASE.providers[0]!, // Ollama
+      BASE.providers[2]!, // Test plan (custom)
+    ],
+  });
+  const row = (name: string): HTMLElement =>
+    screen.getByText(name, { selector: 'b' }).closest('.provider-setting') as HTMLElement;
+
+  it('groups rows by company; OpenRouter without a key offers both a key and sign-in', async () => {
+    mockApi(openrouter('none'));
+    render(<ProvidersView />);
+    expect(await screen.findByRole('heading', { name: 'OpenRouter' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Anthropic',
+      'OpenRouter',
+      'Ollama',
+      'Custom endpoints',
+    ]);
+    expect(within(row('OpenRouter')).getByRole('button', { name: 'Set key' })).toBeInTheDocument();
+    expect(within(row('OpenRouter')).getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('OpenRouter with a key from sign-in: shows the keychain, signs out, shows where to cancel the key', async () => {
+    mockApi(openrouter('keychain'));
+    render(<ProvidersView />);
+    expect(await screen.findByText('Key from sign-in (keychain)')).toBeInTheDocument();
+    expect(within(row('OpenRouter')).queryByRole('button', { name: 'Set key' })).toBeNull();
+    fireEvent.click(within(row('OpenRouter')).getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByText(/openrouter\.ai\/keys/)).toBeInTheDocument();
   });
 });
