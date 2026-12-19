@@ -35,7 +35,8 @@ Planned next: Hugging Face, GitHub Models, and key presets (xAI, Kimi, Mistral, 
 
 1. Sign in: `uas auth login chatgpt`, or **Settings › Providers › ChatGPT plan › Sign in**. Your browser opens OpenAI's page.
 2. Turn it on: `uas provider on chatgpt`.
-3. Use a model name with the `chatgpt/` prefix, for example `uas run --model chatgpt/gpt-5.5 "explain this repo"`.
+3. Use a model name with the `chatgpt/` prefix, for example `uas run --model chatgpt/gpt-6.2-sol "explain this repo"`.
+   OpenAI retires plan models over time. If you get "model is not supported when using Codex with a ChatGPT account", pick a current model from <https://learn.chatgpt.com/docs/models>.
 
 - Use counts against your ChatGPT plan, not money. When the plan limit is reached, UAS stops and links to <https://chatgpt.com/settings/usage>. It does not switch to another provider by itself.
 - On the first sign-in, UAS registers itself with OpenAI. It keeps the app ID OpenAI gives it in the keychain (`chatgpt-client`) and uses it again next time.
