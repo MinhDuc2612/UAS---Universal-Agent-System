@@ -107,6 +107,10 @@ function modelListRequest(id: string, key: string, baseUrl: string): { url: stri
       headers: new ApiKeyAuth(key, 'x-goog-api-key').headers(),
     };
   }
+  if (id === 'openrouter') {
+    // The model list is public, so ask about the key itself.
+    return { url: `${apiRoot(baseUrl)}/v1/key`, headers: new ApiKeyAuth(key).headers() };
+  }
   return { url: `${apiRoot(baseUrl)}/v1/models`, headers: new ApiKeyAuth(key).headers() };
 }
 

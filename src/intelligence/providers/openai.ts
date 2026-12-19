@@ -53,6 +53,8 @@ export interface OpenAIOptions {
   fetch?: FetchFn;
   /** Time limit for one chat call, ms. Defaults to `DEFAULT_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /** Ask for token usage in streams (`stream_options.include_usage`) so cost counting works. */
+  streamUsage?: boolean;
 }
 
 /** A known OpenAI model id (offline capability table). */
@@ -95,7 +97,7 @@ interface OpenAIChatResponse {
 interface OpenAIStreamChunk {
   id: string;
   model: string;
-  choices: Array<{
+  choices?: Array<{
     delta: {
       role?: string;
       content?: string;
@@ -103,6 +105,7 @@ interface OpenAIStreamChunk {
     };
     finish_reason: string | null;
   }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
 }
 
 interface OpenAIModelsResponse {
@@ -117,6 +120,7 @@ export class OpenAIAdapter implements ProviderAdapter {
   private readonly modelMap: Partial<Record<UasId, UasId>>;
   private readonly fetch: FetchFn;
   private readonly timeoutMs: number;
+  private readonly streamUsage: boolean;
   /** Offline cache of discovered models (lets listModels work without network). */
   private modelCache: readonly ModelInfo[] = knownModels('openai', KNOWN_OPENAI_MODELS);
 
@@ -126,6 +130,7 @@ export class OpenAIAdapter implements ProviderAdapter {
     this.modelMap = options.modelMap ?? {};
     this.fetch = options.fetch ?? defaultFetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.streamUsage = options.streamUsage ?? false;
   }
 
   /** Seed the offline model cache (e.g. from a prior discovery). */
@@ -215,7 +220,11 @@ export class OpenAIAdapter implements ProviderAdapter {
       } catch {
         continue;
       }
-      const choice = chunk.choices[0];
+      if (chunk.usage) {
+        usage.inputTokens = chunk.usage.prompt_tokens ?? 0;
+        usage.outputTokens = chunk.usage.completion_tokens ?? 0;
+      }
+      const choice = chunk.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta;
       if (delta.content) {
@@ -262,6 +271,7 @@ export class OpenAIAdapter implements ProviderAdapter {
       messages: request.messages.map((m) => this.toOpenAIMessage(m)),
       stream,
     };
+    if (stream && this.streamUsage) body.stream_options = { include_usage: true };
     if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
     if (request.temperature !== undefined) body.temperature = request.temperature;
     if (request.stopSequences && request.stopSequences.length > 0) body.stop = request.stopSequences;

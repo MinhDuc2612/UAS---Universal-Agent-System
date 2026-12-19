@@ -131,6 +131,8 @@ export interface ProviderAdapter {
    * quota, not money, so the router records $0. Default: metered.
    */
   readonly billing?: 'metered' | 'flat';
+  /** Price per 1M tokens for a model, when the provider publishes it (OpenRouter). Config `prices` win. */
+  price?(model: UasId): { readonly inputPerMTokens: number; readonly outputPerMTokens: number } | undefined;
   /**
    * List models exposed by this provider. May hit the network for
    * discovery; local-first adapters (Ollama) must also work offline.

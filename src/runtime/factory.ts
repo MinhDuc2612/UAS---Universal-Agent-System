@@ -45,6 +45,7 @@ import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai
 import { OpenAIResponsesAdapter } from '../intelligence/providers/openai-responses.js';
 import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
 import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini.js';
+import { OPENROUTER_URL, OpenRouterAdapter } from '../intelligence/providers/openrouter.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
 import { KillSwitch } from '../security/kill-switch.js';
@@ -556,10 +557,11 @@ const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   openai: OPENAI_URL,
   ollama: OLLAMA_URL,
   gemini: GEMINI_URL,
+  openrouter: OPENROUTER_URL,
 };
 
 /** Provider ids handled by a dedicated adapter (not a user custom endpoint). */
-const BUILTIN_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'ollama', 'gemini']);
+const BUILTIN_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'ollama', 'gemini', 'openrouter']);
 
 /** The endpoint a provider talks to: its `baseUrl` in config, else the built-in default (unknown id → undefined). */
 export function providerEndpoint(config: UasConfig, id: string): string | undefined {
@@ -666,8 +668,10 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
   const plans = subscriptionPlans(config).filter(
     (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined && on(p.adapter.id)
   );
+  const openrouterOn = on('openrouter');
+  const openrouterUrl = providerEndpoint(config, 'openrouter') ?? OPENROUTER_URL;
   // `<id>/<model>` goes to that provider (only the ones that are on).
-  const prefixed = plans.map((p) => p.adapter.id);
+  const prefixed = [...plans.map((p) => p.adapter.id), ...(openrouterOn ? ['openrouter'] : [])];
   const router = new ModelRouter({
     strict: true,
     rules: [
@@ -710,6 +714,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
         ...(anthropicKey !== undefined ? [anthropicUrl] : []),
         ...(openaiKey !== undefined ? [openaiUrl] : []),
         ...(geminiKey !== undefined ? [geminiUrl] : []),
+        ...(openrouterOn ? [openrouterUrl] : []),
         ...customEndpoints
           .map(([id]) => providerEndpoint(config, id))
           .filter((u): u is string => typeof u === 'string'),
@@ -769,6 +774,18 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
           ? new OpenAIResponsesAdapter({ auth, baseUrl: endpoint.baseUrl, fetch })
           : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
     router.register(new SubscriptionProvider(inner, auth, new PlanQuota(endpoint.quota)));
+  }
+  // OpenRouter: the key is looked up on each call (shell/.env first, then the keychain).
+  if (openrouterOn) {
+    router.register(
+      new OpenRouterAdapter({
+        key: async () =>
+          providerKey(config, 'openrouter') ??
+          (await tokenStore.get('openrouter').catch(() => undefined))?.accessToken,
+        baseUrl: openrouterUrl,
+        fetch,
+      })
+    );
   }
   // Ollama is local and needs no key, but still requires an explicit switch.
   if (ollamaOn) router.register(new OllamaAdapter({ baseUrl: ollamaUrl, fetch }));
