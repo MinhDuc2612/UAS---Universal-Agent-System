@@ -1,49 +1,64 @@
-# Provider plan sign-in
+# Provider sign-in
 
-UAS uses official OAuth flows and the OS keychain. It never drives Claude Code or Codex, scrapes browser sessions, or reuses another application's tokens. A locked plan cannot be enabled by editing the dashboard or config.
+UAS uses official sign-in flows and the OS keychain. It never drives Claude Code or Codex, scrapes browser sessions, or reuses another app's tokens. A locked way cannot be turned on from the dashboard or config.
+
+Every provider shows every way to add it. A way that is not allowed still shows, locked, with a note. Signing in never turns a provider on: turn it on after you sign in (`uas provider on <id>` or the switch in **Settings › Providers**).
+
+## Ways to add a provider
+
+| Way | What you do | Cost |
+| --- | --- | --- |
+| `key` | Paste an API key in **Settings › Providers** (saved in `~/.uas/.env`, mode 0600) or set it in your shell | Counted per token |
+| `plan` | Sign in with a paid plan. Tokens go to the OS keychain | Your plan's limits |
+| `key-sign-in` | Sign in. The provider gives UAS an API key | Counted per token |
+| `local` | Nothing. Runs on this machine | Free |
+| `custom` | Give a URL (OpenAI or Anthropic format) and a key | Counted per token |
 
 ## Current support
 
-| Plan | State | What is needed before UAS can offer it |
+| Provider | Way | State |
 | --- | --- | --- |
-| Claude | Locked by Anthropic's terms | No third-party plan sign-in. Use an Anthropic API key. |
-| ChatGPT (Codex) | Locked until an OpenAI client is registered | Register an OAuth client or implement OpenAI's open-source dynamic registration flow. |
-| Gemini Ultra | Locked until Google approves UAS | Apply and be accepted into Google's coding-app partner pilot. |
-| GitHub Copilot | Locked until UAS registers and wires the SDK | Create a GitHub OAuth App and integrate the official Copilot SDK. |
+| Anthropic | `key` | Works |
+| Anthropic | `plan` (Claude Pro/Max) | Locked: Anthropic's terms do not allow other apps. Use a key. |
+| OpenAI | `key` | Works |
+| OpenAI | `plan` (ChatGPT Plus/Pro, "Sign in with ChatGPT") | Works. See below. |
+| Google | `key` (Gemini API) | Works |
+| Google | `plan` (Gemini) | Locked: Google allows only approved coding-app partners. Use a key. |
+| GitHub | `plan` (Copilot) | Locked: needs the official Copilot SDK. Planned. |
+| OpenRouter | `key` and `key-sign-in` | Works. See below. |
+| Ollama | `local` | Works |
+| Any OpenAI- or Anthropic-format server | `custom` | Works |
 
-Custom subscriptions with `terms: "allowed"` already work from **Settings › Providers**. Signing in does not turn the plan on; enable it separately after sign-in.
+Planned next: Hugging Face, GitHub Models, and key presets (xAI, Kimi, Mistral, DeepSeek, MiniMax, Z.ai, Qwen). After that: cloud sign-in (Azure OpenAI, Vertex AI, Bedrock).
 
-## OpenAI: register Sign in with ChatGPT
+## ChatGPT plan
 
-Official guides:
+1. Sign in: `uas auth login chatgpt`, or **Settings › Providers › ChatGPT plan › Sign in**. Your browser opens OpenAI's page.
+2. Turn it on: `uas provider on chatgpt`.
+3. Use a model name with the `chatgpt/` prefix, for example `uas run --model chatgpt/gpt-5.5 "explain this repo"`.
 
-- [Request a client ID](https://developers.openai.com/siwc/request-client-id)
-- [Open-source registration and sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- Use counts against your ChatGPT plan, not money. When the plan limit is reached, UAS stops and links to <https://chatgpt.com/settings/usage>. It does not switch to another provider by itself.
+- On the first sign-in, UAS registers itself with OpenAI. It keeps the app ID OpenAI gives it in the keychain (`chatgpt-client`) and uses it again next time.
+- Sign out: `uas auth logout chatgpt`. UAS cancels the sign-in at OpenAI and deletes the tokens.
+- If sign-in fails with `invalid_client`, OpenAI may want to approve UAS first ([request a client ID](https://developers.openai.com/siwc/request-client-id)). Please report it.
 
-For a registered OpenAI client:
+## OpenRouter
 
-1. In the OpenAI Platform dashboard, select your organization and open **OAuth apps**. If it is missing, ask an organization owner for access.
-2. Select **Register app** and enter each exact callback URL for review. UAS desktop sign-in uses a loopback callback; do not replace it with a different host or path during the same attempt.
-3. Test with accounts that belong to the organization. Wait for approval if OpenAI requests changes.
-4. When the production client says **Ready to publish**, publish it so people outside the organization can sign in.
-5. Add the client to a custom `subscriptions` entry with its OAuth endpoints, then sign in and enable the plan.
+One provider, two ways:
 
-OpenAI also documents an open-source dynamic-registration flow. UAS has not implemented that flow yet; a static registered client is currently required. Do not use `dynamic_agent_client` as though it were an issued client ID.
+- **Key:** paste it in **Settings › Providers › OpenRouter › Set key**, or set `OPENROUTER_API_KEY` in your shell.
+- **Sign in:** `uas auth login openrouter`. OpenRouter makes a key named "UAS", and UAS saves it in the OS keychain. Add `--save-to env` to save it in `~/.uas/.env` instead.
 
-## Google: apply for the coding-app pilot
+UAS uses the shell or `.env` key first, then the keychain key. It keeps one copy only.
 
-Official guides:
+Turn it on with `uas provider on openrouter`. Model names start with `openrouter/`, for example `openrouter/anthropic/claude-sonnet-4.5`. UAS counts cost from OpenRouter's prices, so spending limits work.
 
-- [Use Google AI Ultra in eligible coding agents](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)
-- [Connect with Gemini interest form](https://aistudio.google.com/docs/google-ai-ultra-coding-app-interest)
+Sign out with `uas auth logout openrouter`. This deletes the keychain copy. The key still works at OpenRouter until you cancel it at <https://openrouter.ai/keys>.
 
-Google currently allows plan sign-in only through approved coding-app partners. Apply for the pilot and wait for Google's partner terms and integration guide. UAS is not an approved partner. Do not reuse an Antigravity login or unofficial proxy; a Gemini API key remains the supported alternative.
+## Google: Gemini plan
 
-## GitHub: use the official Copilot SDK
+Google allows plan sign-in only through approved coding-app partners ([details](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)). UAS is not an approved partner. Do not reuse an Antigravity login or an unofficial proxy. Use a Gemini API key.
 
-Official guides:
+## GitHub: Copilot
 
-- [GitHub OAuth setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/github-oauth)
-- [Copilot authentication](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/authenticate)
-
-Create a GitHub OAuth App (or GitHub App), use its exact callback URL, and integrate the official Copilot SDK. UAS has not completed that SDK integration. Do not reuse VS Code's OAuth identity or undocumented Copilot endpoints.
+Copilot sign-in needs a GitHub OAuth App and the official Copilot SDK ([setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/github-oauth)). The SDK runs its own agent with its own tools, so UAS will decide how to use it in a later part. Do not reuse VS Code's OAuth identity or undocumented Copilot endpoints.
