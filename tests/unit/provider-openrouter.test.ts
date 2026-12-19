@@ -57,6 +57,33 @@ describe('OpenRouter provider', () => {
     expect(JSON.stringify(openrouter)).not.toContain('sk-or-1');
   });
 
+  it('a base URL that ends in /v1 still fetches /api/v1/models and counts cost', async () => {
+    const { fetch, calls } = mockFetch([models(), completion()]);
+    const openrouter = new OpenRouterAdapter({
+      key: async () => 'sk-or-1',
+      fetch,
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
+    const router = new ModelRouter({ rules: [{ match: 'openrouter/', provider: 'openrouter' }] }).register(openrouter);
+    await router.chat(ask(SONNET));
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://openrouter.ai/api/v1/models',
+      'https://openrouter.ai/api/v1/chat/completions',
+    ]);
+    expect(router.costs[0]?.costUsd).toBeGreaterThan(0);
+  });
+
+  it('an empty price string is no price, not free', async () => {
+    const { fetch } = mockFetch([
+      jsonResponse({
+        data: [{ id: 'vendor/blank', pricing: { prompt: '', completion: '' } }],
+      }),
+    ]);
+    const openrouter = new OpenRouterAdapter({ key: async () => 'sk-or-1', fetch });
+    await openrouter.listModels();
+    expect(openrouter.price('openrouter/vendor/blank')).toBeUndefined();
+  });
+
   it('asks for usage in streams and counts it', async () => {
     const { fetch, calls } = mockFetch([
       models(),

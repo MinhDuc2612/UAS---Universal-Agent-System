@@ -18,7 +18,7 @@ import type {
   StreamEvent,
   UasId,
 } from './interface.js';
-import { OpenAIAdapter } from './openai.js';
+import { apiRoot, OpenAIAdapter } from './openai.js';
 import { bareModel, withPrefix } from './prefix.js';
 
 export const OPENROUTER_URL = 'https://openrouter.ai/api';
@@ -76,7 +76,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
 
   constructor(options: OpenRouterOptions) {
     this.key = options.key;
-    this.baseUrl = (options.baseUrl ?? OPENROUTER_URL).replace(/\/+$/, '');
+    this.baseUrl = apiRoot(options.baseUrl ?? OPENROUTER_URL);
     this.fetch = options.fetch ?? defaultFetch;
     this.inner = new OpenAIAdapter({ auth: this.auth, baseUrl: this.baseUrl, fetch: this.fetch, streamUsage: true });
   }
@@ -120,10 +120,10 @@ export class OpenRouterAdapter implements ProviderAdapter {
         ...(m.context_length !== undefined ? { maxContextTokens: m.context_length } : {}),
       }));
       for (const m of data.data ?? []) {
-        const input = Number(m.pricing?.prompt);
-        const output = Number(m.pricing?.completion);
-        // A negative price means "decided per request" (openrouter/auto): not guessed.
-        if (input >= 0 && output >= 0)
+        const input = m.pricing?.prompt === '' ? NaN : Number(m.pricing?.prompt);
+        const output = m.pricing?.completion === '' ? NaN : Number(m.pricing?.completion);
+        // A negative, empty or missing price means "no fixed price" (openrouter/auto): not guessed.
+        if (Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0)
           this.prices.set(m.id, { inputPerMTokens: input * 1e6, outputPerMTokens: output * 1e6 });
       }
     })().catch(() => {
