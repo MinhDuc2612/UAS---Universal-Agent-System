@@ -1273,6 +1273,7 @@ export class UasApiServer {
       const key = body['key'];
       if (typeof key !== 'string' || key === '') return sendJson(res, 400, { error: '`key` is required' });
       writeEnvValue(envPath, name, key);
+      await this.subscriptions.dropKeyCopy(config, id); // one copy only (D2)
       updateSavedProvider(this.configDir, id, { apiKey: undefined, apiKeyEnv: name });
       this.runtime.audit.record({ action: 'provider.key.set', target: id, outcome: 'ok' });
       this.reloadSettings();

@@ -77,6 +77,12 @@ export class SubscriptionSessions {
     return (await this.status(id)).state === 'signed-in';
   }
 
+  /** D2: a key saved by hand replaces a sign-in key, so the keychain copy of a key grant goes. */
+  async dropKeyCopy(config: UasConfig, id: string): Promise<void> {
+    const adapter = subscriptionPlans(config).find((entry) => entry.adapter.id === id)?.adapter;
+    if (adapter?.grant === 'key') await this.store.delete(id).catch(() => undefined);
+  }
+
   async status(id: string): Promise<SubscriptionStatus> {
     const current = this.statuses.get(id);
     if (current !== undefined) return current;
