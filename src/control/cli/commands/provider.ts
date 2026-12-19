@@ -20,10 +20,14 @@ export const providerCommand: Command = {
       signedIn: async (planId) => (await store.get(planId).catch(() => undefined)) !== undefined,
     });
     if (action === 'list') {
+      let group = '';
       for (const row of rows) {
+        if (row.group !== group) {
+          group = row.group;
+          ctx.out(`${group}:`);
+        }
         const state = row.enabled ? 'on' : 'off';
-        const detail = row.note ?? row.credential;
-        ctx.out(`${row.id.padEnd(14)} ${state.padEnd(4)} ${detail}`);
+        ctx.out(`  ${row.id.padEnd(14)} ${state.padEnd(4)} ${row.way.padEnd(12)} ${row.note ?? row.credential}`);
       }
       return 0;
     }
