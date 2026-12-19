@@ -16,6 +16,8 @@ export interface SubscriptionStatus {
   readonly verificationUrl?: string;
   readonly expiresAt?: number;
   readonly error?: string;
+  /** After sign-out: what the user may still need to do (e.g. cancel a key at the provider). */
+  readonly note?: string;
 }
 
 interface Pending {
@@ -95,7 +97,10 @@ export class SubscriptionSessions {
       }
       await this.store.delete(id);
       this.audit?.record({ action: 'token.revoke', target: id, outcome: 'ok' });
-      this.statuses.set(id, { state: 'signed-out' });
+      this.statuses.set(id, {
+        state: 'signed-out',
+        ...(adapter?.signOutNote !== undefined ? { note: adapter.signOutNote } : {}),
+      });
     } catch (err) {
       this.statuses.set(id, { state: 'error', error: err instanceof Error ? err.message : String(err) });
     }

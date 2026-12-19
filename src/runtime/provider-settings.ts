@@ -70,6 +70,7 @@ export async function providerRows(
     rows.push(keyRow(config, id, 'custom', env));
   }
   for (const { adapter } of subscriptionPlans(config)) {
+    if (adapter.grant === 'key') continue; // a key from sign-in: shown on its provider's key row
     const reason = disabledReason(adapter);
     const locked = reason !== undefined;
     const enabled = isProviderOn(config, adapter.id);

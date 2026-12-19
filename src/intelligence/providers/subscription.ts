@@ -29,7 +29,7 @@ import { bareModel, withPrefix } from './prefix.js';
 import type { TokenSet, TokenStore } from '../../security/token-store.js';
 
 export type TermsStatus = 'allowed' | 'unconfirmed' | 'forbidden';
-export type SignInMethod = 'device-code' | 'oauth-pkce';
+export type SignInMethod = 'device-code' | 'oauth-pkce' | 'key-exchange';
 
 /** A registered OAuth client of the provider (public client: no secret). */
 export interface OAuthClient {
@@ -67,6 +67,10 @@ export interface SubscriptionAdapter {
   /** Why the terms gate is closed (shown to the user). */
   readonly termsNote: string;
   readonly oauth?: OAuthClient;
+  /** What sign-in gives: `plan` tokens (flat cost, default) or an API `key` (metered, spec D4). */
+  readonly grant?: 'plan' | 'key';
+  /** Shown after sign-out (e.g. where to cancel a key the provider keeps). */
+  readonly signOutNote?: string;
 }
 
 const GEMINI_NOTE =
@@ -118,6 +122,22 @@ export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
     terms: 'allowed',
     termsNote: COPILOT_NOTE,
   },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    method: 'key-exchange',
+    grant: 'key',
+    terms: 'allowed',
+    termsNote: 'OpenRouter lets any app get an API key by sign-in. Use is billed to your OpenRouter credits.',
+    signOutNote: 'The key still works at OpenRouter. To cancel it, go to https://openrouter.ai/keys',
+    oauth: {
+      clientId: 'uas', // not sent: OpenRouter needs no app registration
+      authorizeUrl: 'https://openrouter.ai/auth',
+      tokenUrl: 'https://openrouter.ai/api/v1/auth/keys',
+      callbackHost: 'localhost', // OpenRouter allows any localhost port; the server listens on 127.0.0.1
+      extraParams: { key_label: 'UAS' },
+    },
+  },
 ];
 
 /** Why the adapter cannot be used, or undefined when it can. */
@@ -125,7 +145,7 @@ export function disabledReason(adapter: SubscriptionAdapter): string | undefined
   if (adapter.terms !== 'allowed') return `disabled (terms ${adapter.terms}): ${adapter.termsNote}`;
   if (adapter.oauth === undefined) return 'disabled: no OAuth client is set up';
   if (adapter.method === 'device-code' && adapter.oauth.deviceUrl === undefined) return 'disabled: needs "deviceUrl"';
-  if (adapter.method === 'oauth-pkce' && adapter.oauth.authorizeUrl === undefined) {
+  if (adapter.method !== 'device-code' && adapter.oauth.authorizeUrl === undefined) {
     return 'disabled: needs "authorizeUrl"';
   }
   return undefined;
@@ -428,6 +448,41 @@ async function signInDynamic(adapter: SubscriptionAdapter, oauth: OAuthClient, d
   }
 }
 
+/**
+ * Key exchange (OpenRouter): the browser sign-in gives a code, the code gives an API key.
+ * No `state`: OpenRouter's docs do not show it, and PKCE already binds the code to this sign-in.
+ */
+export async function signInKeyExchange(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
+  const fetch = deps.fetch ?? defaultFetch;
+  const authorizeUrl = oauth.authorizeUrl;
+  if (authorizeUrl === undefined) throw new Error('key-exchange sign-in needs "authorizeUrl"');
+  const verifier = base64url(randomBytes(32));
+  const challenge = base64url(createHash('sha256').update(verifier).digest());
+  const { query } = await waitForRedirect(oauth, undefined, deps, (redirectUri) => {
+    const url = new URL(authorizeUrl);
+    const params = {
+      callback_url: redirectUri,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      ...oauth.extraParams,
+    };
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+    return url.toString();
+  });
+  const res = await fetch(oauth.tokenUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ code: query.get('code'), code_verifier: verifier, code_challenge_method: 'S256' }),
+    ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { key?: unknown; error?: { message?: unknown } };
+  if (!res.ok || typeof body.key !== 'string') {
+    const why = typeof body.error?.message === 'string' ? body.error.message : 'no key in the answer';
+    throw new OAuthError(`HTTP ${res.status}`, why);
+  }
+  return { accessToken: body.key };
+}
+
 /** Sign in with the adapter's method. Refuses a disabled adapter. */
 export function signIn(adapter: SubscriptionAdapter, deps: SignInDeps = {}): Promise<TokenSet> {
   const reason = disabledReason(adapter);
@@ -436,6 +491,7 @@ export function signIn(adapter: SubscriptionAdapter, deps: SignInDeps = {}): Pro
     return Promise.reject(new Error(`${adapter.name}: ${reason ?? 'disabled'}`));
   }
   if (adapter.method === 'device-code') return signInDeviceCode(oauth, deps);
+  if (adapter.method === 'key-exchange') return signInKeyExchange(oauth, deps);
   return oauth.registration === 'dynamic' ? signInDynamic(adapter, oauth, deps) : signInPkce(oauth, deps);
 }
 
