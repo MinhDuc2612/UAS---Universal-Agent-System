@@ -325,15 +325,16 @@ function waitForRedirect(
         res.writeHead(404).end();
         return;
       }
-      const ok =
-        url.searchParams.get('code') !== null && (state === undefined || url.searchParams.get('state') === state);
+      const stateOk = state === undefined || url.searchParams.get('state') === state;
+      const ok = url.searchParams.get('code') !== null && stateOk;
       res
         .writeHead(ok ? 200 : 400, { 'content-type': 'text/plain' })
         .end(ok ? 'Signed in to UAS. You can close this tab.' : 'Sign-in failed. You can close this tab.');
       clearTimeout(timer);
       server.close();
       if (ok) resolve({ query: url.searchParams, redirectUri });
-      else reject(new OAuthError(url.searchParams.get('error') ?? 'state_mismatch'));
+      // `error=` is only believed after `state` matched: a stray local request must not abort the sign-in.
+      else reject(new OAuthError(stateOk ? (url.searchParams.get('error') ?? 'state_mismatch') : 'state_mismatch'));
     });
     const timer = setTimeout(
       () => {

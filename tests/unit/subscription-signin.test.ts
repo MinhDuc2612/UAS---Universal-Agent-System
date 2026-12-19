@@ -129,6 +129,20 @@ describe('dynamic registration (Sign in with ChatGPT style)', () => {
     });
   });
 
+  it('a fake error=invalid_client with the wrong state is a bad state and keeps the saved registration', async () => {
+    const store = new MemoryTokenStore();
+    await store.set('dyn-client', { accessToken: 'urn:uuid:x', clientId: 'oaiapp_123' });
+    const { fetch } = mockFetch([]);
+    const openUrl = async (url: string): Promise<void> => {
+      const back = new URL(new URL(url).searchParams.get('redirect_uri')!);
+      back.searchParams.set('error', 'invalid_client');
+      back.searchParams.set('state', 'forged');
+      await globalThis.fetch(back);
+    };
+    await expect(signIn(PLAN, { fetch, store, openUrl, now: () => 0 })).rejects.toThrow('state_mismatch');
+    expect((await store.get('dyn-client'))?.clientId).toBe('oaiapp_123');
+  });
+
   it('a reused refresh token deletes the tokens; a bad client also drops the issued client id', async () => {
     const store = new MemoryTokenStore();
     await store.set('dyn-client', { accessToken: 'urn:uuid:x', clientId: 'oaiapp_123' });
