@@ -462,7 +462,8 @@ async function revocationEndpoint(fetch: FetchFn, discoveryUrl: string): Promise
 export async function revokeTokens(oauth: OAuthClient | undefined, tokens: TokenSet, fetch: FetchFn): Promise<void> {
   if (oauth === undefined) return;
   const url =
-    oauth.revokeUrl ?? (oauth.discoveryUrl !== undefined ? await revocationEndpoint(fetch, oauth.discoveryUrl) : undefined);
+    oauth.revokeUrl ??
+    (oauth.discoveryUrl !== undefined ? await revocationEndpoint(fetch, oauth.discoveryUrl) : undefined);
   if (url === undefined) return;
   const [token, hint] =
     tokens.refreshToken !== undefined ? [tokens.refreshToken, 'refresh_token'] : [tokens.accessToken, 'access_token'];
@@ -512,7 +513,8 @@ export class SubscriptionAuth implements ProviderAuth {
       }
       if (code === 'invalid_client') {
         const registration = await readRegistration(this.store, this.adapter.id).catch(() => undefined);
-        if (registration !== undefined) await saveRegistration(this.store, this.adapter.id, { hostId: registration.hostId });
+        if (registration !== undefined)
+          await saveRegistration(this.store, this.adapter.id, { hostId: registration.hostId });
       }
       const why = err instanceof OAuthError ? err.message : 'refresh failed';
       throw new Error(`${this.adapter.name}: sign-in expired (${why}). Run: uas auth login ${this.adapter.id}`);

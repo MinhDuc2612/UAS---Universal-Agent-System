@@ -780,8 +780,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
     router.register(
       new OpenRouterAdapter({
         key: async () =>
-          providerKey(config, 'openrouter') ??
-          (await tokenStore.get('openrouter').catch(() => undefined))?.accessToken,
+          providerKey(config, 'openrouter') ?? (await tokenStore.get('openrouter').catch(() => undefined))?.accessToken,
         baseUrl: openrouterUrl,
         fetch,
       })

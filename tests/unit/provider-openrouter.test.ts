@@ -27,7 +27,10 @@ const completion = (): Response =>
     choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
     usage: { prompt_tokens: 1000, completion_tokens: 2000 },
   });
-const ask = (model: string): ChatRequest => ({ model, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] });
+const ask = (model: string): ChatRequest => ({
+  model,
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+});
 const SONNET = 'openrouter/anthropic/claude-sonnet-4.5';
 
 afterEach(() => {

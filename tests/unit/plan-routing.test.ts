@@ -6,7 +6,10 @@ import { buildProviderRouter } from '../../src/runtime/factory.js';
 import { MemoryTokenStore } from '../../src/security/token-store.js';
 import { jsonResponse, sseResponse } from './provider-mocks.js';
 
-const ask = (model: string): ChatRequest => ({ model, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] });
+const ask = (model: string): ChatRequest => ({
+  model,
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+});
 const completed = (): Response =>
   sseResponse([
     `data: ${JSON.stringify({ type: 'response.output_text.delta', delta: 'hi' })}`,

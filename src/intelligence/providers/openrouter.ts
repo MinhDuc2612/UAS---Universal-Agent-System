@@ -9,7 +9,15 @@ import { inspect } from 'node:util';
 import type { AuthKind, ProviderAuth } from './auth.js';
 import { detectProfile } from './capabilities.js';
 import { defaultFetch, readJson, type FetchFn } from './http.js';
-import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, ProviderError, StreamEvent, UasId } from './interface.js';
+import type {
+  ChatRequest,
+  ChatResponse,
+  ModelInfo,
+  ProviderAdapter,
+  ProviderError,
+  StreamEvent,
+  UasId,
+} from './interface.js';
 import { OpenAIAdapter } from './openai.js';
 import { bareModel, withPrefix } from './prefix.js';
 
@@ -115,7 +123,8 @@ export class OpenRouterAdapter implements ProviderAdapter {
         const input = Number(m.pricing?.prompt);
         const output = Number(m.pricing?.completion);
         // A negative price means "decided per request" (openrouter/auto): not guessed.
-        if (input >= 0 && output >= 0) this.prices.set(m.id, { inputPerMTokens: input * 1e6, outputPerMTokens: output * 1e6 });
+        if (input >= 0 && output >= 0)
+          this.prices.set(m.id, { inputPerMTokens: input * 1e6, outputPerMTokens: output * 1e6 });
       }
     })().catch(() => {
       this.loaded = undefined; // offline: try again on the next call

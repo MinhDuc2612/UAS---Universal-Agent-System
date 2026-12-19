@@ -7,7 +7,10 @@ import { callBody, jsonResponse, mockFetch, sseResponse } from './provider-mocks
 
 const sse = (...events: Array<Record<string, unknown>>): Response =>
   sseResponse(events.map((e) => `event: ${String(e['type'])}\ndata: ${JSON.stringify(e)}`));
-const COMPLETED = { type: 'response.completed', response: { id: 'resp_1', usage: { input_tokens: 7, output_tokens: 3 } } };
+const COMPLETED = {
+  type: 'response.completed',
+  response: { id: 'resp_1', usage: { input_tokens: 7, output_tokens: 3 } },
+};
 const adapter = (fetch: FetchFn): OpenAIResponsesAdapter =>
   new OpenAIResponsesAdapter({ auth: new ApiKeyAuth('plan-token'), fetch });
 const ask: ChatRequest = { model: 'gpt-5.5', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
@@ -120,7 +123,10 @@ describe('OpenAI Responses adapter (ChatGPT plan)', () => {
         type: 'response.incomplete',
         response: { incomplete_details: { reason: 'max_output_tokens' }, usage: { input_tokens: 1, output_tokens: 2 } },
       })
-    ).toMatchObject({ type: 'done', response: { stopReason: 'maxTokens', usage: { inputTokens: 1, outputTokens: 2 } } });
+    ).toMatchObject({
+      type: 'done',
+      response: { stopReason: 'maxTokens', usage: { inputTokens: 1, outputTokens: 2 } },
+    });
     expect(
       await last({
         type: 'response.failed',

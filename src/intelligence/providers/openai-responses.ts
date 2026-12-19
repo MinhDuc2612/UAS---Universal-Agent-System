@@ -109,7 +109,8 @@ export function toResponsesInput(messages: readonly ChatMessage[]): { instructio
       for (const b of message.content) if (b.type === 'text') system.push(b.text);
     } else if (message.role === 'tool') {
       for (const b of message.content) {
-        if (b.type === 'toolResult') input.push({ type: 'function_call_output', call_id: b.toolCallId, output: b.content });
+        if (b.type === 'toolResult')
+          input.push({ type: 'function_call_output', call_id: b.toolCallId, output: b.content });
       }
     } else if (message.role === 'assistant') {
       const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('');

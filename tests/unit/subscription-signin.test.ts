@@ -97,7 +97,9 @@ describe('dynamic registration (Sign in with ChatGPT style)', () => {
   });
 
   it('refresh: issued client id and resource; the client id stays on rotation', async () => {
-    const { fetch, calls } = mockFetch([jsonResponse({ access_token: 'new', refresh_token: 'rt-new', expires_in: 3600 })]);
+    const { fetch, calls } = mockFetch([
+      jsonResponse({ access_token: 'new', refresh_token: 'rt-new', expires_in: 3600 }),
+    ]);
     const fresh = await refreshTokens(
       OAUTH,
       { accessToken: 'old', refreshToken: 'rt', clientId: 'oaiapp_123' },
