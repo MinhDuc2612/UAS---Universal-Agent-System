@@ -55,6 +55,7 @@ export const authCommand: Command = {
     try {
       if (action === 'login') {
         const tokens = await signIn(plan.adapter, {
+          store,
           showCode: ({ userCode, verificationUri, verificationUriComplete }) =>
             ctx.out(`Open ${verificationUriComplete ?? verificationUri} and enter the code: ${userCode}`),
           openUrl: (url) => {

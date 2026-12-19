@@ -58,8 +58,10 @@ const completion = (text: string) =>
   });
 
 describe('IN-015 terms gate', () => {
-  it('ships every built-in plan disabled, says why, and refuses sign-in', async () => {
-    for (const plan of BUILTIN_SUBSCRIPTIONS) expect(disabledReason(plan)).toBeDefined();
+  it('ships the plans without a usable sign-in disabled, says why, and refuses sign-in', async () => {
+    for (const id of ['claude', 'gemini-plan', 'copilot']) {
+      expect(disabledReason(BUILTIN_SUBSCRIPTIONS.find((p) => p.id === id)!)).toBeDefined();
+    }
     await expect(signIn(BUILTIN_SUBSCRIPTIONS[0]!)).rejects.toThrow(/Claude plan.*disabled/);
   });
 
@@ -313,8 +315,8 @@ describe('IN-015 CLI', () => {
     expect(out.find((l) => l.startsWith('claude'))).toMatch(/disabled \(terms forbidden\)/);
     expect(out.find((l) => l.startsWith('myplan'))).toMatch(/signed in$/);
 
-    expect(await cli.execute('auth', ['login', 'chatgpt'], ctx)).toBe(1);
-    expect(err.at(-1)).toMatch(/ChatGPT plan.*disabled/);
+    expect(await cli.execute('auth', ['login', 'claude'], ctx)).toBe(1);
+    expect(err.at(-1)).toMatch(/Claude plan.*disabled/);
 
     expect(await cli.execute('auth', ['logout', 'myplan'], ctx)).toBe(0); // no revokeUrl: local delete only
     expect(await store.get('myplan')).toBeUndefined();
@@ -325,12 +327,12 @@ describe('IN-015 CLI', () => {
 describe('Phase 7d plan notes', () => {
   const plan = (id: string) => BUILTIN_SUBSCRIPTIONS.find((adapter) => adapter.id === id)!;
 
-  it('locks Claude by terms, Codex by the missing client ID, and Gemini/Copilot until terms are checked', () => {
+  it('locks Claude by terms, and Gemini/Copilot until terms are checked; ChatGPT is open', () => {
     expect(plan('claude').terms).toBe('forbidden');
     expect(plan('claude').termsNote).toContain("Anthropic's terms do not allow");
     expect(plan('chatgpt').terms).toBe('allowed');
-    expect(disabledReason(plan('chatgpt'))).toBe('disabled: no OAuth client is set up');
-    expect(plan('chatgpt').termsNote).toContain('does not have its own OpenAI app ID');
+    expect(disabledReason(plan('chatgpt'))).toBeUndefined();
+    expect(plan('chatgpt').termsNote).toContain('Sign in with ChatGPT');
     expect(plan('gemini-plan').terms).toBe('unconfirmed');
     expect(plan('gemini-plan').termsNote).toContain('approved coding-app partners');
     expect(plan('copilot').terms).toBe('allowed');

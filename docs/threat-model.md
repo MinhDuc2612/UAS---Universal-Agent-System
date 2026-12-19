@@ -111,7 +111,7 @@ Still open: an enabled plugin runs with the user's full rights. The scan finds k
 
 ### Model providers (IN-001 to IN-006, IN-015)
 
-Code: `src/intelligence/providers/anthropic.ts`, `src/intelligence/providers/openai.ts`, `src/intelligence/providers/openai-responses.ts`, `src/intelligence/providers/gemini.ts`, `src/intelligence/providers/ollama.ts`, `src/intelligence/providers/custom.ts`, `src/intelligence/providers/subscription.ts`. Test: `tests/unit/provider-router.test.ts`.
+Code: `src/intelligence/providers/anthropic.ts`, `src/intelligence/providers/openai.ts`, `src/intelligence/providers/openai-responses.ts`, `src/intelligence/providers/prefix.ts`, `src/intelligence/providers/gemini.ts`, `src/intelligence/providers/ollama.ts`, `src/intelligence/providers/custom.ts`, `src/intelligence/providers/subscription.ts`. Test: `tests/unit/provider-router.test.ts`.
 
 | Threat | What stops it |
 | --- | --- |

@@ -112,6 +112,7 @@ export class SubscriptionSessions {
       try {
         const tokens = await signIn(adapter, {
           fetch: this.fetch,
+          store: this.store,
           signal,
           showCode: ({ userCode, verificationUri, verificationUriComplete, expiresAt }) => {
             this.statuses.set(adapter.id, {

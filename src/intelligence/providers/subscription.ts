@@ -15,8 +15,8 @@
  * - `SubscriptionProvider`: wraps an OpenAI- or Anthropic-format adapter.
  *   Flat cost (`billing: 'flat'`: the router charges $0), usage counted
  *   against the plan's limits (`PlanQuota`). At the limit (or on HTTP 429)
- *   it fails fast with `rateLimit`, so the router falls back along the
- *   rule's `fallback` list (a local model, an API key, another plan).
+ *   it fails fast with `rateLimit` and stops (D3); only a `fallback` list
+ *   the user wrote in a route is tried.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -25,6 +25,7 @@ import { inspect } from 'node:util';
 import type { AuthKind, ProviderAuth } from './auth.js';
 import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, ProviderError, StreamEvent } from './interface.js';
 import { defaultFetch, type FetchFn } from './http.js';
+import { bareModel, withPrefix } from './prefix.js';
 import type { TokenSet, TokenStore } from '../../security/token-store.js';
 
 export type TermsStatus = 'allowed' | 'unconfirmed' | 'forbidden';
@@ -73,6 +74,18 @@ const GEMINI_NOTE =
 const COPILOT_NOTE =
   'GitHub supports Copilot OAuth apps, but UAS has not registered an OAuth app or wired the Copilot SDK. Use another provider.';
 
+/** OpenAI "Sign in with ChatGPT" for open-source apps (developers.openai.com/siwc, read 2026-12-18). */
+const CHATGPT_OAUTH: OAuthClient = {
+  clientId: 'dynamic_agent_client',
+  authorizeUrl: 'https://auth.openai.com/api/accounts/authorize',
+  tokenUrl: 'https://auth.openai.com/api/accounts/oauth/token',
+  discoveryUrl: 'https://auth.openai.com/.well-known/openid-configuration',
+  scopes: ['openid', 'profile', 'email', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct'],
+  callbackPath: '/auth/callback',
+  extraParams: { resource: 'https://api.openai.com/v1' },
+  registration: 'dynamic',
+};
+
 /** Every plan is listed; a locked plan says why. There is no bypass. */
 export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
   {
@@ -88,8 +101,8 @@ export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
     name: 'ChatGPT plan (Plus/Pro) · Codex',
     method: 'oauth-pkce',
     terms: 'allowed',
-    termsNote:
-      'OpenAI allows this, but UAS does not have its own OpenAI app ID (client ID) yet. Use an OpenAI API key for now.',
+    termsNote: 'OpenAI allows open-source apps to use "Sign in with ChatGPT". Use counts against your ChatGPT plan.',
+    oauth: CHATGPT_OAUTH,
   },
   {
     id: 'gemini-plan',
@@ -609,14 +622,15 @@ export class SubscriptionProvider implements ProviderAdapter {
     this.name = auth.adapter.name;
   }
 
-  listModels(): Promise<readonly ModelInfo[]> {
-    return this.inner.listModels();
+  async listModels(): Promise<readonly ModelInfo[]> {
+    await this.auth.ensureFresh().catch(() => undefined); // not signed in: the inner adapter's offline list
+    return withPrefix(this.id, await this.inner.listModels());
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     await this.before();
     try {
-      const response = await this.inner.chat(request);
+      const response = await this.inner.chat({ ...request, model: bareModel(this.id, request.model) });
       this.quota.record(response.usage);
       return response;
     } catch (err) {
@@ -627,7 +641,7 @@ export class SubscriptionProvider implements ProviderAdapter {
 
   async *chatStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
     await this.before();
-    for await (const event of this.inner.chatStream(request)) {
+    for await (const event of this.inner.chatStream({ ...request, model: bareModel(this.id, request.model) })) {
       if (event.type === 'done') this.quota.record(event.response.usage);
       if (event.type === 'error' && isRateLimit(event.error)) this.quota.markExhausted();
       yield event;
