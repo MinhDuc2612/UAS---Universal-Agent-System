@@ -51,7 +51,11 @@ One provider, two ways:
 
 UAS uses the shell or `.env` key first, then the keychain key. It keeps one copy only.
 
-Turn it on with `uas provider on openrouter`. Model names start with `openrouter/`, for example `openrouter/anthropic/claude-sonnet-4.5`. UAS counts cost from OpenRouter's prices, so spending limits work.
+Turn it on with `uas provider on openrouter`. Model names start with `openrouter/`, for example `openrouter/anthropic/claude-sonnet-4.5`. UAS counts cost from OpenRouter's published per-token prices. Models without a fixed price (for example `openrouter/auto`), and calls made while the price list cannot load, are counted as $0. To cover them, add an entry under `prices` in your config, using the prefixed model name. Prices are USD per million tokens:
+
+```json
+{ "prices": { "openrouter/openrouter/auto": { "inputPerMTokens": 3, "outputPerMTokens": 15 } } }
+```
 
 Sign out with `uas auth logout openrouter`. This deletes the keychain copy. The key still works at OpenRouter until you cancel it at <https://openrouter.ai/keys>.
 
