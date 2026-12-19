@@ -6,6 +6,7 @@ export const KEY_ENV: Readonly<Record<string, string>> = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   gemini: 'GEMINI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
 };
 
 function entry(providers: unknown, id: string): Record<string, unknown> | undefined {

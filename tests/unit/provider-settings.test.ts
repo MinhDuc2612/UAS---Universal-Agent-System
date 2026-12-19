@@ -14,22 +14,41 @@ afterEach(() => {
 });
 
 describe('provider settings rows', () => {
-  it('lists every provider and plan off with locked-plan notes', async () => {
+  it('groups every way by company, all off, with locked-plan notes', async () => {
     const rows = await providerRows(cfg({}), { env: {} });
-    expect(rows.map((row) => row.id)).toEqual([
-      'anthropic',
-      'openai',
-      'gemini',
-      'ollama',
-      'claude',
-      'chatgpt',
-      'gemini-plan',
-      'copilot',
+    expect(rows.map((row) => [row.group, row.id, row.way])).toEqual([
+      ['anthropic', 'anthropic', 'key'],
+      ['anthropic', 'claude', 'plan'],
+      ['openai', 'openai', 'key'],
+      ['openai', 'chatgpt', 'plan'],
+      ['google', 'gemini', 'key'],
+      ['google', 'gemini-plan', 'plan'],
+      ['github', 'copilot', 'plan'],
+      ['openrouter', 'openrouter', 'key-sign-in'],
+      ['ollama', 'ollama', 'local'],
     ]);
     expect(rows.every((row) => !row.enabled)).toBe(true);
     expect(rows.find((row) => row.id === 'claude')).toMatchObject({ kind: 'plan', locked: true });
     expect(rows.find((row) => row.id === 'claude')?.note).toContain("Anthropic's terms do not allow");
+    expect(rows.find((row) => row.id === 'chatgpt')).toMatchObject({ locked: false });
     expect(rows.find((row) => row.id === 'ollama')).toMatchObject({ kind: 'local', credential: 'not-needed' });
+  });
+
+  it('OpenRouter: a key from sign-in shows as keychain; with no key the note names both ways', async () => {
+    const on = cfg({ providers: { openrouter: { enabled: true } } });
+    const none = (await providerRows(on, { env: {} })).find((row) => row.id === 'openrouter');
+    expect(none).toMatchObject({ credential: 'none', keyEnv: 'OPENROUTER_API_KEY' });
+    expect(none?.note).toContain('uas auth login openrouter');
+
+    const keychain = (await providerRows(on, { env: {}, signedIn: async (id) => id === 'openrouter' })).find(
+      (row) => row.id === 'openrouter'
+    );
+    expect(keychain).toMatchObject({ credential: 'keychain' });
+    expect(keychain?.note).toBeUndefined();
+
+    const shell = await providerRows(on, { env: { OPENROUTER_API_KEY: 'sk-or-shell' }, signedIn: async () => true });
+    expect(shell.find((row) => row.id === 'openrouter')).toMatchObject({ credential: 'shell' });
+    expect(JSON.stringify(shell)).not.toContain('sk-or-shell');
   });
 
   it('reports key source without exposing a key', async () => {

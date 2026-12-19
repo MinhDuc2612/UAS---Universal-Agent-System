@@ -214,6 +214,8 @@
   "providersView.loading": "Loading providers…",
   "providersView.credentialShell": "Key from your shell",
   "providersView.credentialEnvFile": "Key saved in ~/.uas/.env",
+  "providersView.credentialKeychain": "مفتاح من تسجيل الدخول (سلسلة المفاتيح)",
+  "providersView.groupCustom": "نقاط نهاية مخصصة",
   "providersView.signedIn": "Signed in",
   "providersView.noKeyNeeded": "No key needed",
   "providersView.noKey": "No key",

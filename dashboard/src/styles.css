@@ -2150,6 +2150,14 @@ button.grow[aria-current='true'] {
   overflow-wrap: anywhere;
 }
 
+.provider-group {
+  margin: 0;
+  padding: 12px 12px 4px;
+  font: 500 11px var(--font-ui);
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
 .provider-setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

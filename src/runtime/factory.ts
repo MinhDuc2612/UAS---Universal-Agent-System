@@ -42,8 +42,10 @@ import { TracingExecutor } from '../infrastructure/observability/tracing-executo
 import type { FetchFn } from '../intelligence/providers/http.js';
 import { DEFAULT_BASE_URL as ANTHROPIC_URL } from '../intelligence/providers/anthropic.js';
 import { DEFAULT_BASE_URL as OPENAI_URL } from '../intelligence/providers/openai.js';
+import { OpenAIResponsesAdapter } from '../intelligence/providers/openai-responses.js';
 import { DEFAULT_BASE_URL as OLLAMA_URL } from '../intelligence/providers/ollama.js';
 import { DEFAULT_BASE_URL as GEMINI_URL } from '../intelligence/providers/gemini.js';
+import { OPENROUTER_URL, OpenRouterAdapter } from '../intelligence/providers/openrouter.js';
 import { Sandbox, type SandboxBackend } from '../security/sandbox.js';
 import { FileClassifier, classifiedLeaks, registerClassifier } from '../security/classification.js';
 import { KillSwitch } from '../security/kill-switch.js';
@@ -555,10 +557,11 @@ const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   openai: OPENAI_URL,
   ollama: OLLAMA_URL,
   gemini: GEMINI_URL,
+  openrouter: OPENROUTER_URL,
 };
 
 /** Provider ids handled by a dedicated adapter (not a user custom endpoint). */
-const BUILTIN_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'ollama', 'gemini']);
+const BUILTIN_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'ollama', 'gemini', 'openrouter']);
 
 /** The endpoint a provider talks to: its `baseUrl` in config, else the built-in default (unknown id → undefined). */
 export function providerEndpoint(config: UasConfig, id: string): string | undefined {
@@ -591,8 +594,20 @@ function toMatcher(match: string): RegExp | string {
 /** A subscription plan (IN-015): a built-in (no endpoint, gate closed) or one from config `subscriptions`. */
 export interface PlanEntry {
   readonly adapter: SubscriptionAdapter;
-  readonly endpoint?: { readonly api: 'openai' | 'anthropic'; readonly baseUrl: string; readonly quota: QuotaLimit };
+  readonly endpoint?: {
+    readonly api: 'openai' | 'anthropic' | 'openai-responses';
+    readonly baseUrl: string;
+    readonly quota: QuotaLimit;
+  };
 }
+
+/**
+ * Built-in plans UAS can call. ponytail: the provider's own limit (HTTP 429) is the real stop;
+ * the window only says when UAS tries again in this process.
+ */
+const BUILTIN_PLAN_ENDPOINTS: Readonly<Record<string, NonNullable<PlanEntry['endpoint']>>> = {
+  chatgpt: { api: 'openai-responses', baseUrl: OPENAI_URL, quota: { windowMs: 5 * 3_600_000 } },
+};
 
 /** Built-in plans + the user's configured ones. A configured id may not reuse a plan or provider id. */
 export function subscriptionPlans(config: UasConfig): PlanEntry[] {
@@ -632,7 +647,11 @@ export function subscriptionPlans(config: UasConfig): PlanEntry[] {
       },
     };
   });
-  return [...BUILTIN_SUBSCRIPTIONS.map((adapter) => ({ adapter })), ...configured];
+  const builtins = BUILTIN_SUBSCRIPTIONS.map((adapter): PlanEntry => {
+    const endpoint = BUILTIN_PLAN_ENDPOINTS[adapter.id];
+    return endpoint !== undefined ? { adapter, endpoint } : { adapter };
+  });
+  return [...builtins, ...configured];
 }
 
 /** Test seams for subscription plans (IN-015). */
@@ -645,6 +664,14 @@ export interface PlanOptions {
 
 export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOptions: PlanOptions = {}): ModelRouter {
   const on = (id: string): boolean => isProviderOn(config, id);
+  // Plans also need an explicit switch and a usable official sign-in.
+  const plans = subscriptionPlans(config).filter(
+    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined && on(p.adapter.id)
+  );
+  const openrouterOn = on('openrouter');
+  const openrouterUrl = providerEndpoint(config, 'openrouter') ?? OPENROUTER_URL;
+  // `<id>/<model>` goes to that provider (only the ones that are on).
+  const prefixed = [...plans.map((p) => p.adapter.id), ...(openrouterOn ? ['openrouter'] : [])];
   const router = new ModelRouter({
     strict: true,
     rules: [
@@ -653,6 +680,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
         provider: route.provider,
         ...(route.fallback !== undefined ? { fallback: route.fallback } : {}),
       })),
+      ...prefixed.map((id) => ({ match: `${id}/`, provider: id })),
       { match: /^claude-[^:]*$/, provider: 'anthropic' },
       { match: /^(gpt-(?!oss)|o\d|chatgpt-)[^:]*$/, provider: 'openai' },
       { match: /^gemini-[^:]*$/, provider: 'gemini' },
@@ -674,10 +702,6 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
   const customEndpoints = Object.entries(providers).filter(
     ([id]) => !BUILTIN_PROVIDERS.has(id) && on(id) && providerEndpoint(config, id) !== undefined
   );
-  // Plans also need an explicit switch and a usable official sign-in.
-  const plans = subscriptionPlans(config).filter(
-    (p) => p.endpoint !== undefined && disabledReason(p.adapter) === undefined && on(p.adapter.id)
-  );
 
   // Model calls may go only to the endpoints of the providers set up here (the
   // user's own config + keys), and leave the machine only after DLP.
@@ -690,6 +714,7 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
         ...(anthropicKey !== undefined ? [anthropicUrl] : []),
         ...(openaiKey !== undefined ? [openaiUrl] : []),
         ...(geminiKey !== undefined ? [geminiUrl] : []),
+        ...(openrouterOn ? [openrouterUrl] : []),
         ...customEndpoints
           .map(([id]) => providerEndpoint(config, id))
           .filter((u): u is string => typeof u === 'string'),
@@ -731,9 +756,8 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
       })
     );
   }
-  // Plans: flat cost + quota; the user routes models to them with config
-  // `routes` (and a `fallback` for when the plan limit is reached). Token
-  // refresh goes to the user-configured token URL, not through DLP (the
+  // Plans: flat cost + quota. Models are `<plan>/<model>`; a user route can also send a bare
+  // model to a plan. Token refresh goes to the provider's token URL, not through DLP (the
   // refresh token is a secret by design).
   const tokenStore = planOptions.tokenStore ?? new KeychainTokenStore();
   for (const { adapter, endpoint } of plans) {
@@ -746,8 +770,21 @@ export function buildProviderRouter(config: UasConfig, audit?: AuditLog, planOpt
     const inner =
       endpoint.api === 'anthropic'
         ? new AnthropicAdapter({ auth, baseUrl: endpoint.baseUrl, fetch })
-        : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
+        : endpoint.api === 'openai-responses'
+          ? new OpenAIResponsesAdapter({ auth, baseUrl: endpoint.baseUrl, fetch })
+          : new OpenAIAdapter({ auth, baseUrl: endpoint.baseUrl, fetch });
     router.register(new SubscriptionProvider(inner, auth, new PlanQuota(endpoint.quota)));
+  }
+  // OpenRouter: the key is looked up on each call (shell/.env first, then the keychain).
+  if (openrouterOn) {
+    router.register(
+      new OpenRouterAdapter({
+        key: async () =>
+          providerKey(config, 'openrouter') ?? (await tokenStore.get('openrouter').catch(() => undefined))?.accessToken,
+        baseUrl: openrouterUrl,
+        fetch,
+      })
+    );
   }
   // Ollama is local and needs no key, but still requires an explicit switch.
   if (ollamaOn) router.register(new OllamaAdapter({ baseUrl: ollamaUrl, fetch }));

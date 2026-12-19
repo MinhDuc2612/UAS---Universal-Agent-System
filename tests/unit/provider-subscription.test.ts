@@ -18,6 +18,7 @@ import {
   type OAuthClient,
   type SubscriptionAdapter,
 } from '../../src/intelligence/providers/subscription.js';
+import type { FetchFn } from '../../src/intelligence/providers/http.js';
 import { OpenAIAdapter } from '../../src/intelligence/providers/openai.js';
 import { ModelRouter } from '../../src/intelligence/providers/router.js';
 import type { ChatRequest, ProviderAdapter } from '../../src/intelligence/providers/interface.js';
@@ -58,8 +59,10 @@ const completion = (text: string) =>
   });
 
 describe('IN-015 terms gate', () => {
-  it('ships every built-in plan disabled, says why, and refuses sign-in', async () => {
-    for (const plan of BUILTIN_SUBSCRIPTIONS) expect(disabledReason(plan)).toBeDefined();
+  it('ships the plans without a usable sign-in disabled, says why, and refuses sign-in', async () => {
+    for (const id of ['claude', 'gemini-plan', 'copilot']) {
+      expect(disabledReason(BUILTIN_SUBSCRIPTIONS.find((p) => p.id === id)!)).toBeDefined();
+    }
     await expect(signIn(BUILTIN_SUBSCRIPTIONS[0]!)).rejects.toThrow(/Claude plan.*disabled/);
   });
 
@@ -190,6 +193,39 @@ describe('IN-015 tokens: refresh, secrecy, revocation, keychain', () => {
     expect(() => expired.headers()).toThrow(/Not signed in/);
   });
 
+  it('two callers in the refresh window share one refresh and keep the rotated tokens', async () => {
+    const store = new MemoryTokenStore();
+    await store.set('myplan', { accessToken: 'old', refreshToken: 'rt-1', expiresAt: 1000 });
+    const posts: string[] = [];
+    // The token endpoint rotates once; a reused refresh token is refused.
+    const fetch: FetchFn = async (_url, init) => {
+      const used = form(init?.body)['refresh_token'] ?? '';
+      posts.push(used);
+      await new Promise((r) => setTimeout(r, 10));
+      if (used !== 'rt-1') return jsonResponse({ error: 'refresh_token_reused' }, 400);
+      return jsonResponse({ access_token: 'at-2', refresh_token: 'rt-2', expires_in: 3600 });
+    };
+    const auth = new SubscriptionAuth(PLAN, store, { fetch, now: () => 1000 });
+    await Promise.all([auth.ensureFresh(), auth.ensureFresh()]);
+    expect(posts).toEqual(['rt-1']);
+    expect(auth.headers()).toEqual({ authorization: 'Bearer at-2' });
+    expect(await store.get('myplan')).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+  });
+
+  it('a reuse error after another process already refreshed keeps its tokens', async () => {
+    const store = new MemoryTokenStore();
+    await store.set('myplan', { accessToken: 'old', refreshToken: 'rt-1', expiresAt: 1000 });
+    const fetch: FetchFn = async () => {
+      // The other process saved its tokens while our request was in flight.
+      await store.set('myplan', { accessToken: 'at-2', refreshToken: 'rt-2', expiresAt: 1000 + 3_600_000 });
+      return jsonResponse({ error: 'refresh_token_reused' }, 400);
+    };
+    const auth = new SubscriptionAuth(PLAN, store, { fetch, now: () => 1000 });
+    await auth.ensureFresh();
+    expect(auth.headers()).toEqual({ authorization: 'Bearer at-2' });
+    expect(await store.get('myplan')).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+  });
+
   it('revokes the refresh token at the provider', async () => {
     const { fetch, calls } = mockFetch([jsonResponse({})]);
     await revokeTokens(OAUTH, { accessToken: ACCESS, refreshToken: REFRESH }, fetch);
@@ -313,8 +349,8 @@ describe('IN-015 CLI', () => {
     expect(out.find((l) => l.startsWith('claude'))).toMatch(/disabled \(terms forbidden\)/);
     expect(out.find((l) => l.startsWith('myplan'))).toMatch(/signed in$/);
 
-    expect(await cli.execute('auth', ['login', 'chatgpt'], ctx)).toBe(1);
-    expect(err.at(-1)).toMatch(/ChatGPT plan.*disabled/);
+    expect(await cli.execute('auth', ['login', 'claude'], ctx)).toBe(1);
+    expect(err.at(-1)).toMatch(/Claude plan.*disabled/);
 
     expect(await cli.execute('auth', ['logout', 'myplan'], ctx)).toBe(0); // no revokeUrl: local delete only
     expect(await store.get('myplan')).toBeUndefined();
@@ -325,12 +361,12 @@ describe('IN-015 CLI', () => {
 describe('Phase 7d plan notes', () => {
   const plan = (id: string) => BUILTIN_SUBSCRIPTIONS.find((adapter) => adapter.id === id)!;
 
-  it('locks Claude by terms, Codex by the missing client ID, and Gemini/Copilot until terms are checked', () => {
+  it('locks Claude by terms, and Gemini/Copilot until terms are checked; ChatGPT is open', () => {
     expect(plan('claude').terms).toBe('forbidden');
     expect(plan('claude').termsNote).toContain("Anthropic's terms do not allow");
     expect(plan('chatgpt').terms).toBe('allowed');
-    expect(disabledReason(plan('chatgpt'))).toBe('disabled: no OAuth client is set up');
-    expect(plan('chatgpt').termsNote).toContain('does not have its own OpenAI app ID');
+    expect(disabledReason(plan('chatgpt'))).toBeUndefined();
+    expect(plan('chatgpt').termsNote).toContain('Sign in with ChatGPT');
     expect(plan('gemini-plan').terms).toBe('unconfirmed');
     expect(plan('gemini-plan').termsNote).toContain('approved coding-app partners');
     expect(plan('copilot').terms).toBe('allowed');

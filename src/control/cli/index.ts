@@ -130,6 +130,8 @@ export interface CliContext {
   readonly stdio?: { readonly input: Readable; readonly output: Writable };
   /** Where `uas auth` keeps sign-in tokens. Defaults to the OS keychain. */
   readonly tokenStore?: TokenStore;
+  /** Opens a sign-in page. Defaults to the system browser. */
+  readonly openUrl?: (url: string) => void | Promise<void>;
 }
 
 /** Build a runtime from layered config (provider router + executor + stores). */
