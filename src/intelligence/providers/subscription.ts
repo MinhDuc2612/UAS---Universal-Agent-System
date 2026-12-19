@@ -535,6 +535,7 @@ const REFRESH_MARGIN_MS = 60_000;
 export class SubscriptionAuth implements ProviderAuth {
   readonly kind: AuthKind = 'subscription';
   private tokens: TokenSet | undefined;
+  private inflight: Promise<void> | undefined;
 
   constructor(
     readonly adapter: SubscriptionAdapter,
@@ -547,14 +548,24 @@ export class SubscriptionAuth implements ProviderAuth {
     return { authorization: `Bearer ${this.tokens.accessToken}` };
   }
 
-  /** Load the tokens from the keychain and refresh them when they are (about to be) expired. */
-  async ensureFresh(): Promise<void> {
+  /**
+   * Load the tokens from the keychain and refresh them when they are (about to be) expired.
+   * Single-flight: the refresh token rotates, so callers inside the window share one refresh.
+   */
+  ensureFresh(): Promise<void> {
+    return (this.inflight ??= this.refresh().finally(() => {
+      this.inflight = undefined;
+    }));
+  }
+
+  private async refresh(): Promise<void> {
     this.tokens = await this.store.get(this.adapter.id);
     if (this.tokens === undefined) throw new Error(this.notSignedIn());
     const now = (this.deps.now ?? Date.now)();
     const expiresAt = this.tokens.expiresAt;
     if (expiresAt === undefined || expiresAt - REFRESH_MARGIN_MS > now) return;
     const oauth = this.adapter.oauth;
+    const used = this.tokens.refreshToken;
     try {
       if (oauth === undefined) throw new OAuthError('invalid_grant', 'no OAuth client');
       const fresh = await refreshTokens(oauth, this.tokens, this.deps.fetch ?? defaultFetch, now);
@@ -563,6 +574,14 @@ export class SubscriptionAuth implements ProviderAuth {
     } catch (err) {
       this.tokens = undefined;
       const code = err instanceof OAuthError ? err.code : '';
+      if (code === 'invalid_grant' || code === 'refresh_token_reused') {
+        // Another process may have rotated the token first: its tokens are good, so use them.
+        const stored = await this.store.get(this.adapter.id).catch(() => undefined);
+        if (stored !== undefined && stored.refreshToken !== used) {
+          this.tokens = stored;
+          return;
+        }
+      }
       // A dead grant: delete it, so the next call asks for sign-in instead of failing the same way.
       if (code === 'invalid_grant' || code === 'refresh_token_reused' || code === 'invalid_client') {
         await this.store.delete(this.adapter.id).catch(() => undefined);

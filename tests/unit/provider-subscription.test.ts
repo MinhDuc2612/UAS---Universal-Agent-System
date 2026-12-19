@@ -18,6 +18,7 @@ import {
   type OAuthClient,
   type SubscriptionAdapter,
 } from '../../src/intelligence/providers/subscription.js';
+import type { FetchFn } from '../../src/intelligence/providers/http.js';
 import { OpenAIAdapter } from '../../src/intelligence/providers/openai.js';
 import { ModelRouter } from '../../src/intelligence/providers/router.js';
 import type { ChatRequest, ProviderAdapter } from '../../src/intelligence/providers/interface.js';
@@ -190,6 +191,39 @@ describe('IN-015 tokens: refresh, secrecy, revocation, keychain', () => {
     expect((err as Error).message).toMatch(/sign-in expired \(invalid_grant\)\. Run: uas auth login myplan/);
     expect((err as Error).message).not.toContain(REFRESH);
     expect(() => expired.headers()).toThrow(/Not signed in/);
+  });
+
+  it('two callers in the refresh window share one refresh and keep the rotated tokens', async () => {
+    const store = new MemoryTokenStore();
+    await store.set('myplan', { accessToken: 'old', refreshToken: 'rt-1', expiresAt: 1000 });
+    const posts: string[] = [];
+    // The token endpoint rotates once; a reused refresh token is refused.
+    const fetch: FetchFn = async (_url, init) => {
+      const used = form(init?.body)['refresh_token'] ?? '';
+      posts.push(used);
+      await new Promise((r) => setTimeout(r, 10));
+      if (used !== 'rt-1') return jsonResponse({ error: 'refresh_token_reused' }, 400);
+      return jsonResponse({ access_token: 'at-2', refresh_token: 'rt-2', expires_in: 3600 });
+    };
+    const auth = new SubscriptionAuth(PLAN, store, { fetch, now: () => 1000 });
+    await Promise.all([auth.ensureFresh(), auth.ensureFresh()]);
+    expect(posts).toEqual(['rt-1']);
+    expect(auth.headers()).toEqual({ authorization: 'Bearer at-2' });
+    expect(await store.get('myplan')).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+  });
+
+  it('a reuse error after another process already refreshed keeps its tokens', async () => {
+    const store = new MemoryTokenStore();
+    await store.set('myplan', { accessToken: 'old', refreshToken: 'rt-1', expiresAt: 1000 });
+    const fetch: FetchFn = async () => {
+      // The other process saved its tokens while our request was in flight.
+      await store.set('myplan', { accessToken: 'at-2', refreshToken: 'rt-2', expiresAt: 1000 + 3_600_000 });
+      return jsonResponse({ error: 'refresh_token_reused' }, 400);
+    };
+    const auth = new SubscriptionAuth(PLAN, store, { fetch, now: () => 1000 });
+    await auth.ensureFresh();
+    expect(auth.headers()).toEqual({ authorization: 'Bearer at-2' });
+    expect(await store.get('myplan')).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
   });
 
   it('revokes the refresh token at the provider', async () => {
