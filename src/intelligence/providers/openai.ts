@@ -369,7 +369,7 @@ function mapFinishReason(reason: string | null): ChatResponse['stopReason'] {
   }
 }
 
-function safeParse(json: string): Record<string, unknown> {
+export function safeParse(json: string): Record<string, unknown> {
   if (json.trim().length === 0) return {};
   try {
     const parsed: unknown = JSON.parse(json);
