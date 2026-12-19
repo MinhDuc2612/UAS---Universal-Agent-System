@@ -306,6 +306,7 @@ export class OpenAIResponsesAdapter implements ProviderAdapter {
               name: t.name,
               description: t.description,
               parameters: t.parameters,
+              strict: false,
             })),
           }
         : {}),

@@ -67,7 +67,15 @@ describe('OpenAI Responses adapter (ChatGPT plan)', () => {
         { type: 'function_call', call_id: 'call_1', name: 'read_file', arguments: '{"path":"a.ts"}' },
         { type: 'function_call_output', call_id: 'call_1', output: 'file text' },
       ],
-      tools: [{ type: 'function', name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }],
+      tools: [
+        {
+          type: 'function',
+          name: 'read_file',
+          description: 'Read a file',
+          parameters: { type: 'object' },
+          strict: false,
+        },
+      ],
       store: false,
       stream: true,
     });
