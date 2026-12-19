@@ -28,6 +28,7 @@ import { compatCommand } from './commands/compat.js';
 import { eccCommand } from './commands/ecc.js';
 import { pluginsCommand } from './commands/plugins.js';
 import { capabilityCommand } from './commands/capability.js';
+import { newCommand, schemaCommand } from './commands/devtools.js';
 import { authCommand } from './commands/auth.js';
 import { providerCommand } from './commands/provider.js';
 import type { TokenStore } from '../../security/token-store.js';
@@ -35,6 +36,7 @@ import { doctorCommand } from './commands/doctor.js';
 import { acpCommand } from './commands/acp.js';
 import { mcpCommand } from './commands/mcp.js';
 import { workCommand } from './commands/work.js';
+import { notifyCommand } from './commands/notify.js';
 import { sessionCommand } from './commands/session.js';
 import { feedbackCommand } from './commands/feedback.js';
 import { welcomeCommand } from './commands/welcome.js';
@@ -46,6 +48,7 @@ import { adminCommand, secretsCommand } from './commands/admin.js';
 import {
   classifyCommand,
   killCommand,
+  incidentCommand,
   licenseScanCommand,
   policyCommand,
   reportCommand,
@@ -216,6 +219,7 @@ export function createCli(): UasCli {
     .register(memoryCommand)
     .register(statusCommand)
     .register(workCommand)
+    .register(notifyCommand)
     .register(sessionCommand)
     .register(feedbackCommand)
     .register(welcomeCommand)
@@ -227,6 +231,8 @@ export function createCli(): UasCli {
     .register(eccCommand)
     .register(pluginsCommand)
     .register(capabilityCommand)
+    .register(schemaCommand)
+    .register(newCommand)
     .register(authCommand)
     .register(providerCommand)
     .register(doctorCommand)
@@ -240,6 +246,7 @@ export function createCli(): UasCli {
     .register(adminCommand)
     .register(secretsCommand)
     .register(killCommand)
+    .register(incidentCommand)
     .register(classifyCommand)
     .register(policyCommand)
     .register(reportCommand)

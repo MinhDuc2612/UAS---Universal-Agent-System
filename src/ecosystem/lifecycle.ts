@@ -64,7 +64,7 @@ function adapterFor(id: string, sourceVersion: string): CapabilityAdapter {
   );
 }
 
-const SOURCE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const SOURCE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 const EntrySchema = z.object({
   /** Folder name in `<home>/capabilities/<id>/`. */

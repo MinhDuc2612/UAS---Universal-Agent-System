@@ -10,6 +10,7 @@ type Obj = Record<string, unknown>;
 
 const CHECKED = new Set([
   '$ref', 'type', 'enum', 'const', 'minLength', 'maxLength', 'pattern', 'format', 'minimum', 'maximum',
+  'exclusiveMinimum', 'exclusiveMaximum',
   'items', 'minItems', 'maxItems', 'uniqueItems', 'contains', 'properties', 'required', 'additionalProperties',
   'patternProperties', 'propertyNames', 'minProperties', 'allOf', 'anyOf', 'oneOf', 'if', 'then', 'else',
 ]); // prettier-ignore
@@ -114,6 +115,10 @@ function check(schema: JsonSchema, v: unknown, at: string, root: JsonSchema, err
   if (typeof v === 'number') {
     if (typeof s['minimum'] === 'number' && v < s['minimum']) fail(`below ${s['minimum']}`);
     if (typeof s['maximum'] === 'number' && v > s['maximum']) fail(`above ${s['maximum']}`);
+    if (typeof s['exclusiveMinimum'] === 'number' && v <= s['exclusiveMinimum'])
+      fail(`not above ${s['exclusiveMinimum']}`);
+    if (typeof s['exclusiveMaximum'] === 'number' && v >= s['exclusiveMaximum'])
+      fail(`not below ${s['exclusiveMaximum']}`);
   }
   if (Array.isArray(v)) {
     if (typeof s['minItems'] === 'number' && v.length < s['minItems']) fail(`fewer than ${s['minItems']} items`);

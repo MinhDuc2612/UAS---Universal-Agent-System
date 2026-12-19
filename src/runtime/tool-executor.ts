@@ -48,6 +48,8 @@ export interface ToolContext {
    * on one file (e.g. `.env`) would not stop `grep` from reading it.
    */
   canRead?: (relPath: string) => boolean;
+  /** Per-request network check for tools that fetch more than their own target (browser). */
+  canReach?: (url: string) => boolean;
   /** The run's abort signal (kill switch, cancel): long tools stop when it fires. */
   signal?: AbortSignal;
 }
@@ -360,6 +362,7 @@ export class ToolExecutor {
       root: resolve(options.root),
       sandbox: options.sandbox,
       canRead: (rel) => this.permissions.isAllowed({ kind: 'file', target: rel, action: 'read' }),
+      canReach: (url) => this.permissions.isAllowed({ kind: 'network', target: url, action: 'browse' }),
     };
     this.approver = options.approver;
     this.tools = new Map();
@@ -407,6 +410,21 @@ export class ToolExecutor {
       if (answer === 'once') this.permissions.revoke(op.kind, op.target, op.action);
     }
     return tool.execute(input, signal !== undefined ? { ...this.ctx, signal } : this.ctx);
+  }
+
+  /**
+   * RT-013 dry run: a call that only reads files runs as normal. Any other
+   * call is checked against the policy and described, not run.
+   */
+  async dryRun(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    const op = this.tools.get(name)?.operation(input);
+    if (op === undefined || (op.kind === 'file' && op.action === 'read')) return this.execute(name, input, signal);
+    const decision = this.permissions.evaluate(op);
+    if (decision.decision === 'deny') {
+      return { ok: false, output: '', error: `Denied by policy: ${decision.reason}` };
+    }
+    const ask = decision.decision === 'approval-required' ? ', after approval' : '';
+    return { ok: true, output: `dry run: not run. It would ${op.action ?? 'use'} ${op.kind} ${op.target}${ask}.` };
   }
 }
 

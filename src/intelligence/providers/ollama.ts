@@ -26,6 +26,7 @@ import {
   defaultFetch,
   ndjson,
   readJson,
+  requireInlineImage,
   toProviderError,
   toProviderErrorFromUnknown,
   type FetchFn,
@@ -65,6 +66,8 @@ interface OllamaMessage {
   role: string;
   content: string;
   tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
+  /** Base64 images (no data: prefix), for vision models. */
+  images?: string[];
 }
 
 interface OllamaChatRequest {
@@ -236,8 +239,16 @@ export class OllamaAdapter implements ProviderAdapter {
       const first = message.content[0];
       return { role: 'tool', content: first?.type === 'toolResult' ? first.content : '' };
     }
-    // system / user (Ollama has no image support in chat; text only).
-    return { role: message.role, content: message.content.map((b) => (b.type === 'text' ? b.text : '')).join('') };
+    // system / user: the text, plus images for vision models (IN-013).
+    const out: OllamaMessage = {
+      role: message.role,
+      content: message.content.map((b) => (b.type === 'text' ? b.text : '')).join(''),
+    };
+    const images = message.content.flatMap((b) =>
+      b.type === 'image' ? [requireInlineImage(b.url, 'Ollama').data] : []
+    );
+    if (images.length > 0) out.images = images;
+    return out;
   }
 
   private toResponse(model: UasId, data: OllamaChatResponse): ChatResponse {

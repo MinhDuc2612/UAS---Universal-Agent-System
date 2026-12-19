@@ -41,6 +41,9 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '.uas', 'dist', 'build', 'cov
 const MIN_LINE = 12;
 /** Read at most this much of a classified file for leak checks. */
 const MAX_BYTES = 256 * 1024;
+/** An image goes to a model as base64. Its first bytes (a multiple of 3) are a prefix of that text. */
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+const IMAGE_PREFIX = 3 * 1024;
 
 export interface ClassifierOptions {
   readonly root: string;
@@ -151,11 +154,13 @@ export class FileClassifier {
     }
     const cached = this.lineCache.get(rel);
     if (cached?.mtimeMs === mtimeMs) return cached.lines;
-    const lines = readFileSync(abs, 'utf8')
-      .slice(0, MAX_BYTES)
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length >= MIN_LINE);
+    const raw = IMAGE_FILE.test(rel)
+      ? [readFileSync(abs).subarray(0, IMAGE_PREFIX).toString('base64')]
+      : readFileSync(abs, 'utf8')
+          .slice(0, MAX_BYTES)
+          .split(/\r?\n/)
+          .map((l) => l.trim());
+    const lines = raw.filter((l) => l.length >= MIN_LINE);
     this.lineCache.set(rel, { mtimeMs, lines });
     return lines;
   }

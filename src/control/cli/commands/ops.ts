@@ -5,6 +5,7 @@
  *   uas env snapshot <name> | list | diff <name> | restore <name>         environments (IF-006)
  *   uas ops init <docker|ci-github|ci-gitlab> [--force]                    deployment + CI templates (IF-007)
  *   uas ops migrate                                                        storage schema migrations (IF-007)
+ *   uas ops load-test --url <url> [--requests 100] [--concurrency 10] [--max-error-rate 0.01] [--allow-remote]   load test (IF-010)
  *   uas update apply <file|dir> [--install-dir d]                          signed offline update (IF-012)
  *   uas update build <dir> --version x.y.z --key <private.pem> [--out f]   make one (release side)
  *   uas update rollback [--install-dir d]
@@ -24,6 +25,7 @@ import {
   snapshotEnvironment,
 } from '../../../infrastructure/environment/index.js';
 import { isTemplateKind, TEMPLATES, writeTemplate } from '../../../infrastructure/ops.js';
+import { runLoad } from '../../../infrastructure/load-test.js';
 import { applyUpdate, buildUpdate, findUpdates, rollbackUpdate } from '../../../infrastructure/updates.js';
 import { resolveHomeDir } from '../../../runtime/factory.js';
 import { MIGRATIONS, SqliteBackend } from '../../../runtime/storage/index.js';
@@ -123,7 +125,7 @@ export const envCommand: Command = {
 export const opsCommand: Command = {
   name: 'ops',
   description: 'deployment + CI templates; storage migrations',
-  usage: `uas ops init <${Object.keys(TEMPLATES).join('|')}> [--force] | migrate`,
+  usage: `uas ops init <${Object.keys(TEMPLATES).join('|')}> [--force] | migrate | load-test --url <url> [--requests 100] [--concurrency 10] [--max-error-rate 0.01] [--allow-remote]`,
   async run(args: ParsedArgs, ctx: CliContext): Promise<number> {
     const [sub, kind] = args.positionals;
     if (sub === 'migrate') {
@@ -133,6 +135,47 @@ export const opsCommand: Command = {
       ctx.out(`Storage ${path}: schema v${db.schemaVersion()} (latest v${MIGRATIONS.length}).`);
       db.close();
       return 0;
+    }
+    if (sub === 'load-test') {
+      const url = flagString(args, 'url');
+      if (url === undefined) {
+        ctx.err(`usage: ${this.usage}`);
+        return 2;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        ctx.err(`usage: ${this.usage}`);
+        return 2;
+      }
+      const host = parsed.hostname;
+      if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]' && !flagBool(args, 'allow-remote')) {
+        ctx.err(`load-test is for your own server: ${url} is not on this computer. Add --allow-remote if it is yours.`);
+        return 2;
+      }
+      const requests = Number(flagString(args, 'requests') ?? 100);
+      const concurrency = Number(flagString(args, 'concurrency') ?? 10);
+      const maxErrorRate = Number(flagString(args, 'max-error-rate') ?? 0.01);
+      // NaN would never be exceeded, so a typo would make the gate always pass.
+      if (!(maxErrorRate >= 0 && maxErrorRate <= 1)) {
+        ctx.err('--max-error-rate must be a number from 0 to 1');
+        return 2;
+      }
+      let result: Awaited<ReturnType<typeof runLoad>>;
+      try {
+        result = await runLoad({ url, requests, concurrency });
+      } catch (err) {
+        if (err instanceof RangeError) {
+          ctx.err(err.message);
+          return 2;
+        }
+        throw err;
+      }
+      ctx.out(
+        `${result.requests} requests · ${result.ok} ok · ${result.errors} errors (${(result.errorRate * 100).toFixed(1)}%) · p50 ${result.p50Ms.toFixed(0)} ms · p95 ${result.p95Ms.toFixed(0)} ms · max ${result.maxMs.toFixed(0)} ms`
+      );
+      return result.errorRate > maxErrorRate ? 1 : 0;
     }
     if (sub !== 'init' || kind === undefined || !isTemplateKind(kind)) {
       ctx.err(`usage: ${this.usage}`);

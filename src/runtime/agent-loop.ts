@@ -114,7 +114,7 @@ export class AgentLoop {
    * Run the loop on a task prompt until the model stops requesting tools, the
    * iteration cap is hit, or an error occurs.
    */
-  async run(task: string): Promise<AgentResult> {
+  async run(task: string, images: readonly ContentBlock[] = []): Promise<AgentResult> {
     const { provider, executor, context, model } = this.options;
     const maxIterations = this.options.maxIterations ?? 20;
 
@@ -136,7 +136,7 @@ export class AgentLoop {
     }
 
     // Seed the context with the task.
-    const userMessage: ChatMessage = { role: 'user', content: [{ type: 'text', text: task }] };
+    const userMessage: ChatMessage = { role: 'user', content: [{ type: 'text', text: task }, ...images] };
     context.append(userMessage);
     if (sessionId !== undefined) this.options.session?.appendMessage(sessionId, userMessage);
 
@@ -230,7 +230,18 @@ export class AgentLoop {
         for (const call of toolCalls) {
           const result = this.aborted()
             ? { ok: false, output: '', error: 'Cancelled' }
-            : await untilAborted(executor.execute(call.name, call.input, this.options.signal), this.options.signal);
+            : await untilAborted(
+                executor.execute(call.name, call.input, this.options.signal),
+                this.options.signal
+              ).catch(
+                // A tool that throws must not end the run with its call unanswered: the session
+                // could never resume (providers refuse a tool call with no result after it).
+                (err: unknown) => ({
+                  ok: false,
+                  output: '',
+                  error: `Tool failed: ${err instanceof Error ? err.message : String(err)}`,
+                })
+              );
           resultBlocks.push({
             type: 'toolResult',
             toolCallId: call.id,
