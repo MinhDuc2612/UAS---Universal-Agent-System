@@ -7,8 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/infrastructure/config/index.js';
 import { UasApiServer } from '../../src/interop/api/server.js';
 import { buildProviderRouter, createRuntime, type UasRuntime } from '../../src/runtime/factory.js';
+import { SubscriptionSessions } from '../../src/interop/api/subscriptions.js';
 import { createStorage } from '../../src/runtime/storage/index.js';
 import { requiredPermission } from '../../src/security/identity.js';
+import { MemoryTokenStore } from '../../src/security/token-store.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -77,5 +79,49 @@ describe('provider settings API', () => {
     expect(readFileSync(join(configDir, '.env'), 'utf8')).not.toContain('good-key');
     expect(requiredPermission('POST', '/api/v1/settings')).toBe('admin');
     expect(requiredPermission('PUT', '/api/v1/settings/providers/custom/key')).toBe('admin');
+  });
+
+  it('saving an OpenRouter key by hand removes the keychain copy of a sign-in key (D2)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uas-settings-api-'));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const configDir = join(root, 'global');
+    const loaded = loadConfig({ cwd: root, globalDir: configDir, env: {} });
+    const remote: Server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+    });
+    await new Promise<void>((resolve) => remote.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => new Promise<void>((resolve) => void remote.close(() => resolve())));
+    const url = `http://127.0.0.1:${(remote.address() as AddressInfo).port}/api`;
+    const config = { ...loaded, providers: { ...loaded.providers, openrouter: { baseUrl: url } } };
+    const runtime: UasRuntime = createRuntime({
+      provider: buildProviderRouter(config),
+      config: { ...config, homeDir: join(root, 'home') },
+      cwd: root,
+      storage: createStorage({ backend: 'memory' }),
+      memoryRoot: join(root, 'memory'),
+    });
+    cleanup.push(() => runtime.close());
+    const store = new MemoryTokenStore();
+    await store.set('openrouter', { accessToken: 'sk-or-keychain' });
+    const server = new UasApiServer({
+      runtime,
+      port: 0,
+      apiKey: 'settings-key',
+      configDir,
+      subscriptionSessions: new SubscriptionSessions(store),
+    });
+    const port = await server.listen();
+    cleanup.push(() => server.close());
+
+    const put = await fetch(`${server.baseUrl(port)}/api/v1/settings/providers/openrouter/key`, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer settings-key', 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'sk-or-new' }),
+    });
+    expect(put.status).toBe(200);
+    expect(await put.text()).not.toContain('sk-or-new');
+    expect(readFileSync(join(configDir, '.env'), 'utf8')).toContain('=sk-or-new');
+    expect(await store.get('openrouter')).toBeUndefined();
   });
 });

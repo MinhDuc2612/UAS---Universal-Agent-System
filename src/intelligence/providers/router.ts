@@ -270,7 +270,7 @@ export class ModelRouter {
     model: UasId,
     usage: { inputTokens: number; outputTokens: number }
   ): void {
-    const price = adapter.billing === 'flat' ? undefined : this.prices.get(model); // plans: quota, not money
+    const price = adapter.billing === 'flat' ? undefined : (this.prices.get(model) ?? adapter.price?.(model)); // plans: quota, not money
     const costUsd = price
       ? (usage.inputTokens * price.inputPerMTokens + usage.outputTokens * price.outputPerMTokens) / 1_000_000
       : 0;

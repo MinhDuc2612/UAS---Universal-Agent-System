@@ -214,6 +214,8 @@
   "providersView.loading": "Loading providers…",
   "providersView.credentialShell": "Key from your shell",
   "providersView.credentialEnvFile": "Key saved in ~/.uas/.env",
+  "providersView.credentialKeychain": "サインインで取得したキー（キーチェーン）",
+  "providersView.groupCustom": "カスタムエンドポイント",
   "providersView.signedIn": "Signed in",
   "providersView.noKeyNeeded": "No key needed",
   "providersView.noKey": "No key",

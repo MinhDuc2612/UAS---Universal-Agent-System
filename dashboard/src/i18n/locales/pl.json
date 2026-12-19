@@ -214,6 +214,8 @@
   "providersView.loading": "Loading providers…",
   "providersView.credentialShell": "Key from your shell",
   "providersView.credentialEnvFile": "Key saved in ~/.uas/.env",
+  "providersView.credentialKeychain": "Klucz z logowania (pęk kluczy)",
+  "providersView.groupCustom": "Własne punkty końcowe",
   "providersView.signedIn": "Signed in",
   "providersView.noKeyNeeded": "No key needed",
   "providersView.noKey": "No key",

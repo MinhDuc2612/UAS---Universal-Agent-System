@@ -214,6 +214,8 @@
   "providersView.loading": "Loading providers…",
   "providersView.credentialShell": "Key from your shell",
   "providersView.credentialEnvFile": "Key saved in ~/.uas/.env",
+  "providersView.credentialKeychain": "Chiave dall'accesso (portachiavi)",
+  "providersView.groupCustom": "Endpoint personalizzati",
   "providersView.signedIn": "Signed in",
   "providersView.noKeyNeeded": "No key needed",
   "providersView.noKey": "No key",

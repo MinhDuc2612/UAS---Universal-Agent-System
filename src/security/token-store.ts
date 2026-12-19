@@ -14,6 +14,8 @@ export interface TokenSet {
   readonly refreshToken?: string;
   /** Epoch milliseconds. Unknown → treated as not expiring. */
   readonly expiresAt?: number;
+  /** The client id the provider issued (dynamic registration). Refresh and revoke use it. */
+  readonly clientId?: string;
 }
 
 export interface TokenStore {

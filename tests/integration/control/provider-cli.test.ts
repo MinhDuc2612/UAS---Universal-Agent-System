@@ -33,6 +33,8 @@ describe('provider CLI and doctor migration', () => {
     expect(await cli.execute('provider', ['off', 'ollama'], ctx)).toBe(0);
     expect(await cli.execute('provider', ['list'], ctx)).toBe(0);
     expect(out.join('\n')).toContain('ollama');
+    expect(out).toContain('openrouter:');
+    expect(out.some((line) => /^\s+ollama\s+off\s+local\s/.test(line))).toBe(true);
     expect(await cli.execute('doctor', ['--fix'], ctx)).not.toBe(0); // no provider is enabled yet
     const saved = JSON.parse(readFileSync(join(globalDir, 'config.json'), 'utf8')) as {
       providers: Record<string, { enabled?: boolean; apiKey?: string }>;

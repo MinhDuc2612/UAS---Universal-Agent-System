@@ -63,3 +63,17 @@ export function writeEnvValue(path: string, name: string, value: string | undefi
   writeFileSync(tmp, body === '' ? '' : `${body}\n`, { mode: 0o600 });
   renameSync(tmp, path);
 }
+
+/** Spec D2 (keychain copy): save a sign-in key in the keychain, then drop that variable from `path`. True if it was removed. */
+export async function saveKeyToKeychain(
+  store: { set(id: string, tokens: { accessToken: string }): Promise<void> },
+  id: string,
+  key: string,
+  path: string,
+  name: string
+): Promise<boolean> {
+  await store.set(id, { accessToken: key });
+  if (!existsSync(path) || !parseEnvFile(readFileSync(path, 'utf8')).has(name)) return false;
+  writeEnvValue(path, name, undefined);
+  return true;
+}

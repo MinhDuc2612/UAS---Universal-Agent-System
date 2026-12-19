@@ -99,10 +99,13 @@ export interface ProviderSaveResult {
   restartRequired: boolean;
 }
 
-export type ProviderCredential = 'shell' | 'envFile' | 'login' | 'none' | 'not-needed';
+export type ProviderCredential = 'shell' | 'envFile' | 'keychain' | 'login' | 'none' | 'not-needed';
 export interface ProviderRow {
   id: UasId;
   name: string;
+  /** The company: rows come sorted by it. */
+  group: string;
+  way: 'key' | 'plan' | 'key-sign-in' | 'local' | 'custom';
   kind: 'api' | 'local' | 'custom' | 'plan';
   enabled: boolean;
   locked: boolean;
@@ -124,6 +127,7 @@ export interface SubscriptionStatus {
   verificationUrl?: string;
   expiresAt?: number;
   error?: string;
+  note?: string;
 }
 
 export interface OllamaPullStatus {

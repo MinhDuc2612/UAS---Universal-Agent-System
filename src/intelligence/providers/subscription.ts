@@ -15,32 +15,46 @@
  * - `SubscriptionProvider`: wraps an OpenAI- or Anthropic-format adapter.
  *   Flat cost (`billing: 'flat'`: the router charges $0), usage counted
  *   against the plan's limits (`PlanQuota`). At the limit (or on HTTP 429)
- *   it fails fast with `rateLimit`, so the router falls back along the
- *   rule's `fallback` list (a local model, an API key, another plan).
+ *   it fails fast with `rateLimit` and stops (D3); only a `fallback` list
+ *   the user wrote in a route is tried.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
 import type { AuthKind, ProviderAuth } from './auth.js';
 import type { ChatRequest, ChatResponse, ModelInfo, ProviderAdapter, ProviderError, StreamEvent } from './interface.js';
 import { defaultFetch, type FetchFn } from './http.js';
+import { bareModel, withPrefix } from './prefix.js';
 import type { TokenSet, TokenStore } from '../../security/token-store.js';
 
 export type TermsStatus = 'allowed' | 'unconfirmed' | 'forbidden';
-export type SignInMethod = 'device-code' | 'oauth-pkce';
+export type SignInMethod = 'device-code' | 'oauth-pkce' | 'key-exchange';
 
 /** A registered OAuth client of the provider (public client: no secret). */
 export interface OAuthClient {
   readonly clientId: string;
   readonly tokenUrl: string;
-  /** Needed for `oauth-pkce`. */
+  /** Needed for `oauth-pkce` and `key-exchange`. */
   readonly authorizeUrl?: string;
   /** Needed for `device-code`. */
   readonly deviceUrl?: string;
   /** RFC 7009 revocation endpoint (optional). */
   readonly revokeUrl?: string;
+  /** OpenID discovery document; its `revocation_endpoint` is used when `revokeUrl` is not set. */
+  readonly discoveryUrl?: string;
   readonly scopes?: readonly string[];
+  /** Loopback redirect path. Default `/callback`. */
+  readonly callbackPath?: string;
+  /** Host name in the redirect URI. The server always listens on 127.0.0.1. Default `127.0.0.1`. */
+  readonly callbackHost?: string;
+  /** Added to the sign-in page URL and to the token and refresh forms (e.g. `resource`). Key exchange: page URL only. */
+  readonly extraParams?: Readonly<Record<string, string>>;
+  /**
+   * `dynamic`: the app registers itself at the first sign-in (OpenAI "Sign in with ChatGPT").
+   * `clientId` is then the registration client; the provider issues the real one in the redirect.
+   */
+  readonly registration?: 'dynamic';
 }
 
 /** One plan/provider sign-in. Add a provider by adding one of these. */
@@ -53,12 +67,28 @@ export interface SubscriptionAdapter {
   /** Why the terms gate is closed (shown to the user). */
   readonly termsNote: string;
   readonly oauth?: OAuthClient;
+  /** What sign-in gives: `plan` tokens (flat cost, default) or an API `key` (metered, spec D4). */
+  readonly grant?: 'plan' | 'key';
+  /** Shown after sign-out (e.g. where to cancel a key the provider keeps). */
+  readonly signOutNote?: string;
 }
 
 const GEMINI_NOTE =
   "Google allows Gemini Ultra sign-in only through approved coding-app partners. UAS is not an approved partner. Use a Gemini API key or apply to Google's pilot.";
 const COPILOT_NOTE =
   'GitHub supports Copilot OAuth apps, but UAS has not registered an OAuth app or wired the Copilot SDK. Use another provider.';
+
+/** OpenAI "Sign in with ChatGPT" for open-source apps (developers.openai.com/siwc, read 2026-12-18). */
+const CHATGPT_OAUTH: OAuthClient = {
+  clientId: 'dynamic_agent_client',
+  authorizeUrl: 'https://auth.openai.com/api/accounts/authorize',
+  tokenUrl: 'https://auth.openai.com/api/accounts/oauth/token',
+  discoveryUrl: 'https://auth.openai.com/.well-known/openid-configuration',
+  scopes: ['openid', 'profile', 'email', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct'],
+  callbackPath: '/auth/callback',
+  extraParams: { resource: 'https://api.openai.com/v1' },
+  registration: 'dynamic',
+};
 
 /** Every plan is listed; a locked plan says why. There is no bypass. */
 export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
@@ -75,8 +105,8 @@ export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
     name: 'ChatGPT plan (Plus/Pro) · Codex',
     method: 'oauth-pkce',
     terms: 'allowed',
-    termsNote:
-      'OpenAI allows this, but UAS does not have its own OpenAI app ID (client ID) yet. Use an OpenAI API key for now.',
+    termsNote: 'OpenAI allows open-source apps to use "Sign in with ChatGPT". Use counts against your ChatGPT plan.',
+    oauth: CHATGPT_OAUTH,
   },
   {
     id: 'gemini-plan',
@@ -92,6 +122,22 @@ export const BUILTIN_SUBSCRIPTIONS: readonly SubscriptionAdapter[] = [
     terms: 'allowed',
     termsNote: COPILOT_NOTE,
   },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    method: 'key-exchange',
+    grant: 'key',
+    terms: 'allowed',
+    termsNote: 'OpenRouter lets any app get an API key by sign-in. Use is billed to your OpenRouter credits.',
+    signOutNote: 'The key still works at OpenRouter. To cancel it, go to https://openrouter.ai/keys',
+    oauth: {
+      clientId: 'uas', // not sent: OpenRouter needs no app registration
+      authorizeUrl: 'https://openrouter.ai/auth',
+      tokenUrl: 'https://openrouter.ai/api/v1/auth/keys',
+      callbackHost: 'localhost', // OpenRouter allows any localhost port; the server listens on 127.0.0.1
+      extraParams: { key_label: 'UAS' },
+    },
+  },
 ];
 
 /** Why the adapter cannot be used, or undefined when it can. */
@@ -99,7 +145,7 @@ export function disabledReason(adapter: SubscriptionAdapter): string | undefined
   if (adapter.terms !== 'allowed') return `disabled (terms ${adapter.terms}): ${adapter.termsNote}`;
   if (adapter.oauth === undefined) return 'disabled: no OAuth client is set up';
   if (adapter.method === 'device-code' && adapter.oauth.deviceUrl === undefined) return 'disabled: needs "deviceUrl"';
-  if (adapter.method === 'oauth-pkce' && adapter.oauth.authorizeUrl === undefined) {
+  if (adapter.method !== 'device-code' && adapter.oauth.authorizeUrl === undefined) {
     return 'disabled: needs "authorizeUrl"';
   }
   return undefined;
@@ -158,6 +204,7 @@ async function tokenRequest(
     accessToken: access,
     ...(refresh !== undefined ? { refreshToken: refresh } : {}),
     ...(expiresIn !== undefined ? { expiresAt: now + expiresIn * 1000 } : {}),
+    ...(previous?.clientId !== undefined ? { clientId: previous.clientId } : {}),
   };
 }
 
@@ -178,6 +225,8 @@ export interface SignInDeps {
   readonly openUrl?: (url: string) => void | Promise<void>;
   /** PKCE: how long to wait for the browser redirect. Default 5 minutes. */
   readonly timeoutMs?: number;
+  /** Keychain for a dynamic registration (record `<id>-client`). Needed when `oauth.registration` is `dynamic`. */
+  readonly store?: TokenStore;
 }
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -251,33 +300,41 @@ export async function signInDeviceCode(oauth: OAuthClient, deps: SignInDeps = {}
   throw new OAuthError('expired_token', 'the device code expired before sign-in finished');
 }
 
-/** RFC 7636 authorization code + PKCE, redirect to a one-shot loopback server (RFC 8252). */
-export async function signInPkce(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
-  const fetch = deps.fetch ?? defaultFetch;
-  const now = deps.now ?? Date.now;
-  const authorizeUrl = oauth.authorizeUrl;
-  if (authorizeUrl === undefined) throw new Error('PKCE sign-in needs "authorizeUrl"');
-  const verifier = base64url(randomBytes(32));
-  const challenge = base64url(createHash('sha256').update(verifier).digest());
-  const state = base64url(randomBytes(16));
+/** A dynamic registration: the host id made once per machine, and the client id the provider issued. */
+interface Registration {
+  readonly hostId: string;
+  readonly clientId?: string;
+}
 
-  const { code, redirectUri } = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
+/**
+ * One-shot loopback server (RFC 8252). Opens the sign-in page and returns the redirect's query.
+ * `state` undefined: not checked (key exchange, where PKCE already binds the code to this sign-in).
+ */
+function waitForRedirect(
+  oauth: OAuthClient,
+  state: string | undefined,
+  deps: SignInDeps,
+  pageUrl: (redirectUri: string) => string
+): Promise<{ query: URLSearchParams; redirectUri: string }> {
+  const path = oauth.callbackPath ?? '/callback';
+  return new Promise((resolve, reject) => {
     let redirectUri = '';
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname !== '/callback') {
+      if (url.pathname !== path) {
         res.writeHead(404).end();
         return;
       }
-      const code = url.searchParams.get('code');
-      const ok = code !== null && url.searchParams.get('state') === state;
+      const stateOk = state === undefined || url.searchParams.get('state') === state;
+      const ok = url.searchParams.get('code') !== null && stateOk;
       res
         .writeHead(ok ? 200 : 400, { 'content-type': 'text/plain' })
         .end(ok ? 'Signed in to UAS. You can close this tab.' : 'Sign-in failed. You can close this tab.');
       clearTimeout(timer);
       server.close();
-      if (ok) resolve({ code, redirectUri });
-      else reject(new OAuthError(url.searchParams.get('error') ?? 'state_mismatch'));
+      if (ok) resolve({ query: url.searchParams, redirectUri });
+      // `error=` is only believed after `state` matched: a stray local request must not abort the sign-in.
+      else reject(new OAuthError(stateOk ? (url.searchParams.get('error') ?? 'state_mismatch') : 'state_mismatch'));
     });
     const timer = setTimeout(
       () => {
@@ -296,51 +353,178 @@ export async function signInPkce(oauth: OAuthClient, deps: SignInDeps = {}): Pro
     server.on('close', () => deps.signal?.removeEventListener('abort', onAbort));
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
-      const url = new URL(authorizeUrl);
-      url.searchParams.set('response_type', 'code');
-      url.searchParams.set('client_id', oauth.clientId);
-      url.searchParams.set('redirect_uri', redirectUri);
-      url.searchParams.set('code_challenge', challenge);
-      url.searchParams.set('code_challenge_method', 'S256');
-      url.searchParams.set('state', state);
-      if (oauth.scopes !== undefined && oauth.scopes.length > 0) url.searchParams.set('scope', oauth.scopes.join(' '));
-      Promise.resolve(deps.openUrl?.(url.toString())).catch(reject);
+      const port = (server.address() as AddressInfo).port;
+      redirectUri = `http://${oauth.callbackHost ?? '127.0.0.1'}:${port}${path}`;
+      Promise.resolve(deps.openUrl?.(pageUrl(redirectUri))).catch(reject);
     });
   });
+}
 
+/** RFC 7636 authorization code + PKCE through the loopback redirect. */
+export async function signInPkce(
+  oauth: OAuthClient,
+  deps: SignInDeps = {},
+  registration?: Registration
+): Promise<TokenSet> {
+  const fetch = deps.fetch ?? defaultFetch;
+  const now = deps.now ?? Date.now;
+  const authorizeUrl = oauth.authorizeUrl;
+  if (authorizeUrl === undefined) throw new Error('PKCE sign-in needs "authorizeUrl"');
+  const verifier = base64url(randomBytes(32));
+  const challenge = base64url(createHash('sha256').update(verifier).digest());
+  const state = base64url(randomBytes(16));
+  const scopes = oauth.scopes ?? [];
+  const extra = oauth.extraParams ?? {};
+
+  const { query, redirectUri } = await waitForRedirect(oauth, state, deps, (redirectUri) => {
+    const url = new URL(authorizeUrl);
+    const params: Record<string, string> = {
+      response_type: 'code',
+      client_id: registration?.clientId ?? oauth.clientId,
+      redirect_uri: redirectUri,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state,
+      ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
+      ...(scopes.includes('openid') ? { nonce: base64url(randomBytes(16)) } : {}),
+      ...(registration !== undefined ? { ext_agent_host_id: registration.hostId } : {}),
+      ...(registration !== undefined && registration.clientId === undefined ? { agent_name_hint: 'UAS' } : {}),
+      ...extra,
+    };
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+    return url.toString();
+  });
+
+  // A dynamic registration gets the issued client id in the redirect.
+  const clientId = registration === undefined ? oauth.clientId : (query.get('client_id') ?? registration.clientId);
+  if (clientId === undefined) throw new OAuthError('invalid_response', 'the sign-in redirect has no client_id');
   const form = {
     grant_type: 'authorization_code',
-    code,
+    code: query.get('code') ?? '',
     redirect_uri: redirectUri,
-    client_id: oauth.clientId,
+    client_id: clientId,
     code_verifier: verifier,
+    ...extra,
   };
-  return tokenRequest(fetch, oauth.tokenUrl, form, now(), undefined, deps.signal);
+  const tokens = await tokenRequest(fetch, oauth.tokenUrl, form, now(), undefined, deps.signal);
+  return registration === undefined ? tokens : { ...tokens, clientId };
+}
+
+const registrationId = (id: string): string => `${id}-client`;
+
+// ponytail: the keychain stores TokenSets, so a registration rides in one (host id in `accessToken`).
+// Give TokenStore a second record type if another kind of record ever needs saving.
+async function readRegistration(store: TokenStore, id: string): Promise<Registration | undefined> {
+  const saved = await store.get(registrationId(id));
+  if (saved === undefined) return undefined;
+  return { hostId: saved.accessToken, ...(saved.clientId !== undefined ? { clientId: saved.clientId } : {}) };
+}
+
+function saveRegistration(store: TokenStore, id: string, registration: Registration): Promise<void> {
+  const { hostId, clientId } = registration;
+  return store.set(registrationId(id), { accessToken: hostId, ...(clientId !== undefined ? { clientId } : {}) });
+}
+
+/** Dynamic registration: this machine's host id (made once, kept forever) and the issued client id. */
+async function signInDynamic(adapter: SubscriptionAdapter, oauth: OAuthClient, deps: SignInDeps): Promise<TokenSet> {
+  const store = deps.store;
+  if (store === undefined) throw new Error(`${adapter.name}: sign-in needs the OS keychain`);
+  let registration = await readRegistration(store, adapter.id);
+  if (registration === undefined) {
+    registration = { hostId: `urn:uuid:${randomUUID()}` };
+    await saveRegistration(store, adapter.id, registration);
+  }
+  try {
+    const tokens = await signInPkce(oauth, deps, registration);
+    if (tokens.clientId !== undefined && tokens.clientId !== registration.clientId) {
+      await saveRegistration(store, adapter.id, { hostId: registration.hostId, clientId: tokens.clientId });
+    }
+    return tokens;
+  } catch (err) {
+    // The issued client id is no longer valid: register again at the next sign-in.
+    if (err instanceof OAuthError && err.code === 'invalid_client') {
+      await saveRegistration(store, adapter.id, { hostId: registration.hostId });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Key exchange (OpenRouter): the browser sign-in gives a code, the code gives an API key.
+ * No `state`: OpenRouter's docs do not show it, and PKCE already binds the code to this sign-in.
+ */
+export async function signInKeyExchange(oauth: OAuthClient, deps: SignInDeps = {}): Promise<TokenSet> {
+  const fetch = deps.fetch ?? defaultFetch;
+  const authorizeUrl = oauth.authorizeUrl;
+  if (authorizeUrl === undefined) throw new Error('key-exchange sign-in needs "authorizeUrl"');
+  const verifier = base64url(randomBytes(32));
+  const challenge = base64url(createHash('sha256').update(verifier).digest());
+  const { query } = await waitForRedirect(oauth, undefined, deps, (redirectUri) => {
+    const url = new URL(authorizeUrl);
+    const params = {
+      callback_url: redirectUri,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      ...oauth.extraParams,
+    };
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+    return url.toString();
+  });
+  const res = await fetch(oauth.tokenUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ code: query.get('code'), code_verifier: verifier, code_challenge_method: 'S256' }),
+    ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { key?: unknown; error?: { message?: unknown } };
+  if (!res.ok || typeof body.key !== 'string') {
+    const why = typeof body.error?.message === 'string' ? body.error.message : 'no key in the answer';
+    throw new OAuthError(`HTTP ${res.status}`, why);
+  }
+  return { accessToken: body.key };
 }
 
 /** Sign in with the adapter's method. Refuses a disabled adapter. */
 export function signIn(adapter: SubscriptionAdapter, deps: SignInDeps = {}): Promise<TokenSet> {
   const reason = disabledReason(adapter);
-  if (reason !== undefined || adapter.oauth === undefined) {
+  const oauth = adapter.oauth;
+  if (reason !== undefined || oauth === undefined) {
     return Promise.reject(new Error(`${adapter.name}: ${reason ?? 'disabled'}`));
   }
-  return adapter.method === 'device-code' ? signInDeviceCode(adapter.oauth, deps) : signInPkce(adapter.oauth, deps);
+  if (adapter.method === 'device-code') return signInDeviceCode(oauth, deps);
+  if (adapter.method === 'key-exchange') return signInKeyExchange(oauth, deps);
+  return oauth.registration === 'dynamic' ? signInDynamic(adapter, oauth, deps) : signInPkce(oauth, deps);
 }
 
 /** RFC 6749 §6 refresh. Keeps the old refresh token when the server does not rotate it. */
 export function refreshTokens(oauth: OAuthClient, tokens: TokenSet, fetch: FetchFn, now: number): Promise<TokenSet> {
   if (tokens.refreshToken === undefined) return Promise.reject(new OAuthError('invalid_grant', 'no refresh token'));
-  const form = { grant_type: 'refresh_token', refresh_token: tokens.refreshToken, client_id: oauth.clientId };
+  const form = {
+    grant_type: 'refresh_token',
+    refresh_token: tokens.refreshToken,
+    client_id: tokens.clientId ?? oauth.clientId,
+    ...oauth.extraParams,
+  };
   return tokenRequest(fetch, oauth.tokenUrl, form, now, tokens);
+}
+
+async function revocationEndpoint(fetch: FetchFn, discoveryUrl: string): Promise<string | undefined> {
+  const res = await fetch(discoveryUrl, { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new OAuthError(`HTTP ${res.status}`, 'no discovery document');
+  const doc = (await res.json().catch(() => ({}))) as { revocation_endpoint?: unknown };
+  return typeof doc.revocation_endpoint === 'string' ? doc.revocation_endpoint : undefined;
 }
 
 /** RFC 7009 revocation (refresh token first: revoking it ends the whole grant). No endpoint → no-op. */
 export async function revokeTokens(oauth: OAuthClient | undefined, tokens: TokenSet, fetch: FetchFn): Promise<void> {
-  if (oauth?.revokeUrl === undefined) return;
+  if (oauth === undefined) return;
+  const url =
+    oauth.revokeUrl ??
+    (oauth.discoveryUrl !== undefined ? await revocationEndpoint(fetch, oauth.discoveryUrl) : undefined);
+  if (url === undefined) return;
   const [token, hint] =
     tokens.refreshToken !== undefined ? [tokens.refreshToken, 'refresh_token'] : [tokens.accessToken, 'access_token'];
-  await postForm(fetch, oauth.revokeUrl, { token, token_type_hint: hint, client_id: oauth.clientId });
+  await postForm(fetch, url, { token, token_type_hint: hint, client_id: tokens.clientId ?? oauth.clientId });
 }
 
 // ── Auth (IN-014 seam) ───────────────────────────────────────────────────
@@ -352,6 +536,7 @@ const REFRESH_MARGIN_MS = 60_000;
 export class SubscriptionAuth implements ProviderAuth {
   readonly kind: AuthKind = 'subscription';
   private tokens: TokenSet | undefined;
+  private inflight: Promise<void> | undefined;
 
   constructor(
     readonly adapter: SubscriptionAdapter,
@@ -364,14 +549,24 @@ export class SubscriptionAuth implements ProviderAuth {
     return { authorization: `Bearer ${this.tokens.accessToken}` };
   }
 
-  /** Load the tokens from the keychain and refresh them when they are (about to be) expired. */
-  async ensureFresh(): Promise<void> {
+  /**
+   * Load the tokens from the keychain and refresh them when they are (about to be) expired.
+   * Single-flight: the refresh token rotates, so callers inside the window share one refresh.
+   */
+  ensureFresh(): Promise<void> {
+    return (this.inflight ??= this.refresh().finally(() => {
+      this.inflight = undefined;
+    }));
+  }
+
+  private async refresh(): Promise<void> {
     this.tokens = await this.store.get(this.adapter.id);
     if (this.tokens === undefined) throw new Error(this.notSignedIn());
     const now = (this.deps.now ?? Date.now)();
     const expiresAt = this.tokens.expiresAt;
     if (expiresAt === undefined || expiresAt - REFRESH_MARGIN_MS > now) return;
     const oauth = this.adapter.oauth;
+    const used = this.tokens.refreshToken;
     try {
       if (oauth === undefined) throw new OAuthError('invalid_grant', 'no OAuth client');
       const fresh = await refreshTokens(oauth, this.tokens, this.deps.fetch ?? defaultFetch, now);
@@ -379,6 +574,24 @@ export class SubscriptionAuth implements ProviderAuth {
       this.tokens = fresh;
     } catch (err) {
       this.tokens = undefined;
+      const code = err instanceof OAuthError ? err.code : '';
+      if (code === 'invalid_grant' || code === 'refresh_token_reused') {
+        // Another process may have rotated the token first: its tokens are good, so use them.
+        const stored = await this.store.get(this.adapter.id).catch(() => undefined);
+        if (stored !== undefined && stored.refreshToken !== used) {
+          this.tokens = stored;
+          return;
+        }
+      }
+      // A dead grant: delete it, so the next call asks for sign-in instead of failing the same way.
+      if (code === 'invalid_grant' || code === 'refresh_token_reused' || code === 'invalid_client') {
+        await this.store.delete(this.adapter.id).catch(() => undefined);
+      }
+      if (code === 'invalid_client') {
+        const registration = await readRegistration(this.store, this.adapter.id).catch(() => undefined);
+        if (registration !== undefined)
+          await saveRegistration(this.store, this.adapter.id, { hostId: registration.hostId });
+      }
       const why = err instanceof OAuthError ? err.message : 'refresh failed';
       throw new Error(`${this.adapter.name}: sign-in expired (${why}). Run: uas auth login ${this.adapter.id}`);
     }
@@ -487,14 +700,15 @@ export class SubscriptionProvider implements ProviderAdapter {
     this.name = auth.adapter.name;
   }
 
-  listModels(): Promise<readonly ModelInfo[]> {
-    return this.inner.listModels();
+  async listModels(): Promise<readonly ModelInfo[]> {
+    await this.auth.ensureFresh().catch(() => undefined); // not signed in: the inner adapter's offline list
+    return withPrefix(this.id, await this.inner.listModels());
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     await this.before();
     try {
-      const response = await this.inner.chat(request);
+      const response = await this.inner.chat({ ...request, model: bareModel(this.id, request.model) });
       this.quota.record(response.usage);
       return response;
     } catch (err) {
@@ -505,7 +719,7 @@ export class SubscriptionProvider implements ProviderAdapter {
 
   async *chatStream(request: ChatRequest): AsyncGenerator<StreamEvent> {
     await this.before();
-    for await (const event of this.inner.chatStream(request)) {
+    for await (const event of this.inner.chatStream({ ...request, model: bareModel(this.id, request.model) })) {
       if (event.type === 'done') this.quota.record(event.response.usage);
       if (event.type === 'error' && isRateLimit(event.error)) this.quota.markExhausted();
       yield event;

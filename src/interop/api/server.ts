@@ -482,7 +482,8 @@ export class UasApiServer {
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
     this.subscriptions =
-      options.subscriptionSessions ?? new SubscriptionSessions(undefined, undefined, options.runtime.audit);
+      options.subscriptionSessions ??
+      new SubscriptionSessions(undefined, undefined, options.runtime.audit, join(this.configDir, '.env'));
     this.ollamaPulls = new OllamaPulls(options.runtime.modelHub);
     // Approvals asked by a workflow's tasks name the workflow, so "stop" on one stops it.
     this.workflows = new WorkflowManager((o, workflowId) =>
@@ -1272,6 +1273,7 @@ export class UasApiServer {
       const key = body['key'];
       if (typeof key !== 'string' || key === '') return sendJson(res, 400, { error: '`key` is required' });
       writeEnvValue(envPath, name, key);
+      await this.subscriptions.dropKeyCopy(config, id); // one copy only (D2)
       updateSavedProvider(this.configDir, id, { apiKey: undefined, apiKeyEnv: name });
       this.runtime.audit.record({ action: 'provider.key.set', target: id, outcome: 'ok' });
       this.reloadSettings();
