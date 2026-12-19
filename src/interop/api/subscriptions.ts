@@ -1,4 +1,5 @@
 import type { UasConfig } from '../../infrastructure/config/index.js';
+import { saveKeyToKeychain } from '../../infrastructure/config/env-file.js';
 import { defaultFetch, type FetchFn } from '../../intelligence/providers/http.js';
 import {
   disabledReason,
@@ -7,6 +8,7 @@ import {
   type SubscriptionAdapter,
 } from '../../intelligence/providers/subscription.js';
 import { subscriptionPlans } from '../../runtime/factory.js';
+import { keyEnvName } from '../../runtime/provider-switches.js';
 import { KeychainTokenStore, type TokenStore } from '../../security/token-store.js';
 import type { AuditLog } from '../../security/audit-log.js';
 
@@ -44,7 +46,9 @@ export class SubscriptionSessions {
   constructor(
     private readonly store: TokenStore = new KeychainTokenStore(),
     private readonly fetch: FetchFn = defaultFetch,
-    private readonly audit?: AuditLog
+    private readonly audit?: AuditLog,
+    /** The global `.env`: a key from sign-in lives in the keychain, so an old copy here is removed (D2). */
+    private readonly envPath?: string
   ) {}
 
   async start(config: UasConfig, id: string): Promise<SubscriptionStatus> {
@@ -61,7 +65,7 @@ export class SubscriptionSessions {
       abort,
       prompt,
       markPrompt,
-      complete: this.run(adapter, abort.signal, markPrompt),
+      complete: this.run(config, adapter, abort.signal, markPrompt),
     };
     this.pending.set(id, pending);
     this.statuses.set(id, { state: 'pending' });
@@ -112,7 +116,12 @@ export class SubscriptionSessions {
     await Promise.all([...this.pending.values()].map((pending) => pending.complete));
   }
 
-  private run(adapter: SubscriptionAdapter, signal: AbortSignal, markPrompt: () => void): Promise<void> {
+  private run(
+    config: UasConfig,
+    adapter: SubscriptionAdapter,
+    signal: AbortSignal,
+    markPrompt: () => void
+  ): Promise<void> {
     return (async () => {
       try {
         const tokens = await signIn(adapter, {
@@ -134,7 +143,10 @@ export class SubscriptionSessions {
           },
         });
         if (signal.aborted) return;
-        await this.store.set(adapter.id, tokens);
+        if (adapter.grant === 'key' && this.envPath !== undefined) {
+          const name = keyEnvName(config, adapter.id) ?? `UAS_${adapter.id.toUpperCase()}_API_KEY`;
+          await saveKeyToKeychain(this.store, adapter.id, tokens.accessToken, this.envPath, name);
+        } else await this.store.set(adapter.id, tokens);
         this.audit?.record({ action: 'subscription.signin', target: adapter.id, outcome: 'ok' });
         this.statuses.set(adapter.id, { state: 'signed-in' });
       } catch (err) {

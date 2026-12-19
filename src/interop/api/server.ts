@@ -482,7 +482,8 @@ export class UasApiServer {
     this.approvals = options.approvals;
     this.configDir = options.configDir ?? join(homedir(), '.uas');
     this.subscriptions =
-      options.subscriptionSessions ?? new SubscriptionSessions(undefined, undefined, options.runtime.audit);
+      options.subscriptionSessions ??
+      new SubscriptionSessions(undefined, undefined, options.runtime.audit, join(this.configDir, '.env'));
     this.ollamaPulls = new OllamaPulls(options.runtime.modelHub);
     // Approvals asked by a workflow's tasks name the workflow, so "stop" on one stops it.
     this.workflows = new WorkflowManager((o, workflowId) =>

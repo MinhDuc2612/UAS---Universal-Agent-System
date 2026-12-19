@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +84,7 @@ describe('OpenRouter sign-in', () => {
   });
 
   it('uas auth login: keychain by default; --save-to env writes ~/.uas/.env (0600); never two copies', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', undefined as unknown as string); // the real shell must not change the result
     const store = new MemoryTokenStore();
     const out: string[] = [];
     const ctx = cliContext(store, out);
@@ -140,5 +141,23 @@ describe('OpenRouter sign-in', () => {
       note: expect.stringContaining('https://openrouter.ai/keys'),
     });
     expect(await store.get('openrouter')).toBeUndefined();
+  });
+
+  it('dashboard: sign-in with an old key in ~/.uas/.env keeps one copy (D2): the keychain', async () => {
+    const store = new MemoryTokenStore();
+    const { fetch } = mockFetch([jsonResponse({ key: 'sk-or-new' })]);
+    const dir = tempDir();
+    const envPath = join(dir, '.env');
+    writeFileSync(envPath, 'OPENROUTER_API_KEY=sk-or-old\nOTHER=keep\n', { mode: 0o600 });
+    const sessions = new SubscriptionSessions(store, fetch, undefined, envPath);
+    const config = loadConfig({ cwd: dir, globalDir: dir, env: {} });
+
+    const started = await sessions.start(config, 'openrouter');
+    await comeBack(started.verificationUrl!);
+    await vi.waitFor(async () => expect((await sessions.status('openrouter')).state).toBe('signed-in'));
+    expect(await store.get('openrouter')).toEqual({ accessToken: 'sk-or-new' });
+    const env = readFileSync(envPath, 'utf8');
+    expect(env).not.toContain('OPENROUTER_API_KEY');
+    expect(env).toContain('OTHER=keep');
   });
 });

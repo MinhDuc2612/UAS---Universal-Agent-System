@@ -8,12 +8,11 @@
  * Tokens go to the OS keychain; a key from sign-in may go to ~/.uas/.env instead. Never printed.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { subscriptionPlans } from '../../../runtime/factory.js';
 import { keyEnvName, providerKey } from '../../../runtime/provider-switches.js';
-import { loadedFromEnvFile, parseEnvFile, writeEnvValue } from '../../../infrastructure/config/env-file.js';
+import { loadedFromEnvFile, saveKeyToKeychain, writeEnvValue } from '../../../infrastructure/config/env-file.js';
 import { disabledReason, revokeTokens, signIn } from '../../../intelligence/providers/subscription.js';
 import { defaultFetch } from '../../../intelligence/providers/http.js';
 import { KeychainTokenStore, type TokenStore } from '../../../security/token-store.js';
@@ -50,11 +49,7 @@ async function saveSignInKey(
     await store.delete(id);
     ctx.out(`Signed in. The key is in ${envPath} as ${name}.`);
   } else {
-    await store.set(id, { accessToken: key });
-    if (existsSync(envPath) && parseEnvFile(readFileSync(envPath, 'utf8')).has(name)) {
-      writeEnvValue(envPath, name, undefined);
-      ctx.out(`Removed the old ${name} from ${envPath}.`);
-    }
+    if (await saveKeyToKeychain(store, id, key, envPath, name)) ctx.out(`Removed the old ${name} from ${envPath}.`);
     ctx.out('Signed in. The key is in the OS keychain.');
   }
   if (fromShell) ctx.out(`Note: ${name} is set in your shell, and UAS uses that key first.`);
